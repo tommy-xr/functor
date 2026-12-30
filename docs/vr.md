@@ -992,10 +992,11 @@ adb shell setprop debug.functor.multiview 1        # 0 (default) = one eye after
 adb shell am force-stop dev.functor.runner         # then launch / `functor run vr`
 ```
 
-So far only a frame of `Model.static` models draws this way: any other drawn
-node, a shadow-casting light, fog, a sky, a portal, a render target,
-passthrough, environment depth or one of the shell's own overlays, and that
-frame draws once per eye as before. A pinned foveation level keeps the outer
+Shapes, models, materials, instances, text, lights, shadows, fog and skies draw
+this way so far. With terrain, `Scene.cells`, a portal, a render target,
+passthrough, environment depth or one of the shell's own overlays, the whole
+frame draws once per eye as before; the first such frame compiles that way's
+shaders, which can hitch. A pinned foveation level keeps the outer
 edge of each eye sharper this way. Every 300 frames logcat prints how many
 drew both eyes at once.
 

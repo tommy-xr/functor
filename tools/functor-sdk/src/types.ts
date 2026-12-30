@@ -171,3 +171,35 @@ export interface LaunchOptions {
    * `paused: false` with it throws. The bootstrap step still runs at 0. */
   tts?: number;
 }
+
+/** {@link FunctorClient.sceneSummary}'s options. */
+export interface SceneSummaryOptions {
+  /** Only nodes of these kinds (`"cube"`, `"model"`, `"group"`, …). */
+  kinds?: readonly string[];
+  /** 1 to 1000. */
+  limit?: number;
+}
+
+/** {@link FunctorClient.physics}'s options. */
+export interface PhysicsOptions {
+  /** Only bodies with these tags, and contacts that involve one. */
+  tags?: readonly string[];
+  /** 1 to 1000. */
+  limit?: number;
+}
+
+/** {@link FunctorClient.ui}'s options. */
+export interface UiOptions {
+  kinds?: readonly ("button" | "slider" | "text_input")[];
+  /** 1 to 1000. */
+  limit?: number;
+}
+
+/** {@link FunctorClient.traceSummary}'s options. */
+export interface TraceSummaryOptions {
+  /** Only calls of these entry points (`"tick"`, `"update"`, …). */
+  entries?: readonly string[];
+  fields?: readonly ("result" | "bindings")[];
+  /** 1 to 1000; bounds each call's bindings too. */
+  limit?: number;
+}

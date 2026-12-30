@@ -119,8 +119,7 @@ fn interpolation_is_string_and_checks_every_hole() {
 }
 
 /// The `functor-lang check` diagnostics for `examples/checks/broken.fun`, compared
-/// against the committed `broken.check` golden (rendered exactly as the CLI
-/// prints them). Regenerate with `UPDATE_GOLDENS=1 cargo test -p functor-lang`.
+/// against the committed `broken.check` golden. Regenerate with `UPDATE_GOLDENS=1 cargo test -p functor-lang`.
 /// (The file lives in its own subdirectory: with B8's file=module project
 /// loading, every `.fun` in a directory loads together, and a deliberately
 /// broken sibling would fail `functor-lang run` on the clean examples.)
@@ -129,12 +128,14 @@ fn golden_check_broken() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("examples")
         .join("checks");
-    let src = fs::read_to_string(dir.join("broken.fun")).unwrap();
     let golden_path = dir.join("broken.check");
-    let actual: String = check_src(&src)
-        .into_iter()
-        .map(|(message, line, col)| format!("broken.fun:{line}:{col}: error: {message}\n"))
-        .collect();
+    let run = std::process::Command::new(env!("CARGO_BIN_EXE_functor-lang"))
+        .args(["check", "broken.fun"])
+        .current_dir(&dir)
+        .output()
+        .unwrap();
+    assert!(!run.status.success());
+    let actual = String::from_utf8(run.stderr).unwrap();
     assert!(!actual.is_empty(), "broken.fun should produce diagnostics");
     if std::env::var_os("UPDATE_GOLDENS").is_some() {
         fs::write(&golden_path, &actual).unwrap();
@@ -2232,6 +2233,29 @@ fn the_jam_reached_for_builtins_exist() {
         ("let a = [1.0] |> List.set(0.0, \"a\")", "string"),
         ("let a = Text.repeat(\"3\", \"x\")", "string"),
         ("let a = Text.padLeft(3.0, 0.0, \"x\")", "float"),
+    ] {
+        let (message, _, _) = single_diag(src);
+        assert!(message.contains(needle), "for {src}: {message}");
+    }
+}
+
+/// `Map.groupBy` infers its key from the callback; it and `Map.getOr` check
+/// their arguments and the key domain.
+#[test]
+fn map_group_by_and_get_or_check() {
+    assert_clean(
+        "let xs = [3.0, 1.0]\n\
+         let a : Map<bool, List<float>> = xs |> Map.groupBy((x) => x > 2.0)\n\
+         let b : float = Map.fromList([(\"a\", 1.0)]) |> Map.getOr(\"a\", 0.0)\n\
+         let c : List<float> = a |> Map.getOr(true, [])\n\
+         let by = (key, items) => items |> Map.groupBy(key)",
+    );
+    for (src, needle) in [
+        ("let a = [1.0] |> Map.groupBy((x) => [x])", "Map keys must be bool, finite float, or string; got List<float>"),
+        ("let a = Map.getOr([1.0], 0.0, Map.empty())", "Map keys must be bool, finite float, or string; got List<float>"),
+        ("let a = Map.groupBy((s) => Text.length(s), [1.0])", "string"),
+        ("let a = Map.fromList([(\"a\", 1.0)]) |> Map.getOr(\"a\", \"none\")", "string"),
+        ("let a = Map.fromList([(\"a\", 1.0)]) |> Map.getOr(2.0, 0.0)", "string"),
     ] {
         let (message, _, _) = single_diag(src);
         assert!(message.contains(needle), "for {src}: {message}");

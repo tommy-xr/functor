@@ -9,6 +9,7 @@
 //! IR ([`types`]) — checking with annotations, not inference.
 
 pub mod ast;
+mod code;
 pub mod codelens;
 pub mod complete;
 pub mod eval;
@@ -35,6 +36,7 @@ pub mod trace;
 pub mod types;
 pub mod value;
 
+pub use code::Code;
 pub use eval::{
     render_trace, run, run_expects, run_expects_budgeted, run_with_host, ExpectOutcome,
     EnteredCall, ExpectReport, FailedCompare,
@@ -54,6 +56,7 @@ pub use value::{HostData, Value};
 /// Render positions with [`line_col`] (`file:line:col: message`).
 #[derive(Debug)]
 pub struct ParseError {
+    pub code: Code,
     pub message: String,
     pub span: Span,
 }
@@ -62,12 +65,14 @@ pub struct ParseError {
 /// [`ParseError`].
 #[derive(Debug)]
 pub struct LowerError {
+    pub code: Code,
     pub message: String,
     pub span: Span,
 }
 
 /// A runtime failure (unknown external, arity mismatch, calling a
-/// non-function, …): same shape and rendering as [`ParseError`].
+/// non-function, …): the shape of [`ParseError`] without a code — whoever
+/// reports one knows if it broke a load ([`Code::RunError`]) or an `expect`.
 #[derive(Debug)]
 pub struct RunError {
     pub message: String,
@@ -79,6 +84,7 @@ pub struct RunError {
 /// than stopping at the first.
 #[derive(Debug)]
 pub struct CheckError {
+    pub code: Code,
     pub message: String,
     pub span: Span,
 }

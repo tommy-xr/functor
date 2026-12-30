@@ -28,8 +28,6 @@ functor-solid = { path = "../../functor-solid" }
 egui = "0.34"
 egui_glow = { version = "0.34", default-features = false }
 image = "0.25.1"
-# `GET /stream`'s JPEG frames: pure Rust, about twice as fast as `image`'s encoder.
-jpeg-encoder = "0.7.1"
 once_cell = "1.19.0"
 # Rigid-body physics (docs/physics.md). Default features only — NO
 # `enhanced-determinism` (we need local single-binary determinism, which rapier
@@ -42,6 +40,9 @@ serde = { version = "1.0", features = ["derive", "rc"] }
 # `float_roundtrip`: exact float parsing on every shell, so a number read back
 # (`Json.parse`, recordings, debug-server input) is the number that was written.
 serde_json = { version = "1.0", features = ["float_roundtrip"] }
+# `World::snapshot`: MessagePack, as rapier's contact caches have tuple map
+# keys, which JSON can't hold.
+rmp-serde = "1.3"
 # sha256 of each loaded `.fun` file's text — the paused-inspector wire
 # contract's `sources` hash the LSP gates its live-value overlay on
 # (visual-debugger PR2/2b). Shared by both shells' producers.
@@ -80,6 +81,16 @@ libc = "0.2"
 [target.'cfg(target_os = "android")'.dependencies]
 rtrb = "0.3"
 symphonia = { version = "0.5", default-features = false, features = ["wav", "pcm", "adpcm", "ogg", "vorbis"] }
+
+# `GET /stream`'s JPEG frames on Apple Silicon: libjpeg-turbo's NEON code takes
+# under half the time of `jpeg-encoder`, which has none. Linked in statically:
+# what ships it carries THIRD-PARTY-NOTICES.md.
+[target.'cfg(all(target_os = "macos", target_arch = "aarch64"))'.dependencies]
+turbojpeg = { version = "1.6", default-features = false, features = ["cmake", "require-simd"] }
+
+# Elsewhere: pure Rust, about twice as fast as `image`'s encoder.
+[target.'cfg(not(all(target_os = "macos", target_arch = "aarch64")))'.dependencies]
+jpeg-encoder = "0.7.1"
 
 # Conditionally include dependencies for the WebAssembly target
 [target.'cfg(target_arch = "wasm32")'.dependencies]

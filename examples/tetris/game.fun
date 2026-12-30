@@ -7,6 +7,7 @@ let boardWidth = 10.0
 let boardHeight = 20.0
 let boardLeft = -8.0
 let boardBottom = -10.0
+let boardMiddle = boardLeft + boardWidth / 2.0
 
 type Phase =
   | Playing
@@ -133,7 +134,9 @@ let fresh = {
   phase: Playing,
   clearTimer: 0.0,
   flashRows: [],
-  heldKeys: []
+  heldKeys: [],
+  aspect: 4.0 / 3.0,
+  keys: true
 }
 
 let init = fresh
@@ -285,7 +288,7 @@ let softDrop = (model) =>
 let keyHeld = (model, key) => model.heldKeys |> List.any((held) => held == key)
 
 let handlePress = (model, key) =>
-  if key == Key.R then { fresh with heldKeys: model.heldKeys }
+  if key == Key.R then { fresh with heldKeys: model.heldKeys, aspect: model.aspect, keys: model.keys }
   else if model.phase != Playing then model
   else if key == Key.A || key == Key.Left then tryMove(model, -1.0, 0.0)
   else if key == Key.D || key == Key.Right then tryMove(model, 1.0, 0.0)
@@ -304,6 +307,20 @@ let input = (model, key, isDown) =>
       { pressed with heldKeys: pressed.heldKeys |> List.append([key]) }
   else
     { model with heldKeys: model.heldKeys |> List.filter((held) => held != key) }
+
+// A phone, upright or on its side, has no keys to name.
+let hasKeys = (width, height) => width >= 500.0 && height >= 360.0
+
+expect hasKeys(640.0, 400.0)
+expect not hasKeys(390.0, 440.0)
+expect not hasKeys(850.0, 330.0)
+
+// The window's shape decides the layout.
+let sampledInput = (model, snapshot: Input.snapshot) =>
+  let mouse = snapshot.mouse in
+  if mouse.surfaceWidth > 0.0 && mouse.surfaceHeight > 0.0
+  then { model with aspect: mouse.surfaceWidth / mouse.surfaceHeight, keys: hasKeys(mouse.surfaceWidth, mouse.surfaceHeight) }
+  else model
 
 let gravityStep = (interval, model) =>
   if model.phase != Playing || model.fallTimer < interval then model
@@ -396,7 +413,7 @@ let horizontalGrid =
   List.range(boardHeight + 1.0)
   |> List.map((row) =>
       Sprite.rectangle(gridColor, boardWidth, 0.05)
-      |> Sprite.move(-3.0, boardBottom + row))
+      |> Sprite.move(boardMiddle, boardBottom + row))
 
 let label = (text, y) =>
   Sprite.text(Color.rgb(0.45, 0.55, 0.76), 0.44, text)
@@ -427,21 +444,43 @@ let preview = (kind) =>
 let statusOverlay = (model) =>
   if model.phase == GameOver then
     Sprite.group([
-      Sprite.rectangle(dark, 9.4, 4.4) |> Sprite.opacity(0.92) |> Sprite.move(-3.0, 0.0),
-      Sprite.text(pink, 0.92, "STACK OVER") |> Sprite.move(-3.0, 0.65),
-      Sprite.text(ink, 0.4, "PRESS R TO RESTART") |> Sprite.move(-3.0, -0.65)
+      Sprite.rectangle(dark, 9.4, 4.4) |> Sprite.opacity(0.92) |> Sprite.move(boardMiddle, 0.0),
+      Sprite.text(pink, 0.92, "STACK OVER") |> Sprite.move(boardMiddle, 0.65),
+      Sprite.text(ink, 0.4, "PRESS RESTART (R)") |> Sprite.move(boardMiddle, -0.65)
     ])
   else if model.phase == Clearing then
     Sprite.text(white, 0.58, "LINE CLEAR")
     |> Sprite.opacity(0.35 + 0.65 * (model.clearTimer / 0.32))
-    |> Sprite.move(-3.0, 0.0)
+    |> Sprite.move(boardMiddle, 0.0)
   else Sprite.blank()
+
+// The next piece and the numbers, for a window too narrow for the panel.
+let slimPanel = (model) =>
+  let entry = (name, value, y) =>
+    Sprite.group([
+      Sprite.text(Color.rgb(0.45, 0.55, 0.76), 0.6, name) |> Sprite.moveY(y),
+      Sprite.text(ink, 0.8, Text.fixed(value, 0.0)) |> Sprite.moveY(y - 1.05)
+    ]) in
+  Sprite.group([
+    Sprite.rectangle(Color.rgb(0.045, 0.05, 0.13), 4.4, 20.8),
+    Sprite.text(Color.rgb(0.45, 0.55, 0.76), 0.6, "NEXT") |> Sprite.moveY(9.0),
+    preview(nextKind(model.pieceIndex + 1.0)) |> Sprite.move(-7.0, 1.2),
+    entry("SCORE", model.score, 4.0),
+    entry("LINES", model.lines, 1.0),
+    entry("LEVEL", model.level + 1.0, -2.0),
+    if not model.keys then Sprite.blank()
+    else
+      ["A/D MOVE", "W TURN", "Z BACK", "S DOWN", "SPACE DROP", "R RESTART"]
+      |> List.indexedMap((i, keys) =>
+          Sprite.text(Color.rgb(0.58, 0.65, 0.82), 0.4, keys) |> Sprite.moveY(-5.2 - i * 0.85))
+      |> Sprite.group
+  ])
 
 let draw = (model, tts) =>
   let playfield =
     Sprite.group([
-      Sprite.rectangle(Color.rgb(0.11, 0.13, 0.3), 10.8, 20.8) |> Sprite.move(-3.0, 0.0),
-      Sprite.rectangle(well, 10.2, 20.2) |> Sprite.move(-3.0, 0.0),
+      Sprite.rectangle(Color.rgb(0.11, 0.13, 0.3), 10.8, 20.8) |> Sprite.move(boardMiddle, 0.0),
+      Sprite.rectangle(well, 10.2, 20.2) |> Sprite.move(boardMiddle, 0.0),
       Sprite.group(verticalGrid),
       Sprite.group(horizontalGrid),
       if model.phase == Playing
@@ -453,7 +492,7 @@ let draw = (model, tts) =>
       else Sprite.blank(),
       statusOverlay(model)
     ]) in
-  let panel =
+  let panel = () =>
     Sprite.group([
       Sprite.rectangle(Color.rgb(0.045, 0.05, 0.13), 9.0, 20.8) |> Sprite.move(7.0, 0.0),
       Sprite.text(cyan, 0.92, "NEON") |> Sprite.move(7.0, 9.0),
@@ -477,12 +516,17 @@ let draw = (model, tts) =>
       Sprite.text(Color.rgb(0.25, 0.78, 0.92), 0.3, "PURE DATA  //  ZERO PHYSICS")
       |> Sprite.move(7.0, -9.25)
     ]) in
+  // A tall or small window drops the wide panel for a slim one, so the board fills it.
+  let narrow = model.aspect < 4.0 / 3.0 || not model.keys in
+  let tall = if narrow then Math.max(21.6, 16.2 / model.aspect) else 24.0 in
+  let wide = tall * model.aspect in
   Frame.create2D(
-    Camera2D.create(32.0, 24.0),
+    Camera2D.create(wide, tall),
     Sprite.group([
-      Sprite.rectangle(dark, 32.0, 24.0),
+      Sprite.rectangle(dark, wide, tall),
       Sprite.circle(Color.rgb(0.08, 0.2, 0.42), 7.0) |> Sprite.opacity(0.18) |> Sprite.move(-11.0, 8.0),
       Sprite.circle(Color.rgb(0.5, 0.05, 0.3), 6.0) |> Sprite.opacity(0.14) |> Sprite.move(12.0, -8.0),
-      playfield,
-      panel
+      if narrow
+      then Sprite.group([playfield |> Sprite.moveX(-2.5 - boardMiddle), slimPanel(model) |> Sprite.moveX(5.4)])
+      else Sprite.group([playfield, panel()])
     ]))

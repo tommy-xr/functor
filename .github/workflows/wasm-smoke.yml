@@ -35,7 +35,7 @@ jobs:
   wasm-smoke:
     if: github.event.action != 'closed'
     runs-on: ubuntu-latest
-    timeout-minutes: 50
+    timeout-minutes: 65
     steps:
       - uses: actions/checkout@v6
 
@@ -149,6 +149,11 @@ jobs:
       - name: Run touch wasm e2e
         run: npm run test:touch-wasm
 
+      # The CLI's page and the site's player.html handle input, UI, the webview
+      # and touch the same way, through the module they share.
+      - name: Run page glue e2e
+        run: npm run test:page-glue
+
       # The multiplayer session hosted in the browser: a server + two client
       # panes, each its own `player.html?net=embedder` runtime, routed by the
       # host page's net coordinator over the embedder seam. Same "works native,
@@ -184,6 +189,9 @@ jobs:
 
       - name: Run web player state browser test
         run: npm run test:state-web
+
+      - name: Run native and web physics parity test
+        run: npm run test:physics-web
 
       - name: Run site sandbox browser tests
         run: npm run test:site

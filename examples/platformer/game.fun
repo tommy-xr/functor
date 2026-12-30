@@ -141,8 +141,10 @@ let tick = (model, dt, tts) =>
 
 // --- 2D rendering ---
 
+let skyBlue = Color.rgb(0.20, 0.64, 0.88)
+
 let sky = () =>
-  Sprite.rectangle(Color.rgb(0.20, 0.64, 0.88), 24.0, 13.5)
+  Sprite.rectangle(skyBlue, 24.0, 13.5)
 
 // Simple geometric scenery keeps the Elm-playground flavor alongside the
 // image sprites. Earlier group entries draw behind later ones.
@@ -200,4 +202,5 @@ let character = (model, tts) =>
 
 let draw = (model, tts) =>
   Frame.create2D(Camera2D.create(24.0, 13.5), world(model, tts))
-    |> Frame.withClearColor(Color.rgb(0.08, 0.16, 0.25))
+    // More sky, in a window of another shape.
+    |> Frame.withClearColor(skyBlue)

@@ -5,14 +5,22 @@ import type {
   InputCommand,
   KeyName,
   MouseButtonName,
+  PhysicsOptions,
+  PhysicsSummary,
   ProjectAssets,
   ProjectSources,
   RuntimeState,
   Scene,
+  SceneSummary,
+  SceneSummaryOptions,
   StepUntilOptions,
   WaitForOptions,
   TouchPhaseName,
   TouchSnapshot,
+  TraceSummary,
+  TraceSummaryOptions,
+  UiControls,
+  UiOptions,
   XrInputSample,
   XrInputSnapshot,
 } from "./types.js";
@@ -51,6 +59,41 @@ export class FunctorClient {
     return this.http.getJson<unknown>("/trace");
   }
 
+  /** What the current frame draws, bounded: node counts by kind and the first
+   * `limit` (default 100) drawn nodes, or those of `kinds`. */
+  sceneSummary({ kinds, limit }: SceneSummaryOptions = {}): Promise<SceneSummary> {
+    return this.summary("/scene/summary", { kind: kinds, limit });
+  }
+
+  /** The physics bodies by tag and the pairs touching now (one of each
+   * dynamic), each bounded to `limit` (default 100); with `tags`, those bodies
+   * and contacts with one. */
+  physics({ tags, limit }: PhysicsOptions = {}): Promise<PhysicsSummary> {
+    return this.summary("/physics", { tag: tags, limit });
+  }
+
+  /** The controls the game shows in its `ui` and `webview`: the first `limit`
+   * (default 100), or those of `kinds`. Use one with
+   * `input({ type: event, slot, kind: "Clicked" })`. */
+  ui({ kinds, limit }: UiOptions = {}): Promise<UiControls> {
+    return this.summary("/ui", { kind: kinds, limit });
+  }
+
+  /** The paused frame's entry-point calls, bounded to `limit` (default 100)
+   * and, with `entries`, to those entry points. `fields` adds each call's
+   * `result` or `bindings`. */
+  traceSummary({ entries, fields, limit }: TraceSummaryOptions = {}): Promise<TraceSummary> {
+    return this.summary("/trace/summary", { entry: entries, fields, limit });
+  }
+
+  private summary<T>(path: string, options: Record<string, readonly string[] | number | undefined>): Promise<T> {
+    const query = Object.entries(options)
+      .filter(([, value]) => value !== undefined && !(Array.isArray(value) && value.length === 0))
+      .map(([key, value]) => `${key}=${[value].flat().map((item) => encodeURIComponent(String(item))).join(",")}`)
+      .join("&");
+    return this.http.getJson<T>(query ? `${path}?${query}` : path);
+  }
+
   /** Keys the runtime currently considers held (structured, game-agnostic). */
   async heldKeys(): Promise<KeyName[]> {
     return (await this.state()).input.held_keys;
@@ -80,9 +123,20 @@ export class FunctorClient {
     return (await this.state()).input.touch;
   }
 
-  /** Capture the next rendered frame as PNG bytes. */
-  capture(): Promise<Buffer> {
-    return this.http.postBinary("/capture");
+  /** Capture the next rendered frame as PNG bytes; with `frame`, wait for a
+   * picture of that game frame or later, numbered as `state().frame`. Rejects
+   * after 8 seconds without it. */
+  capture({ frame }: { frame?: number } = {}): Promise<Buffer> {
+    if (frame === undefined) return this.http.postBinary("/capture");
+    return this.http.postBinary(`/capture?frame=${frame}`, undefined, (headers) => {
+      // A runtime before protocol v70 ignores `frame` and names none.
+      const shown = headers.get("x-functor-frame");
+      if (shown === null || !(Number(shown) >= frame)) {
+        throw new Error(
+          `capture: the runtime did not wait for frame ${frame} (it needs debug protocol v70)`,
+        );
+      }
+    });
   }
 
   // --- Program lifecycle --------------------------------------------------

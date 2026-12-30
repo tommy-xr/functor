@@ -233,7 +233,7 @@ its cell's compound, so a fixed body that moves every frame belongs kinematic.
 Kinematic, sensor and mesh bodies stay bodies. Fusing depends only on the declarations,
 so a memoized world stays byte-identical to the same bodies declared flat.
 A compound orders its contacts differently from separate bodies, so a scene's
-trajectories differ slightly from an unfused run. A JSON `snapshot`/`restore` round trip of
+trajectories differ slightly from an unfused run. A `snapshot`/`restore` round trip of
 a body touching several parts is equal in value, not bytes: parry keeps a
 compound's per-part contact cache in a hash map, whose order the round trip
 may change (lookups only, so the simulation is unaffected). Checkpoints clone
@@ -352,6 +352,51 @@ a teaching error. Rays and contacts report the body's tag.
   rotation: a turn is followed to within 5 mm (at most 256 steps, so coarser
   for a long prop turning far), not exactly.
 
+### One grid to draw and collide with: `Physics.heightmap`
+
+`grid |> Physics.heightmap(w, h, d)` is a shape with exactly the triangles of
+`Scene.heightmap(grid) |> Scene.scaleXYZ(w, h, d)`: both build their mesh from
+one index and sample function, so a ball rests on what is drawn. It is a
+`Physics.trimesh` underneath, so the section above applies: fixed or kinematic,
+one-sided, built once per value, reused by rewinds and re-declarations. Being
+one-sided, ground that rises past a body's centre (an edit to the heights, say)
+leaves the body below it, falling: lift the body too, with `Physics.reset`.
+
+`Physics.heightfield` is the other source of heights: an image, through a
+`Terrain.t`, streamed and drawn with levels of detail. A grid the game computes
+has no image to load, so it takes this road instead.
+
+`examples/physics` has a curved bank made this way: kick the ball and it rolls
+up the bank and back.
+
+### Several shapes in one body: `Physics.compound`
+
+`Physics.compound([{ shape, pose }, …])` is a shape made of boxes, spheres,
+capsules and cylinders, each at a pose in the body's own axes
+(`Quat.toMappedPose(position, Quat.identity)` for an unturned one). A dynamic cup,
+hammer or table needs it: `Physics.trimesh` has no volume, and separate bodies
+don't move together. (Level geometry doesn't: fixed bodies already fuse, and a
+cup that never moves can be five of them.)
+
+| | |
+| --- | --- |
+| Identity | one body, one tag; queries, commands and events never name a part |
+| Mass | parts by volume at one density, an overlap counted twice; `Physics.mass` sets the total and keeps the balance |
+| Centre | `Physics.at` places the origin, wherever the centre of mass is; it turns about its centre of mass |
+| Material | friction and restitution are the body's |
+| Sensor | the body's; every part detects, a gap between parts doesn't |
+| Contacts | one per pair of bodies, in `Physics.events` and in `GET /physics`, however many parts touch |
+| `GET /physics` | one body, at its origin's pose |
+| Changing it | rebuilds the body where it is, moving as it was; the same parts from a fresh list change nothing |
+
+It is one rapier compound collider, so pairs of bodies cost one broad-phase
+entry each and only the parts near a contact are tested. An empty list, a
+trimesh part and a nested compound are teaching errors, and `Physics.shapeCast`,
+`Physics.sweep` and `Physics.character` still take a single solid.
+
+`examples/physics` has one: a tub that catches the ball, drawn from the same
+list as its shape.
+
 ### Held props: full poses and spin
 
 A body can sit at the same `Camera3D.mappedPose` its visual draws at, read
@@ -382,6 +427,30 @@ that pose back, and be thrown spinning:
 A release is one frame: declare the held prop `dynamic |> atPose(released)`
 and return `Effect.batch([setVelocity(t, v), setAngularVelocity(t, w)])`.
 Without the commands the body keeps the kinematic velocities it had.
+
+### Putting a body back: `Physics.reset`
+
+`Physics.reset(tag, { pose, velocity, angularVelocity })` is one command that
+writes a dynamic body's pose (a `Camera3D.mappedPose`) and both velocities: a
+respawn, a re-tee, a new throw.
+
+- **Whole or not at all.** It applies after reconcile, before the first
+  substep, so a frame shows the old motion or the reset, never a moved body
+  that still carries its old velocity or spin. It is one entry in the recorded
+  command list, so replay and rewind land the same way.
+- **On a frame that takes no step** it stays queued, through a hot reload too
+  (queued commands belong to the world). A declaration changed in the same
+  frame, or a body the reload rebuilt, takes the reset last.
+- **It drops what was queued before it** for that body: a force or impulse from
+  earlier in the frame goes with the old motion. Commands queued after it apply
+  on top.
+- **The declaration is untouched**, as with `teleport`, so redeclaring the body
+  unchanged doesn't move it back.
+- **Dynamic bodies only.** On any other it warns and does nothing. An upright
+  body takes the pose and velocity; a non-zero `angularVelocity` warns.
+
+`Effect.batch([teleport, setVelocity, setAngularVelocity])` lands in one step
+as well, but keeps the body's rotation and any force queued before it.
 
 ### Characters: `Physics.character`
 

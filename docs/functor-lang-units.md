@@ -38,6 +38,12 @@ A prefix minus folds into the literal (`-90deg` is `Angle.degrees(-90.0)`,
 never a negation of the branded value), matching how number patterns already
 absorb a leading `-`. Binary subtraction is untouched.
 
+On any other branded value, unary `-` derives from the brand's declared `(-)`:
+the brand's zero is `x - x`, so `-x` is `(x - x) - x` (NaN for an infinite
+value, whose zero is too). A brand without `(-)`
+refuses it, naming the operators it has. An unannotated operand that nothing
+pins down is a float, so `(x) => -x` keeps its type.
+
 ### The declaration
 
 ```functor
@@ -461,8 +467,6 @@ Three limits, all deliberate:
 
 - **Mixed literals.** `90deg + 45` is an error (the bare number is not lifted
   through the unit's constructor). Erroring is the conservative start.
-- **Prefix minus.** `-(someAngle)` would want a `negate` declaration, or to
-  derive from `(-)` with a zero the brand cannot supply.
 - **Structural equality for engine values** — see above.
 
 ### Explicit non-goal: dimensional analysis

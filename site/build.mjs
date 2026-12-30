@@ -69,6 +69,8 @@ const PKG_FILES = ["functor_runtime_web.js", "functor_runtime_web_bg.wasm"];
 // The shared time-travel scrubber, imported by player.html (served next to it,
 // like pkg/). Single source in the runtime crate — copied, never duplicated.
 const SCRUBBER = `${root}runtime/functor-runtime-web/scrubber.js`;
+// The input and webview glue player.html shares with the CLI's page.
+const PAGE_GLUE = `${root}runtime/functor-runtime-web/page-glue.js`;
 const TIMELINE_MODEL = `${root}runtime/functor-runtime-web/timeline-model.js`;
 
 // The editor's in-browser language intelligence (diagnostics/hover), a separate
@@ -246,6 +248,7 @@ for (const file of PKG_FILES) {
   await cp(`${PKG}/${file}`, `${dist}/pkg/${file}`);
 }
 await cp(SCRUBBER, `${dist}/scrubber.js`);
+await cp(PAGE_GLUE, `${dist}/page-glue.js`);
 await cp(TIMELINE_MODEL, `${dist}/timeline-model.js`);
 // Feature-showcase GIFs (committed + optimised in site/media) → dist/media. They
 // are regenerated from the site/demos scripts; the committed copies are what the

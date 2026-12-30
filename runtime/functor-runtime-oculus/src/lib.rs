@@ -906,7 +906,8 @@ struct DebugLoopState {
     /// it last moved.
     visitor: functor_runtime_common::visitor::Visitor,
     visitor_stepped: Option<Instant>,
-    pending_capture: Option<mpsc::Sender<Result<Captured, CaptureError>>>,
+    /// With the game frame it waits for, if any.
+    pending_capture: Option<(Option<u64>, mpsc::Sender<Result<Captured, CaptureError>>)>,
     /// The last capture's PNG encode: one at a time (each holds ~140 MB).
     capture_encode: Option<std::thread::JoinHandle<()>>,
     /// `None` when the runtime lacks XR_FB_display_refresh_rate.
@@ -1172,7 +1173,7 @@ fn service_debug_request(
     via_link: bool,
 ) {
     match request {
-        DebugRequest::Capture(response) => {
+        DebugRequest::Capture(frame, response) => {
             if !session_running {
                 let _ = response.send(Err(CaptureError::Unavailable(
                     "capture is unavailable while the XR session is not rendering".to_string(),
@@ -1184,11 +1185,9 @@ fn service_debug_request(
             } else if debug.pending_capture.is_some()
                 || debug.capture_encode.as_ref().is_some_and(|encode| !encode.is_finished())
             {
-                let _ = response.send(Err(CaptureError::Failed(
-                    "another capture is already pending".to_string(),
-                )));
+                let _ = response.send(Err(CaptureError::Busy));
             } else {
-                debug.pending_capture = Some(response);
+                debug.pending_capture = Some((frame, response));
             }
         }
         DebugRequest::State(with_model, response) => {
@@ -1342,6 +1341,12 @@ fn service_debug_request(
                 scene,
             }));
         }
+        DebugRequest::Physics(query, response) => sim.post(move |_| {
+            let _ = response.send(functor_runtime_common::physics_summary::of_game(&query));
+        }),
+        DebugRequest::Ui(response) => sim.post(move |g| {
+            let _ = response.send(functor_runtime_common::ui_controls::UiTrees::of(g));
+        }),
         DebugRequest::Trace(response) => {
             let paused = clock.is_paused();
             sim.post(move |g| {
@@ -2207,7 +2212,7 @@ pub fn android_main(app: AndroidApp) {
                                 0,
                                 |_| false,
                             );
-                            if let Some(response) = debug.pending_capture.take() {
+                            if let Some((_, response)) = debug.pending_capture.take() {
                                 let _ = response.send(Err(CaptureError::Unavailable(
                                     "capture cancelled because the XR session stopped".to_string(),
                                 )));
@@ -2386,7 +2391,7 @@ pub fn android_main(app: AndroidApp) {
             // is absent. Do not read those poses or submit them for compositor
             // reprojection; a mono authored-camera fallback would be actively
             // misleading here.
-            if let Some(response) = debug.pending_capture.take() {
+            if let Some((_, response)) = debug.pending_capture.take() {
                 let _ = response.send(Err(CaptureError::Unavailable(
                     "capture is unavailable because XR tracking is invalid".to_string(),
                 )));
@@ -2547,7 +2552,7 @@ pub fn android_main(app: AndroidApp) {
             // `should_render` controls layer submission, not tracking
             // validity. Keep the freshly sampled input visible to `/state`
             // while honestly declining a framebuffer capture.
-            if let Some(response) = debug.pending_capture.take() {
+            if let Some((_, response)) = debug.pending_capture.take() {
                 let _ = response.send(Err(CaptureError::Unavailable(
                     "capture is unavailable because the XR compositor declined rendering"
                         .to_string(),
@@ -2697,6 +2702,15 @@ pub fn android_main(app: AndroidApp) {
         stages.wait_ns += sim_wait_ns;
         record.sim_wait_us = us(sim_wait_ns);
         let snapshot = shown.as_ref().expect("the first frame always yields a snapshot");
+        // Not the frame asked for yet: answered before the eyes are read back.
+        let shown_frame = snapshot.state_frame();
+        if let Some((_, response)) = debug
+            .pending_capture
+            .take_if(|(wanted, _)| wanted.is_some_and(|wanted| shown_frame < wanted))
+        {
+            let _ = response.send(Err(CaptureError::NotYet(shown_frame)));
+        }
+        let capture_due = debug.pending_capture.is_some();
         // Run the camera feed while `config` asks and `settings` allows; a
         // passthrough frame clears transparent only while it is composited.
         passthrough.update(
@@ -3049,7 +3063,7 @@ images cannot be posed"
                     let (camera, projection) = eye_camera(view);
                     [projection, camera.view_matrix()]
                 });
-                functor_runtime_common::multiview::other_eye(left, right)
+                functor_runtime_common::multiview::OtherEye::new(left, right)
             });
         let at_once = shared.as_mut().filter(|_| other_eye.is_some());
         if let Some(target) = at_once {
@@ -3300,7 +3314,7 @@ images cannot be posed"
                 || loads_pending
                 || debug_active;
         }
-        if let Some(response) = debug.pending_capture.take() {
+        if let Some((_, response)) = debug.pending_capture.take() {
             let result = if let Some(error) = capture_error {
                 Err(CaptureError::Failed(error))
             } else if eyes.len() != 2 || captured_eyes.as_ref().map(Vec::len) != Some(2) {
@@ -3329,7 +3343,7 @@ images cannot be posed"
                             &captured[1],
                         );
                         let _ = response.send(
-                            png.map(|png| Captured { png, step_error }).map_err(CaptureError::Failed),
+                            png.map(|png| Captured { png, frame: shown_frame, step_error }).map_err(CaptureError::Failed),
                         );
                     };
                     // Unstarted, the request's sender drops: it answers 500.
@@ -3343,7 +3357,7 @@ images cannot be posed"
         }
     }
 
-    if let Some(response) = debug.pending_capture.take() {
+    if let Some((_, response)) = debug.pending_capture.take() {
         let _ = response.send(Err(CaptureError::Unavailable(
             "capture cancelled because the XR runtime is exiting".to_string(),
         )));

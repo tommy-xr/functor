@@ -10,9 +10,14 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
 
+#[path = "reuse/differential.rs"]
+mod differential;
+
 const T: &str = "type handle = host
 let slow : (float) => float
+impure[file]
 let read : (string) => string
+impure[physics]
 let live : () => float
 let handle : () => handle
 ";
@@ -24,6 +29,8 @@ struct TestHost {
     files: HashMap<String, String>,
     slow_calls: usize,
     live_calls: usize,
+    /// What `T.live` returns; its call count when `None`.
+    live: Option<f64>,
     reads: Vec<HostInput>,
     volatile: bool,
     /// Inputs a load checked again.
@@ -67,7 +74,7 @@ impl Host for TestHost {
             ("T.live", []) => {
                 self.live_calls += 1;
                 self.volatile = true;
-                Value::Number(self.live_calls as f64)
+                Value::Number(self.live.unwrap_or(self.live_calls as f64))
             }
             ("T.handle", []) => Value::HostData(Rc::new(Opaque)),
             _ => panic!("unexpected call {path}"),

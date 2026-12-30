@@ -172,8 +172,8 @@
 /// defaulted and omitted when false, so every other frame keeps its v17 shape.
 ///
 /// v17: triangle meshes — the `SceneObject::Geometry(Shape::Mesh)` variant,
-/// carrying positions and index triples inline. Emitted only by
-/// `Solid.toScene`, so frames without one keep their v16 shape.
+/// carrying positions and index triples inline. Emitted by
+/// `Solid.toScene` and `Scene.line`'s family, so frames without one keep their v16 shape.
 ///
 /// v16: camera-facing billboards — the `SceneObject::Geometry(Shape::Billboard)`
 /// variant (a unit quad whose local XY maps to the active pass's camera
@@ -781,6 +781,16 @@ pub trait GameProducer {
     /// The game's declarative UI tree (`ui model`), lowered by the shell to a
     /// text overlay drawn on top of the frame.
     fn ui(&self) -> crate::ui::View;
+
+    /// Whether each slot of [`GameProducer::ui`] takes its event, and of
+    /// [`GameProducer::webview`]: one past the end does not, as every slot of a
+    /// producer that drops them.
+    fn open_ui_slots(&self) -> Vec<bool> {
+        Vec::new()
+    }
+    fn open_webview_slots(&self) -> Vec<bool> {
+        Vec::new()
+    }
 
     /// The game's HTML/CSS webview tree (`webview model`), or `None` when the
     /// game defines no `webview`. The shell renders it above the frame: blitz

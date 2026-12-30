@@ -26,7 +26,7 @@ use functor_lang::project::SourceMap;
 use functor_lang::{Session, Value};
 
 use crate::functor_lang_prelude::{
-    audio_scene_of, frame_value, html_node_value, now_ms, take_ui_handlers, view_value,
+    audio_scene_of, frame_value, html_node_value, now_ms, take_ui_handlers, take_webview_handlers, view_value,
     EffectRunner, EffectTree, FunctorHost, NetEventKind, RealEffects, UiHandler,
 };
 use crate::functor_lang_producer::{
@@ -1552,8 +1552,8 @@ impl GameProducer for FunctorLangEmbeddedGame {
             ) {
                 Ok(value) => match html_node_value(&value) {
                     Some(node) => {
+                        self.webview_handlers = take_webview_handlers(node);
                         self.last_webview = Some(node.clone());
-                        self.webview_handlers = take_ui_handlers();
                     }
                     None => {
                         let _ = take_ui_handlers();
@@ -1595,6 +1595,14 @@ impl GameProducer for FunctorLangEmbeddedGame {
         // On failure this is the last good frame — a bad draw must not blank
         // the screen.
         self.last_frame.clone()
+    }
+
+    fn open_ui_slots(&self) -> Vec<bool> {
+        crate::functor_lang_prelude::open_slots(&self.session, self.names.update, &self.ui_handlers)
+    }
+
+    fn open_webview_slots(&self) -> Vec<bool> {
+        crate::functor_lang_prelude::open_slots(&self.session, self.names.update, &self.webview_handlers)
     }
 
     fn ui(&self) -> View {
@@ -1827,6 +1835,125 @@ let draw = (model, tts, alpha) =>
       Vec3.make(0.0, 0.0, 0.0)),
     Scene.cube())
 "#;
+
+    /// `GET /ui`: each enabled control takes the event it names, and each
+    /// disabled one refuses it, however the view was put together.
+    #[test]
+    fn the_controls_listed_are_the_ones_that_work() {
+        use crate::ui::{UiEvent, UiEventKind};
+        use crate::ui_controls::{list, UiQuery, UiTrees};
+        const GAME: &str = r#"
+type Msg = | Add | Buy | Speed(v: float) | Name(s: string) | Page | Note(s: string)
+let init = { adds: 0.0, buys: 0.0, speed: 0.0, name: "", pages: 0.0, note: "" }
+let tick = (m, dt, tts) => m
+let update = (m, msg) =>
+  match msg with
+  | Add => { m with adds: m.adds + 1.0 }
+  | Buy => { m with buys: m.buys + 1.0 }
+  | Speed(v) => { m with speed: v }
+  | Name(s) => { m with name: s }
+  | Page => { m with pages: m.pages + 1.0 }
+  | Note(s) => { m with note: s }
+let ui = (m) =>
+  let add = Ui.button("add", Add) in
+  let buy = Ui.button("buy", Buy) in
+  Ui.column([add, buy, Ui.disabled(true, buy), Ui.slider(0.0, 5.0, m.speed, Speed), Ui.textInput(m.name, Name)])
+let webview = (m) =>
+  Html.div([], [Html.button([Attr.onClick(Page)], [Html.text("page")]), Html.input([Attr.onInput(Note)])])
+let draw = (m, tts) =>
+  Frame.create(Camera3D.lookAt(Vec3.make(0.0, 0.0, -5.0), Vec3.make(0.0, 0.0, 0.0)), Scene.cube())
+"#;
+        let mut game = embedded(GAME);
+        let time = frame_time(0.0, 0.1);
+        game.tick(time.clone());
+        game.render(time.clone());
+        let controls = list(&UiTrees::of(&game), UiQuery::parse("").unwrap()).controls.items;
+        let enabled: Vec<_> = controls.iter().map(|control| (control.slot, control.enabled)).collect();
+        // `buy` is shown twice, and disabling one disables the slot they share.
+        assert_eq!(enabled, [(0, true), (1, false), (1, false), (2, true), (3, true), (0, true), (1, true)]);
+        for control in controls {
+            let kind = match control.kind {
+                "slider" => UiEventKind::SliderChanged(4.0),
+                "text_input" => UiEventKind::TextChanged("kit".into()),
+                _ => UiEventKind::Clicked,
+            };
+            let event = UiEvent { slot: control.slot, kind };
+            match control.event {
+                "ui_event" => game.ui_event(event),
+                _ => game.webview_event(event),
+            }
+        }
+        game.tick(time);
+        assert_eq!(
+            game.state_json(),
+            serde_json::json!({ "adds": 1.0, "buys": 0.0, "speed": 4.0, "name": "kit", "pages": 1.0, "note": "kit" })
+        );
+
+        let mut deaf = embedded(&GAME.replace("let update =", "let unused ="));
+        deaf.render(frame_time(0.0, 0.1));
+        let controls = list(&UiTrees::of(&deaf), UiQuery::parse("").unwrap()).controls.items;
+        assert!(controls.len() == 7 && controls.iter().all(|control| !control.enabled), "nothing receives them");
+    }
+
+    /// A disabled control in the webview refuses its event, and `GET /ui` says
+    /// so. A slot also shown on an enabled control still works from there.
+    #[test]
+    fn a_disabled_webview_control_refuses_its_event() {
+        use crate::ui::{UiEvent, UiEventKind};
+        use crate::ui_controls::{list, UiQuery, UiTrees};
+        const GAME: &str = r#"
+type Msg = | Hit(name: string) | Typed(text: string)
+let init = { hits: [], locked: true }
+let tick = (m, dt, tts) => m
+let update = (m, msg) =>
+  match msg with
+  | Hit("unlock") => { m with locked: false }
+  | Hit(name) => { m with hits: List.append([name], m.hits) }
+  | Typed(text) => { m with hits: List.append([text], m.hits) }
+let webview = (m) =>
+  let off = if m.locked then [Attr.attr("disabled", "")] else [] in
+  let shared = Attr.onClick(Hit("shared")) in
+  // Its other element is text in a textarea, which nobody can click.
+  let quoted = Attr.onClick(Hit("quoted")) in
+  Html.div([Attr.onClick(Hit("page"))], [
+    Html.button(List.append(off, [Attr.onClick(Hit("buy"))]), [
+      Html.span([Attr.onClick(Hit("inside"))], [Html.text("Buy")])]),
+    Html.input(List.append(off, [Attr.onInput(Typed)])),
+    Html.element("fieldset", off, [
+      Html.element("legend", [], [Html.button([Attr.onClick(Hit("legend"))], [])]),
+      Html.button([Attr.onClick(Hit("fenced"))], []),
+      Html.div([Attr.onClick(Hit("div"))], []),
+      Html.button([shared], [])]),
+    Html.button([shared], []),
+    Html.button(List.append(off, [quoted]), []),
+    Html.element("textarea", [], [Html.span([quoted], [])]),
+    Html.button([Attr.onClick(Hit("unlock"))], [Html.text("unlock")])])
+let draw = (m, tts) =>
+  Frame.create(Camera3D.lookAt(Vec3.make(0.0, 0.0, -5.0), Vec3.make(0.0, 0.0, 0.0)), Scene.cube())
+"#;
+        let mut game = embedded(GAME);
+        let time = frame_time(0.0, 0.1);
+        // Use every control listed, `unlock` last.
+        let mut use_all = |game: &mut FunctorLangEmbeddedGame| {
+            game.render(time.clone());
+            let controls = list(&UiTrees::of(game), UiQuery::parse("").unwrap()).controls.items;
+            for control in &controls {
+                let kind = match control.kind {
+                    "text_input" => UiEventKind::TextChanged("typed".into()),
+                    _ => UiEventKind::Clicked,
+                };
+                game.webview_event(UiEvent { slot: control.slot, kind });
+            }
+            controls.iter().map(|control| control.enabled).collect::<Vec<_>>()
+        };
+        // page, buy, inside, typed, legend, fenced, div, shared twice, quoted, unlock.
+        let enabled = use_all(&mut game);
+        assert_eq!(enabled, [true, false, false, false, true, false, true, false, true, false, true]);
+        // `shared` is one slot: its event arrives for both, by the enabled one.
+        assert_eq!(game.state_json()["hits"], serde_json::json!(["page", "legend", "div", "shared", "shared"]));
+        assert!(use_all(&mut game).iter().all(|enabled| *enabled), "unlocked");
+        assert_eq!(game.state_json()["hits"].as_array().unwrap().len(), 5 + 10);
+    }
 
     /// The headset's `POST /pick`: the model, time and alpha of the last frame
     /// drawn, not `init`'s, and a hand's aim from the sample. The running game
@@ -2357,6 +2484,63 @@ let probe = Physics.cast(Vec3.make(0.0, 10.0, 0.0), Vec3.make(0.0, -1.0, 0.0), 1
         game.reload_project(&files(2.0)).expect("reloads");
         assert!(!same(&data, &global(&game, "Level.data")), "the file it read changed");
         assert!(matches!(global(&game, "size"), Value::Number(n) if n == 4.0), "and its readers");
+    }
+
+    /// A `Physics.reset` returned on a frame too short to step stays queued
+    /// through a hot reload that rebuilds the body, and through a rewind to
+    /// that frame. Every frame shows the old throw or the whole reset.
+    #[test]
+    fn a_reset_queued_across_a_hot_reload_and_a_rewind_applies_whole() {
+        const GAME: &str = r#"
+let ballTag = Physics.tag("ball")
+let still = Vec3.make(0.0, 0.0, 0.0)
+let tee = {
+  position: { x: 9.0, y: 1.0, z: 0.0 }, forward: { x: 0.0, y: 0.0, z: 1.0 }, up: { x: 0.0, y: 1.0, z: 0.0 }
+}
+let init = 0.0
+let tick = (m, dt, tts) =>
+  if m == 10.0 then (m + 1.0, Physics.reset(ballTag, { pose: tee, velocity: still, angularVelocity: still }))
+  else (m + 1.0, Effect.none())
+let physics = (m) =>
+  Physics.scene(still, [
+    Physics.dynamic(ballTag, Physics.sphere(0.5)) |> Physics.mass(1.0) |> Physics.velocity(Vec3.make(2.0, 0.0, 0.0))])
+let draw = (m, tts) => Frame.create(Camera3D.lookAt(Vec3.make(0.0, 0.0, -5.0), still), Scene.cube())
+"#;
+        let files = vec![("game.fun".to_string(), GAME.to_string())];
+        let mut game = FunctorLangEmbeddedGame::create(files, Box::new(NativePlatform)).expect("loads");
+        let mut tts = 0.0;
+        let mut step = |game: &mut FunctorLangEmbeddedGame, dts: f32| {
+            tts += dts;
+            game.tick(frame_time(tts, dts));
+        };
+        // Where the ball is along x, and how fast it moves.
+        let ball = || {
+            physics::with_world(physics::DEFAULT_WORLD, |w| {
+                (w.body_transform("ball").unwrap().0[0], w.body_velocity("ball").unwrap()[0])
+            })
+            .unwrap()
+        };
+        for _ in 0..10 {
+            step(&mut game, physics::FIXED_DT);
+        }
+        let thrown = ball();
+        assert!(thrown.0 < 1.0 && thrown.1 == 2.0, "{thrown:?}");
+        step(&mut game, physics::FIXED_DT * 0.25);
+        let short = game.current_scene_frame().unwrap();
+        assert_eq!(game.physics_rt.pending_commands().len(), 1);
+        assert_eq!(ball(), thrown, "no step yet, so nothing of it shows");
+
+        game.reload_source(&GAME.replace("Physics.mass(1.0)", "Physics.mass(5.0)")).expect("reloads");
+        assert_eq!(ball(), thrown);
+        for _ in 0..5 {
+            step(&mut game, physics::FIXED_DT);
+            assert_eq!(ball(), (9.0, 0.0));
+        }
+
+        game.rewind_scene_to(short).expect("rewinds");
+        assert_eq!(ball(), thrown, "in flight again");
+        step(&mut game, physics::FIXED_DT);
+        assert_eq!(ball(), (9.0, 0.0));
     }
 
     /// A hot reload keeps the recorded `invariant` failure (the model

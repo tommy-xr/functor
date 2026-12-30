@@ -142,9 +142,27 @@ impl HeightmapMesh {
     }
 }
 
+/// The grid's positions and triangles as drawn, for picking and for
+/// `Physics.heightmap`. A missing height is 0.
+pub(crate) fn heightmap_triangles(rows: usize, cols: usize, heights: &[f32]) -> (Vec<[f32; 3]>, Vec<[u32; 3]>) {
+    let positions = (0..rows * cols)
+        .map(|i| {
+            let height = heights.get(i).copied().unwrap_or(0.0);
+            [sample_at(i % cols, cols), height, sample_at(i / cols, rows)]
+        })
+        .collect();
+    let triangles = build_indices(rows, cols).chunks_exact(3).map(|t| [t[0], t[1], t[2]]).collect();
+    (positions, triangles)
+}
+
+/// Where sample `i` of `n` sits along the unit square's side.
+fn sample_at(i: usize, n: usize) -> f32 {
+    i as f32 / (n - 1) as f32 - 0.5
+}
+
 /// Triangle indices for a `rows × cols` grid — a function of the grid size only,
 /// so it's built once per mesh and never re-uploaded.
-pub(crate) fn build_indices(rows: usize, cols: usize) -> Vec<u32> {
+fn build_indices(rows: usize, cols: usize) -> Vec<u32> {
     let mut indices = Vec::with_capacity((rows - 1) * (cols - 1) * 6);
     for r in 0..rows - 1 {
         for c in 0..cols - 1 {
@@ -152,8 +170,8 @@ pub(crate) fn build_indices(rows: usize, cols: usize) -> Vec<u32> {
             let right = i + 1;
             let down = i + cols as u32;
             let down_right = down + 1;
-            // Two triangles per cell. (Backface culling is off, so winding
-            // only matters if it's enabled later.)
+            // Two triangles per cell, facing up: `Physics.heightmap` collides
+            // with that side only. (Rendering doesn't cull.)
             indices.extend_from_slice(&[i, down, down_right, i, down_right, right]);
         }
     }
@@ -181,8 +199,7 @@ fn fill_vertices(
     vertices.clear();
     for r in 0..rows {
         for c in 0..cols {
-            let x = c as f32 / (cols - 1) as f32 - 0.5;
-            let z = r as f32 / (rows - 1) as f32 - 0.5;
+            let (x, z) = (sample_at(c, cols), sample_at(r, rows));
 
             // Normal from central differences of the height field, clamped
             // to one-sided differences at the edges.
@@ -220,5 +237,23 @@ fn vertices_bytes(vertices: &[VertexPositionTexture]) -> &[u8] {
             vertices.as_ptr() as *const u8,
             std::mem::size_of_val(vertices),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What is picked and collided with is what is drawn.
+    #[test]
+    fn the_triangles_are_the_drawn_ones() {
+        let heights = [0.0, 1.0, 5.0, 2.0, 0.5, -3.0, 4.0, 0.25, 1.5, 7.0, 6.0, -1.0];
+        let (rows, cols) = (3, 4);
+        let indices = build_indices(rows, cols);
+        let mut drawn = Vec::new();
+        fill_vertices(&mut drawn, rows, cols, &heights, &indices);
+        let drawn: Vec<[f32; 3]> = drawn.iter().map(|v| v.position.into()).collect();
+        let (positions, triangles) = heightmap_triangles(rows, cols, &heights);
+        assert_eq!((positions, triangles.concat()), (drawn, indices));
     }
 }

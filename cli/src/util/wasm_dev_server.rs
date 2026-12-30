@@ -16,6 +16,10 @@ pub(crate) const JS_FILE_1: &[u8] =
 // (and by the site's player.html). Served at /scrubber.js next to pkg/.
 pub(crate) const SCRUBBER_JS: &[u8] =
     include_bytes!("../../../runtime/functor-runtime-web/scrubber.js");
+// The input, webview and host-seam glue the index page shares with the site's
+// player.html. Served at /page-glue.js.
+pub(crate) const PAGE_GLUE_JS: &[u8] =
+    include_bytes!("../../../runtime/functor-runtime-web/page-glue.js");
 pub(crate) const TIMELINE_MODEL_JS: &[u8] =
     include_bytes!("../../../runtime/functor-runtime-web/timeline-model.js");
 
@@ -153,6 +157,13 @@ impl WasmDevServer {
                     .body(SCRUBBER_JS.to_vec())
             })
             .boxed();
+        let route_page_glue = warp::path!("page-glue.js")
+            .map(|| {
+                Response::builder()
+                    .header("Content-Type", "application/javascript")
+                    .body(PAGE_GLUE_JS.to_vec())
+            })
+            .boxed();
         let route_timeline_model = warp::path!("timeline-model.js")
             .map(|| {
                 Response::builder()
@@ -172,6 +183,7 @@ impl WasmDevServer {
             .or(route_js1)
             .or(route_wasm)
             .or(route_scrubber)
+            .or(route_page_glue)
             .or(route_timeline_model);
         let routes = static_routes
             .or(route_filesystem)
@@ -195,7 +207,7 @@ impl WasmDevServer {
 
 #[cfg(test)]
 mod tests {
-    use super::{render_functor_lang_index, SCRUBBER_JS};
+    use super::{render_functor_lang_index, PAGE_GLUE_JS, SCRUBBER_JS};
 
     #[test]
     fn substitutes_the_entry_as_a_js_string() {
@@ -209,7 +221,7 @@ mod tests {
         );
         assert!(html.contains("window.__functorLangGamePath = \"game.fun\""));
         assert!(html.contains("const gameMouseCapture = true"));
-        assert!(html.contains("Press <kbd>Esc</kbd> to release mouse"));
+        assert!(html.contains("from \"./page-glue.js\""));
         assert!(html.contains(">🖱 mouse</button>"));
         assert!(html.contains("window.__functorCursorPolicy = \"captured\""));
         assert!(!html.contains("__FUNCTOR_LANG_ENTRY__"));
@@ -235,14 +247,7 @@ mod tests {
 
     #[test]
     fn visible_pointer_keeps_non_primary_webview_input_game_owned() {
-        let html = render_functor_lang_index(
-            "game.fun",
-            &["game.fun".to_string()],
-            false,
-            "visible",
-            "",
-            "",
-        );
+        let glue = std::str::from_utf8(PAGE_GLUE_JS).expect("page glue source is UTF-8");
         for expected in [
             r#"window.addEventListener("mousemove""#,
             "if (!visiblePointer || debugCameraOwnsInput()) return;",
@@ -254,17 +259,17 @@ mod tests {
             "(code !== 2 && code !== 3)",
             "if (visiblePointer && code !== 1) return;",
             r#"window.addEventListener("wheel""#,
-            "if (visiblePointer && !debugCameraOwnsInput()) deliverGameWheel(e);",
+            "if (!visiblePointer || pageScrolls || debugCameraOwnsInput() || onErrorPanel(e)) return;",
             "{ capture: true, passive: false }",
             r#"window.addEventListener("contextmenu""#,
         ] {
             assert!(
-                html.contains(expected),
-                "rendered wasm host omitted `{expected}`"
+                glue.contains(expected),
+                "the web page glue omitted `{expected}`"
             );
         }
         assert!(
-            !html.contains("functor_lang_mouse_move(e.offsetX, e.offsetY)"),
+            !glue.contains("functor_lang_mouse_move(e.offsetX, e.offsetY)"),
             "visible movement must not be delivered by both window and canvas"
         );
     }

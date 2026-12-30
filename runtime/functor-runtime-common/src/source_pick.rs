@@ -296,7 +296,7 @@ fn scene_value(value: &Value) -> Option<&Scene3D> {
     }
 }
 
-fn children(obj: &SceneObject) -> &[Scene3D] {
+pub(crate) fn children(obj: &SceneObject) -> &[Scene3D] {
     match obj {
         SceneObject::Shared(inner) => children(inner),
         SceneObject::Group(items)
@@ -658,20 +658,8 @@ impl<'a> Walk<'a> {
                 cols,
                 heights,
             } => self.triangles("heightmap", address(shape), world, tagged, || {
-                let (rows, cols) = (*rows as usize, *cols as usize);
-                let mut positions = Vec::with_capacity(rows * cols);
-                for r in 0..rows {
-                    for c in 0..cols {
-                        let x = c as f32 / (cols - 1) as f32 - 0.5;
-                        let z = r as f32 / (rows - 1) as f32 - 0.5;
-                        positions.push([x, heights.get(r * cols + c).copied().unwrap_or(0.0), z]);
-                    }
-                }
-                let indices = crate::geometry::build_indices(rows, cols);
-                let triangles: Vec<_> = indices
-                    .chunks_exact(3)
-                    .map(|t| [t[0], t[1], t[2]])
-                    .collect();
+                let (positions, triangles) =
+                    crate::geometry::heightmap_triangles(*rows as usize, *cols as usize, heights);
                 (positions.into(), triangles.into())
             }),
             Shape::ConvexPolygon { points } => {

@@ -38,7 +38,7 @@ use functor_runtime_common::jobs::JobProgram;
 use functor_runtime_common::data_watch::{self, DataWatch};
 use functor_runtime_common::events::{self, RuntimeEvent};
 use functor_runtime_common::functor_lang_prelude::{
-    audio_scene_of, frame_value, html_node_value, take_ui_handlers, view_value, EffectRunner,
+    audio_scene_of, frame_value, html_node_value, take_ui_handlers, take_webview_handlers, view_value, EffectRunner,
     EffectTree, FunctorHost, NetEventKind, RealEffects, UiHandler,
 };
 use functor_runtime_common::functor_lang_producer::{
@@ -2026,8 +2026,8 @@ impl Game for FunctorLangGame {
             ) {
                 Ok(value) => match html_node_value(&value) {
                     Some(node) => {
+                        self.webview_handlers = take_webview_handlers(node);
                         self.last_webview = Some(node.clone());
-                        self.webview_handlers = take_ui_handlers();
                     }
                     None => {
                         let _ = take_ui_handlers();
@@ -2089,6 +2089,14 @@ impl Game for FunctorLangGame {
     fn record_stage_timing(&mut self, sim_ns: u64, wait_ns: u64) {
         self.sim_ns += sim_ns;
         self.sim_wait_ns += wait_ns;
+    }
+
+    fn open_ui_slots(&self) -> Vec<bool> {
+        functor_runtime_common::functor_lang_prelude::open_slots(&self.session, self.names.update, &self.ui_handlers)
+    }
+
+    fn open_webview_slots(&self) -> Vec<bool> {
+        functor_runtime_common::functor_lang_prelude::open_slots(&self.session, self.names.update, &self.webview_handlers)
     }
 
     fn ui(&self) -> View {
@@ -4192,7 +4200,8 @@ Vec3.make(0.0, 0.0, 0.0)), Scene.cube())\n\
                | WebClicked => { m with web: m.web + 1.0 }\n\
              let tick = (m, dt, tts) => { m with t: m.t + dt }\n\
              let ui = (m) => Ui.button(\"ui\", UiClicked)\n\
-             let webview = (m) => Html.button([Attr.onClick(WebClicked)], [Html.text(\"web\")])\n\
+             let webview = (m) => Html.div([], [Html.button([Attr.onClick(WebClicked)], [Html.text(\"web\")]),\n\
+             Html.button([Attr.attr(\"disabled\", \"\"), Attr.onClick(WebClicked)], [])])\n\
              let draw = (m, tts) => Frame.create(Camera3D.lookAt(Vec3.make(0.0, 0.0, -5.0), Vec3.make(0.0, 0.0, 0.0)), Scene.cube())\n",
         )
         .expect("write game");
@@ -4216,10 +4225,10 @@ Vec3.make(0.0, 0.0, 0.0)), Scene.cube())\n\
         // Live continuation: a render adopts both handler tables (the tree the
         // user saw), then the shell reports a webview click, then N frames run.
         let _ = game.render(FrameTime { tts, dts: SUB_DT });
-        game.webview_event(UiEvent {
-            slot: 0,
-            kind: UiEventKind::Clicked,
-        });
+        // Slot 1's button is disabled: recorded, but refused live and in replay.
+        for slot in [0, 1] {
+            game.webview_event(UiEvent { slot, kind: UiEventKind::Clicked });
+        }
         let mut live: Vec<String> = Vec::with_capacity(N);
         for _ in 0..N {
             tts += SUB_DT;
@@ -4242,7 +4251,7 @@ Vec3.make(0.0, 0.0, 0.0)), Scene.cube())\n\
             .flatten()
             .filter(|e| matches!(e, functor_runtime_common::RecordedInput::WebviewEvent(_)))
             .count();
-        assert_eq!(webview_events, 1, "exactly one recorded webview click");
+        assert_eq!(webview_events, 2, "both webview clicks are recorded");
 
         // Forward-step from the fork, replaying the recorded log: every frame's
         // model reproduces the live continuation exactly (divisions = N fine

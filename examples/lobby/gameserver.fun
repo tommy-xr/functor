@@ -41,12 +41,12 @@ let update = (m: Model, msg: Msg) =>
        Effect.sendMsg(id, Protocol.Register(serverName, gameUrl)))
   | ClientPacket(cid, wire) =>
       (match wire with
-       | Protocol.Join(who) =>
+       | Protocol.Join(attempt, who) =>
            // Track the joined connection (idempotent per cid); ClientGone
            // delists it, so `joined` is the CURRENT roster.
            ({ m with joined:
                 [cid, ..m.joined |> List.filter((c) => not c == cid)] },
-            Effect.sendMsg(cid, Protocol.Welcome(Text.concat("hello, ", who))))
+            Effect.sendMsg(cid, Protocol.Welcome(attempt, Text.concat("hello, ", who))))
        | _ => m)
   | ClientGone(cid) =>
       { m with joined: m.joined |> List.filter((c) => not c == cid) }

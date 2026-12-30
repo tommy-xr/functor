@@ -66,9 +66,10 @@ pub enum Anchor {
 /// API (`ui : 'model -> View`). It carries only text, layout, colors and *names*
 /// (e.g. fonts), never bytes, so it round-trips as JSON across the wasm boundary
 /// and stays introspectable. [`View::lower`] flattens it to absolute [`Label`]s.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub enum View {
     /// Renders nothing — the default `ui` for games that don't draw a HUD.
+    #[default]
     Empty,
     Text {
         text: String,

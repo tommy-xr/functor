@@ -181,7 +181,9 @@ branches and polling because it records only SDK RPC that the parent received.
 Large results such as state and scene data are summarized in trace entries; the
 submitted program can select the important fields into `return_value`. Every
 `game.capture()` call adds metadata to the text result and a PNG MCP image
-block. Because submitted code is RCE-equivalent, it can deliberately bypass
+block; `game.capture({ frame, label })` waits for game frame `frame` or later and
+puts `label` (made file-name safe, at most 64 characters) beside `frame` in that
+metadata. Because submitted code is RCE-equivalent, it can deliberately bypass
 the stdout guard and spoof protocol messages. The trace is useful observability
 for trusted automation, not a security attestation of hostile code.
 
@@ -198,7 +200,8 @@ nor `model_debug` is retained in compact mode.
 The child-side object mirrors the standalone `@functor/sdk` `FunctorClient`
 method surface within the runner's byte and call bounds:
 
-- observe: `state`, `scene`, `trace`, `capture`, `heldKeys`, `isKeyDown`,
+- observe: `state`, `scene`, `trace`, `sceneSummary({ kinds, limit })`,
+  `traceSummary({ entries, fields, limit })`, `ui({ kinds, limit })`, `physics({ tags, limit })`, `capture`, `heldKeys`, `isKeyDown`,
   `xrInput`;
 - deterministic clock: `pause`, `step`, `stepFrames`, `stepUntil`, `resume`;
 - input: `input`, `key`, `keyDown`, `keyUp`, `pressKey`, `mouseMove`,
