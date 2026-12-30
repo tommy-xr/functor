@@ -4,7 +4,7 @@ Every diagnostic carries a stable code. Key on the code: messages change freely.
 
 - `functor --json build` / `test`: `code` on each `diagnostic` event
   ([cli-output.md](cli-output.md)), and on an `error` event about the program.
-- `functor-lang check` and its siblings: `file:line:col: error[code]: message`.
+- `functor-lang`, for every error it stops on: `file:line:col: error[code]: message`.
 - Editors: the language server's `code` field, and `code` in the web editor's analysis.
 
 A code names what is wrong, not which pass noticed. Codes are never renamed or
@@ -21,7 +21,7 @@ This table is tested against it (`UPDATE_GOLDENS=1 cargo test -p functor-lang
 | `parse.invalid-string` | an unterminated string or interpolation, a bad escape, or an unmatched `}` |
 | `parse.too-deep` | an expression, type or interpolation nested past the limit |
 | `parse.misplaced` | valid syntax where it isn't allowed: a definition in a `.funi`, a `module` in a `module`, a top-level `let mut` |
-| `parse.invalid-form` | a construct written wrongly: `<-` for `:=`, a lowercase constructor, a one-element tuple pattern |
+| `parse.invalid-form` | a construct written wrongly: `<-` for `:=`, a lowercase constructor, `Shape.Circle` for `Circle` |
 | `load.unreadable` | a project file or directory can't be read |
 | `load.module-name` | a file whose name can't name a module |
 | `load.cycle` | files that depend on each other in a cycle |
@@ -31,9 +31,9 @@ This table is tested against it (`UPDATE_GOLDENS=1 cargo test -p functor-lang
 | `name.unknown-type` | no such type, or an undeclared type parameter |
 | `name.unknown-unit` | a literal suffix no `unit` declares |
 | `name.duplicate` | one name declared twice: definitions, fields, parameters, units |
-| `name.collision` | an `open` or a module whose name clashes with one already in scope |
+| `name.collision` | an `open` or a module that brings in a name already in scope |
 | `name.reserved` | a name the language or engine owns: `module Scene`, `type float` |
-| `check.type-mismatch` | a value of one type where another is needed |
+| `check.type-mismatch` | one type where another is needed |
 | `check.operand-type` | an operator on a type it doesn't take |
 | `check.not-comparable` | `==` or `!=` on functions, engine values, or two different types |
 | `check.ambiguous` | a record literal or operator that fits several types: annotate it |

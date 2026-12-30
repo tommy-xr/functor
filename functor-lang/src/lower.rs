@@ -927,15 +927,18 @@ impl Lowerer<'_> {
     }
 
     /// The teaching error for a literal whose suffix no `unit` declares.
-    fn unknown_unit(&self, suffix: &str) -> String {
+    fn unknown_unit(&self, suffix: &str) -> (Code, String) {
         // `1_000` is a digit separator, not a unit — say so rather than
         // reporting the separator as an undeclared suffix.
         if suffix.starts_with('_') {
-            return "numeric literals have no digit separators — write `1000`".to_string();
+            return (
+                Code::ParseForm,
+                "numeric literals have no digit separators — write `1000`".to_string(),
+            );
         }
         let mut known: Vec<&str> = self.units.keys().map(String::as_str).collect();
         known.sort_unstable();
-        if known.is_empty() {
+        let message = if known.is_empty() {
             format!(
                 "unknown unit `{suffix}` in `…{suffix}` — no units are declared; declare one \
 with `unit {suffix} = SomeFn` (a `(float) => 't` function), or write the call itself"
@@ -949,7 +952,8 @@ with `unit {suffix} = SomeFn` (a `(float) => 't` function), or write the call it
                     .collect::<Vec<_>>()
                     .join(", ")
             )
-        }
+        };
+        (Code::NameUnknownUnit, message)
     }
 
     /// Resolve a `unit` declaration's target in THIS module's scope — the
@@ -1058,9 +1062,10 @@ with `unit {suffix} = SomeFn` (a `(float) => 't` function), or write the call it
             // shape, are the checker's job (both need types).
             ast::Item::UnitOp(decl) => {
                 if !self.units.contains_key(&decl.suffix) {
+                    let (code, message) = self.unknown_unit(&decl.suffix);
                     return Err(LowerError {
-                        code: Code::NameUnknownUnit,
-                        message: self.unknown_unit(&decl.suffix),
+                        code,
+                        message,
                         span: decl.suffix_span,
                     });
                 }
@@ -1263,9 +1268,10 @@ with `unit {suffix} = SomeFn` (a `(float) => 't` function), or write the call it
             // ordinary call.
             ast::ExprKind::NumberUnit { value, suffix } => {
                 let Some(target) = self.units.get(&suffix).cloned() else {
+                    let (code, message) = self.unknown_unit(&suffix);
                     return Err(LowerError {
-                        code: Code::NameUnknownUnit,
-                        message: self.unknown_unit(&suffix),
+                        code,
+                        message,
                         span,
                     });
                 };
@@ -1917,7 +1923,7 @@ can't have that name — rename it"
                 // external. Constructors resolve bare.
                 if self.ctor_types.get(&segments[1]) == Some(first) {
                     return Err(LowerError {
-                        code: Code::NameUnknownMember,
+                        code: Code::ParseForm,
                         message: format!(
                             "`{}` is a constructor of the type `{first}`, not a member of a \
 module — constructors resolve bare: write `{}`",

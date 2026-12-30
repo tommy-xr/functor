@@ -16,7 +16,7 @@
 //!   reload the page to pick up edits.
 
 use std::collections::BTreeSet;
-use std::io::{Error, ErrorKind};
+use std::io::Error;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -441,8 +441,8 @@ impl FunctorLangProject {
     pub(crate) fn entry_path(&self, working_directory: &str) -> Result<PathBuf, Error> {
         let path = Path::new(working_directory).join(&self.entry);
         if !path.exists() {
-            return Err(Error::new(
-                ErrorKind::NotFound,
+            return Err(CodedError::new(
+                Code::LoadUnreadable,
                 format!("functor-lang entry not found: {}", path.display()),
             ));
         }
@@ -467,7 +467,7 @@ impl FunctorLangProject {
             &std::collections::HashMap::new(),
             &functor_prelude::bundled_modules(),
         )
-        .map_err(|e| Error::other(e.render()))?;
+        .map_err(CodedError::located)?;
         self.config_externals(&project)
     }
 
@@ -483,7 +483,7 @@ impl FunctorLangProject {
         let names = self
             .entry_role()
             .resolve(&self.entry, project)
-            .map_err(Error::other)?;
+            .map_err(|e| CodedError::new(Code::EntryContract, e))?;
         let defs: std::collections::HashMap<&str, &functor_lang::ir::Def> = project
             .module
             .defs
@@ -543,9 +543,10 @@ impl FunctorLangProject {
                 }
             };
             if let Some((api, (what, why), span)) = scan(expr, &mut pending) {
-                return Err(Error::other(project.sources.render(
-                    span.start,
-                    &format!(
+                return Err(CodedError::located(project.sources.error(
+                    Code::ReadPhase,
+                    span,
+                    format!(
                         "`config` can't read {what} ({api}): {why} — read it in a top-level \
 value `config` doesn't use"
                     ),
@@ -557,14 +558,18 @@ value `config` doesn't use"
             &|name| needed.contains(name),
             &mut FunctorHost,
         )
-        .map_err(|f| Error::other(project.sources.render(f.error.span.start, &f.error.message)))?;
+        .map_err(|f| {
+            let error = project.sources.error(Code::RunError, f.error.span, f.error.message);
+            CodedError::located(error)
+        })?;
         let value = session.global(names.config).expect("config was evaluated");
         externals_of(&value).ok_or_else(|| {
-            Error::other(format!(
+            let message = format!(
                 "`{}` must be a Config value (Config.create() |> …), got {}",
                 names.config,
                 value.kind_name()
-            ))
+            );
+            CodedError::new(Code::EntryContract, message)
         })
     }
 
@@ -615,17 +620,7 @@ value `config` doesn't use"
                 let source_line = std::fs::read_to_string(&e.path)
                     .ok()
                     .and_then(|src| nth_line(&src, e.line));
-                emit(Event::Diagnostic {
-                    severity: Severity::Error,
-                    code: e.code,
-                    file: Some(e.path.display().to_string()),
-                    line: Some(e.line),
-                    col: Some(e.col),
-                    end_line: Some(e.end_line),
-                    end_col: Some(e.end_col),
-                    message: e.message.clone(),
-                    source_line,
-                });
+                emit(Event::located(Severity::Error, e, source_line));
                 return Err(Error::other(format!("cannot load the {display} project")));
             }
         };
@@ -769,11 +764,8 @@ value `config` doesn't use"
         })?;
         let session = functor_lang::Session::load(&project.module, &mut FunctorHost)
             .map_err(|f| {
-                let at = project.sources.render(f.error.span.start, &f.error.message);
-                CodedError::new(
-                    Code::RunError,
-                    format!("cannot load the {} project: {at}", self.entry),
-                )
+                let error = project.sources.error(Code::RunError, f.error.span, f.error.message);
+                CodedError::located_in(error, &format!("cannot load the {} project: ", self.entry))
             })?;
         validate_contract(&self.entry, &session, &names)
             .map(|_| ())
@@ -793,38 +785,18 @@ value `config` doesn't use"
         let run = match functor_runtime_common::functor_lang_test::run_expects_in(project) {
             Ok(run) => run,
             Err(e) => {
-                emit(Event::Diagnostic {
-                    severity: Severity::Error,
-                    code: e.code,
-                    file: Some(e.file.display().to_string()),
-                    line: Some(e.line),
-                    col: Some(e.col),
-                    end_line: Some(e.end_line),
-                    end_col: Some(e.end_col),
-                    message: e.message,
-                    source_line: std::fs::read_to_string(&e.file)
-                        .ok()
-                        .and_then(|src| nth_line(&src, e.line)),
-                });
+                let source_line = std::fs::read_to_string(&e.path)
+                    .ok()
+                    .and_then(|src| nth_line(&src, e.line));
+                emit(Event::located(Severity::Error, e, source_line));
                 return Err(Error::other(format!("cannot run the {} tests", self.entry)));
             }
         };
 
         for case in &run.cases {
-            let Some((code, message)) = &case.failure else {
-                continue;
-            };
-            emit(Event::Diagnostic {
-                severity: Severity::Error,
-                code: *code,
-                file: Some(case.file.display().to_string()),
-                line: Some(case.line),
-                col: Some(case.col),
-                end_line: Some(case.end_line),
-                end_col: Some(case.end_col),
-                message: message.clone(),
-                source_line: case.source_line.clone(),
-            });
+            if let Some(failure) = &case.failure {
+                emit(Event::located(Severity::Error, failure.clone(), case.source_line.clone()));
+            }
         }
 
         if run.total() == 0 {
@@ -3152,19 +3124,9 @@ fn emit_at(
     code: Code,
     message: String,
 ) {
-    let (file, line, col) = project.sources.resolve(span.start);
-    let (_, end_line, end_col) = project.sources.resolve(span.end);
-    emit(Event::Diagnostic {
-        severity,
-        code,
-        file: Some(file.path.display().to_string()),
-        line: Some(line),
-        col: Some(col),
-        end_line: Some(end_line),
-        end_col: Some(end_col),
-        message,
-        source_line: nth_line(&file.src, line),
-    });
+    let error = project.sources.error(code, span, message);
+    let source_line = nth_line(&project.sources.file_at(span.start).src, error.line);
+    emit(Event::located(severity, error, source_line));
 }
 
 /// The 1-based `line`th line of `src`, without its newline — `None` when the

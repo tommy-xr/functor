@@ -169,7 +169,7 @@ when absent (`skip_serializing_if`). Every line of `--json` output is one of the
 | `server_listening` | `url` (string)                                               | the wasm dev server binds |
 | `info`             | `message` (string)                                           | neutral status (e.g. hot-reload hint, a push ack) |
 | `warning`          | `message` (string)                                           | non-fatal issue (e.g. ignored wasm runner args) |
-| `error`            | `message` (string), `hint` (string?), `code` (string?)       | a fatal error (before exit 1); `code` when it names a fault in the program that has no position, such as a missing `tick` |
+| `error`            | `message` (string), `hint` (string?); for a fault in the program such as a missing `tick`, `code` (string), and if it has a position `file`, `line`, `col`, `end_line`, `end_col` | a fatal error (before exit 1) |
 
 `code` is stable and `message` isn't: key on the code ([diagnostics.md](diagnostics.md) lists them).
 `end_line`/`end_col` are exclusive, so a diagnostic with `line` equal to `end_line` covers

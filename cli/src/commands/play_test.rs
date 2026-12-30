@@ -11,7 +11,7 @@ use functor_runtime_common::play_test::{self, Found, Game, Replay, STEPS};
 
 use super::functor_lang_project::{read_project_files, FunctorLangProject};
 use crate::{command_line, quote};
-use crate::output::{emit, Event, Severity};
+use crate::output::{emit, CodedError, Event, Severity};
 
 /// Longer than a failure takes to draw, slow assets included.
 const DRAW_WITHIN: Duration = Duration::from_secs(60);
@@ -22,6 +22,7 @@ const DRAW_WITHIN: Duration = Duration::from_secs(60);
 /// again. With `gif`, only draw the replay's.
 pub fn execute(
     project: &FunctorLangProject,
+    loaded: &functor_lang::project::Project,
     working_directory: &str,
     games: u64,
     replay: Option<&Path>,
@@ -37,7 +38,14 @@ pub fn execute(
         None => None,
     };
     let sources = read_project_files(&project.entry_path(working_directory)?)?;
-    let game = Game::load(sources, project.entry_role()).map_err(Error::other)?;
+    let game = Game::load(sources, project.entry_role()).map_err(|message| {
+        // It fails with only text; the contract check knows the kind.
+        let checked = project.check_contract(loaded).err();
+        match checked.as_ref().and_then(CodedError::of) {
+            Some(coded) => CodedError::new(coded.code(), message),
+            None => Error::other(message),
+        }
+    })?;
     if let (Some(gif), Some(Replay { game: seed, acts, faults, fingerprint, step, failure, .. })) = (gif, &replay) {
         let picture = play_test::picture(&game, *seed, acts, faults).map_err(Error::other)?;
         // Not the game that failed if its code was edited since, or a data

@@ -1050,6 +1050,7 @@ belongs in an interface (.funi) file — a `.fun` type is ordinary data"
                 // surface as a baffling error at the enclosing context.
                 if expr.is_ok() && self.peek_kind() == &TokenKind::ColonEq {
                     self.error("nothing (assignment targets must be a bare `let mut` name)")
+                        .map_err(|e| ParseError { code: Code::ParseForm, ..e })
                 } else if expr.is_ok() && self.peek_kind() == &TokenKind::Semi {
                     // `acc <- acc + 1.0;` lexes as the comparison
                     // `acc < (-acc + 1.0)`, which parses fine and only dies at

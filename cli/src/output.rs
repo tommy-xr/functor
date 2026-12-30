@@ -11,6 +11,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::OnceLock;
 
 use colored::Colorize;
+use functor_lang::project::ProjectError;
 use functor_lang::Code;
 use serde::{Serialize, Serializer};
 
@@ -35,23 +36,59 @@ fn optional_code_name<S: Serializer>(code: &Option<Code>, serializer: S) -> Resu
     code.map(Code::as_str).serialize(serializer)
 }
 
-/// A fault in the program with no position to point a diagnostic at: a missing
-/// `tick`, an Effect in `init`. Travels inside an `io::Error`.
+/// A fault in the program that ends the command rather than being listed as a
+/// diagnostic: a missing `tick`, an Effect in `init`. Travels inside an
+/// `io::Error`.
 #[derive(Debug)]
 pub struct CodedError {
     code: Code,
+    at: Option<Place>,
     message: String,
 }
 
 impl CodedError {
     pub fn new(code: Code, message: String) -> std::io::Error {
-        std::io::Error::other(CodedError { code, message })
+        std::io::Error::other(CodedError { code, at: None, message })
     }
 
-    /// The code inside `error`, if it is one of these.
-    pub fn code_of(error: &std::io::Error) -> Option<Code> {
-        Some(error.get_ref()?.downcast_ref::<CodedError>()?.code)
+    /// `error`, which its message locates too.
+    pub fn located(error: ProjectError) -> std::io::Error {
+        Self::located_in(error, "")
     }
+
+    /// [`Self::located`], saying `context` first.
+    pub fn located_in(error: ProjectError, context: &str) -> std::io::Error {
+        std::io::Error::other(CodedError {
+            code: error.code,
+            message: format!("{context}{}", error.render()),
+            at: Some(Place {
+                file: error.path.display().to_string(),
+                line: error.line,
+                col: error.col,
+                end_line: error.end_line,
+                end_col: error.end_col,
+            }),
+        })
+    }
+
+    /// The one inside `error`, if any.
+    pub fn of(error: &std::io::Error) -> Option<&CodedError> {
+        error.get_ref()?.downcast_ref()
+    }
+
+    pub fn code(&self) -> Code {
+        self.code
+    }
+}
+
+/// Where in the source; the end is exclusive.
+#[derive(Clone, Debug, Serialize)]
+pub struct Place {
+    file: String,
+    line: usize,
+    col: usize,
+    end_line: usize,
+    end_col: usize,
 }
 
 impl std::fmt::Display for CodedError {
@@ -151,6 +188,8 @@ pub enum Event {
     Error {
         #[serde(skip_serializing_if = "Option::is_none", serialize_with = "optional_code_name")]
         code: Option<Code>,
+        #[serde(flatten)]
+        at: Option<Place>,
         message: String,
         #[serde(skip_serializing_if = "Option::is_none")]
         hint: Option<String>,
@@ -295,6 +334,32 @@ impl From<functor_runtime_common::events::RuntimeEvent> for Event {
 }
 
 impl Event {
+    /// `error` as a diagnostic, with the source line it starts on.
+    pub fn located(severity: Severity, error: ProjectError, source_line: Option<String>) -> Event {
+        Event::Diagnostic {
+            severity,
+            code: error.code,
+            file: Some(error.path.display().to_string()),
+            line: Some(error.line),
+            col: Some(error.col),
+            end_line: Some(error.end_line),
+            end_col: Some(error.end_col),
+            message: error.message,
+            source_line,
+        }
+    }
+
+    /// The event for the error that ends a command.
+    pub fn fatal(error: &std::io::Error, hint: Option<String>) -> Event {
+        let coded = CodedError::of(error);
+        Event::Error {
+            code: coded.map(|coded| coded.code),
+            at: coded.and_then(|coded| coded.at.clone()),
+            message: error.to_string(),
+            hint,
+        }
+    }
+
     /// Whether `--quiet` keeps this event (errors + final status only). A log
     /// line survives `--quiet` only at warn/error — debug/info are suppressed.
     fn is_essential(&self) -> bool {

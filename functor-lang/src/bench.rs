@@ -29,6 +29,8 @@ use std::path::{Path, PathBuf};
 use std::process::exit;
 use std::time::{Duration, Instant};
 
+use functor_lang::Code;
+
 /// Warmup wall-clock before timing begins.
 const WARMUP: Duration = Duration::from_millis(50);
 /// Floor duration for one timed batch; the iteration count is calibrated up to
@@ -207,7 +209,7 @@ fn collect_dir(dir: &Path) -> Result<Vec<PathBuf>, String> {
 
 fn render_error(project: &functor_lang::project::Project, err: &functor_lang::RunError) -> String {
     let (file, line, col) = project.sources.resolve(err.span.start);
-    format!("{}:{line}:{col}: error: {}", file.path.display(), err.message)
+    super::render(&file.path, line, col, Code::RunError, &err.message)
 }
 
 /// Pretty-print a per-op nanosecond count with an appropriate unit.

@@ -2297,7 +2297,7 @@ if this position is deliberately untyped"
                     result = Type::Unknown;
                 }
                 other => {
-                    self.diag(Code::NotCallable, span, format!("cannot call {other}, not a function"));
+                    self.diag(Code::Arity, span, format!("cannot call {other}, not a function"));
                     self.infer(arg);
                     result = Type::Unknown;
                 }

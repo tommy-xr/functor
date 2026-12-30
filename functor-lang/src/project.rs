@@ -511,6 +511,23 @@ fn resolve(files: &[SourceFile], offset: usize) -> (&SourceFile, usize, usize) {
     (file, line, col)
 }
 
+/// [`SourceMap::error`] over files ascending by `base`. By span, not by file:
+/// an entry default's items are lowered with the entry but live in their own
+/// bundled file.
+fn error_at(files: &[SourceFile], code: Code, span: crate::Span, message: String) -> ProjectError {
+    let (file, line, col) = resolve(files, span.start);
+    let (_, end_line, end_col) = resolve(files, span.end);
+    ProjectError {
+        code,
+        path: file.path.clone(),
+        line,
+        col,
+        end_line,
+        end_col,
+        message,
+    }
+}
+
 /// Renders project-wide span offsets back to `file:line:col`.
 pub struct SourceMap {
     /// Ascending by `base`; the entry file first (base 0), so span-less
@@ -532,6 +549,11 @@ impl SourceMap {
     /// Render a project-wide offset as (path, line, col).
     pub fn resolve(&self, offset: usize) -> (&SourceFile, usize, usize) {
         resolve(&self.files, offset)
+    }
+
+    /// An error at a project-wide span, positioned in its file.
+    pub fn error(&self, code: Code, span: crate::Span, message: String) -> ProjectError {
+        error_at(&self.files, code, span, message)
     }
 
     /// Render an error at a project-wide span offset: `path:line:col: message`.
@@ -556,9 +578,11 @@ impl SourceMap {
     }
 }
 
-/// A project load failure, positioned in the offending file (line/col are
+/// A failure positioned in the offending file: loading the project, or
+/// anything else reported at a span ([`SourceMap::error`]). (line/col are
 /// 1-based; project-level problems — a bad module name, a cycle — report at
 /// 1:1 of the file they concern).
+#[derive(Clone, Debug)]
 pub struct ProjectError {
     pub code: Code,
     pub path: PathBuf,
@@ -893,21 +917,6 @@ fn link(files: Vec<SourceFile>) -> Result<Project, ProjectError> {
     let entry = files[0].module.clone();
 
     // Parse every file (spans land in the project-wide space).
-    // By span, not by file: an entry default's items are lowered with the
-    // entry but live in their own bundled file.
-    let render_span = |files: &[SourceFile], code: Code, span: crate::Span, message: &str| {
-        let (file, line, col) = resolve(files, span.start);
-        let (_, end_line, end_col) = resolve(files, span.end);
-        ProjectError {
-            code,
-            path: file.path.clone(),
-            line,
-            col,
-            end_line,
-            end_col,
-            message: message.to_string(),
-        }
-    };
     let mut programs: Vec<ast::Program> = Vec::new();
     for file in files.iter() {
         let parse = if file.interface {
@@ -916,7 +925,7 @@ fn link(files: Vec<SourceFile>) -> Result<Project, ProjectError> {
             parse_with_base
         };
         let program =
-            parse(&file.src, file.base).map_err(|e| render_span(&files, e.code, e.span, &e.message))?;
+            parse(&file.src, file.base).map_err(|e| error_at(&files, e.code, e.span, e.message))?;
         programs.push(program);
     }
 
@@ -968,11 +977,11 @@ fn link(files: Vec<SourceFile>) -> Result<Project, ProjectError> {
             // may each declare `module Grid`: those canonicalize apart, as
             // `Utils.Grid` / `Helpers.Grid`, and neither shadows the other.)
             if PROTECTED_NAMESPACES.contains(&name) {
-                return Err(render_span(
+                return Err(error_at(
                     &files,
                     Code::NameReserved,
                     span,
-                    &format!(
+                    format!(
                         "`module {name}` collides with the built-in `{name}` namespace — \
 rename it"
                     ),
@@ -983,11 +992,11 @@ rename it"
                     .iter()
                     .find(|f| f.module == *other)
                     .expect("module name came from files");
-                return Err(render_span(
+                return Err(error_at(
                     &files,
                     Code::NameCollision,
                     span,
-                    &format!(
+                    format!(
                         "`module {name}` collides with the module of {} — rename one",
                         other.path.display()
                     ),
@@ -1021,11 +1030,11 @@ rename it"
     for (index, program) in programs.iter().enumerate() {
         for decl in unit_decls(&program.items) {
             if let Some(&previous) = declared_in.get(decl.suffix.as_str()) {
-                return Err(render_span(
+                return Err(error_at(
                     &files,
                     Code::NameDuplicate,
                     decl.span,
-                    &format!(
+                    format!(
                         "duplicate unit `{}` — it is already declared in {} (units are \
 project-wide, like constructors)",
                         decl.suffix,
@@ -1045,7 +1054,7 @@ project-wide, like constructors)",
             units: &HashMap::new(),
         };
         let resolved = resolve_units(&program.items, Some(&env))
-            .map_err(|e| render_span(&files, e.code, e.span, &e.message))?;
+            .map_err(|e| error_at(&files, e.code, e.span, e.message))?;
         for (suffix, target, _) in resolved {
             units.insert(suffix, target);
         }
@@ -1131,7 +1140,7 @@ project-wide, like constructors)",
             units: &units,
         };
         let (module, next, module_deps) = lower_in_project(program, &env, bases)
-            .map_err(|e| render_span(&files, e.code, e.span, &e.message))?;
+            .map_err(|e| error_at(&files, e.code, e.span, e.message))?;
         bases = next;
         lowered.push(module);
         // An interface module has no runtime initializers, so its out-edges

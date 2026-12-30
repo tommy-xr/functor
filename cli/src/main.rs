@@ -791,6 +791,7 @@ async fn run(args: &Args) -> io::Result<()> {
                 match play {
                     true => commands::play_test::execute(
                         &project,
+                        &loaded,
                         &working_directory_str,
                         *games,
                         replay.as_deref(),
@@ -1107,10 +1108,8 @@ fn finish(res: io::Result<()>, started: Instant) -> tokio::io::Result<()> {
             Ok(())
         }
         Err(error) => {
-            let message = error.to_string();
-            let hint = hint_for(&message);
-            let code = output::CodedError::code_of(&error);
-            emit(Event::Error { code, message, hint });
+            let hint = hint_for(&error.to_string());
+            emit(Event::fatal(&error, hint));
             emit(Event::CommandFinished {
                 ok: false,
                 duration_ms,

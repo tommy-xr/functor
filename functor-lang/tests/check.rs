@@ -119,8 +119,7 @@ fn interpolation_is_string_and_checks_every_hole() {
 }
 
 /// The `functor-lang check` diagnostics for `examples/checks/broken.fun`, compared
-/// against the committed `broken.check` golden (rendered exactly as the CLI
-/// prints them). Regenerate with `UPDATE_GOLDENS=1 cargo test -p functor-lang`.
+/// against the committed `broken.check` golden. Regenerate with `UPDATE_GOLDENS=1 cargo test -p functor-lang`.
 /// (The file lives in its own subdirectory: with B8's file=module project
 /// loading, every `.fun` in a directory loads together, and a deliberately
 /// broken sibling would fail `functor-lang run` on the clean examples.)
@@ -129,16 +128,14 @@ fn golden_check_broken() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("examples")
         .join("checks");
-    let src = fs::read_to_string(dir.join("broken.fun")).unwrap();
     let golden_path = dir.join("broken.check");
-    let module = functor_lang::lower(functor_lang::parse(&src).unwrap()).unwrap();
-    let actual: String = functor_lang::check(&module)
-        .into_iter()
-        .map(|diag| {
-            let (line, col) = functor_lang::line_col(&src, diag.span.start);
-            format!("broken.fun:{line}:{col}: error[{}]: {}\n", diag.code, diag.message)
-        })
-        .collect();
+    let run = std::process::Command::new(env!("CARGO_BIN_EXE_functor-lang"))
+        .args(["check", "broken.fun"])
+        .current_dir(&dir)
+        .output()
+        .unwrap();
+    assert!(!run.status.success());
+    let actual = String::from_utf8(run.stderr).unwrap();
     assert!(!actual.is_empty(), "broken.fun should produce diagnostics");
     if std::env::var_os("UPDATE_GOLDENS").is_some() {
         fs::write(&golden_path, &actual).unwrap();

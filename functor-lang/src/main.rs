@@ -27,8 +27,12 @@ use functor_lang::Code;
 
 mod bench;
 
+fn render(path: &Path, line: usize, col: usize, code: Code, message: &str) -> String {
+    format!("{}:{line}:{col}: error[{code}]: {message}", path.display())
+}
+
 fn report(path: &Path, line: usize, col: usize, code: Code, message: &str) {
-    eprintln!("{}:{line}:{col}: error[{code}]: {message}", path.display());
+    eprintln!("{}", render(path, line, col, code, message));
 }
 
 fn main() {

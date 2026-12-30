@@ -5,6 +5,7 @@ use std::process::Command;
 
 /// The `diagnostic` and `error` events of `functor --json <command>` on a
 /// project of `files`, as `type code start end`.
+/// `command` may hold several words.
 fn events(command: &str, config: &str, files: &[(&str, &str)]) -> Vec<String> {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("functor.json"), config).unwrap();
@@ -14,7 +15,8 @@ fn events(command: &str, config: &str, files: &[(&str, &str)]) -> Vec<String> {
     let run = Command::new(env!("CARGO_BIN_EXE_functor"))
         .arg("-d")
         .arg(dir.path())
-        .args(["--json", command])
+        .arg("--json")
+        .args(command.split(' '))
         .output()
         .unwrap();
     assert!(!run.status.success(), "{command} should fail");
@@ -73,6 +75,40 @@ fn an_entry_fault_puts_its_code_on_the_error_event() {
     let build = |src: &str| events("build", roles, &[("game.fun", src)]);
     assert_eq!(build("let init = 0.0\n"), ["error entry.contract"]);
     assert_eq!(build(&GAME.replace("0.0\nlet tick", "Effect.none()\nlet tick")), ["error entry.contract"]);
+}
+
+/// These end the command instead of being listed, wherever they are found.
+#[test]
+fn a_fatal_program_fault_has_a_code_and_any_position_it_knows() {
+    let build = |src: &str| events("build", ONE, &[("game.fun", &format!("{GAME}{src}"))]);
+    assert_eq!(build("let config = 1.0\n"), ["error entry.contract"]);
+    assert_eq!(build("let config = Launch.args()\n"), ["error read.wrong-phase 4:14 4:25"]);
+    let broken = "let f = (x: float): Config.t requires x > 0.0 => Config.create()\nlet config = f(0.0)\n";
+    assert_eq!(build(broken), ["error run.error 4:30 4:46"]);
+    assert_eq!(events("build", ONE, &[]), ["error load.unreadable"]);
+    let play = |src: &str| events("test --play", ONE, &[("game.fun", src)]);
+    assert_eq!(play("let init = 0.0\n"), ["error entry.contract"]);
+}
+
+/// The fields consumers read before there were codes.
+#[test]
+fn the_other_fields_stay() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("functor.json"), ONE).unwrap();
+    std::fs::write(dir.path().join("game.fun"), "let a = 1.0 + \"x\"\n").unwrap();
+    let run = Command::new(env!("CARGO_BIN_EXE_functor"))
+        .current_dir(dir.path())
+        .args(["--json", "build"])
+        .output()
+        .unwrap();
+    let out = String::from_utf8(run.stdout).unwrap();
+    let line = out.lines().find(|line| line.contains("\"diagnostic\"")).unwrap();
+    let event: serde_json::Value = serde_json::from_str(line).unwrap();
+    assert_eq!(event["severity"], "error");
+    assert!(event["file"].as_str().unwrap().ends_with("game.fun"));
+    assert_eq!((&event["line"], &event["col"]), (&1.into(), &15.into()));
+    assert_eq!(event["message"], "`+` needs float operands, got string");
+    assert_eq!(event["source_line"], "let a = 1.0 + \"x\"");
 }
 
 #[test]

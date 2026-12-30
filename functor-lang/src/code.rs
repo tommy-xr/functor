@@ -32,7 +32,7 @@ codes! {
     ParseString = "parse.invalid-string", "an unterminated string or interpolation, a bad escape, or an unmatched `}`";
     ParseDepth = "parse.too-deep", "an expression, type or interpolation nested past the limit";
     ParseMisplaced = "parse.misplaced", "valid syntax where it isn't allowed: a definition in a `.funi`, a `module` in a `module`, a top-level `let mut`";
-    ParseForm = "parse.invalid-form", "a construct written wrongly: `<-` for `:=`, a lowercase constructor, a one-element tuple pattern";
+    ParseForm = "parse.invalid-form", "a construct written wrongly: `<-` for `:=`, a lowercase constructor, `Shape.Circle` for `Circle`";
 
     LoadUnreadable = "load.unreadable", "a project file or directory can't be read";
     LoadModuleName = "load.module-name", "a file whose name can't name a module";
@@ -44,10 +44,10 @@ codes! {
     NameUnknownType = "name.unknown-type", "no such type, or an undeclared type parameter";
     NameUnknownUnit = "name.unknown-unit", "a literal suffix no `unit` declares";
     NameDuplicate = "name.duplicate", "one name declared twice: definitions, fields, parameters, units";
-    NameCollision = "name.collision", "an `open` or a module whose name clashes with one already in scope";
+    NameCollision = "name.collision", "an `open` or a module that brings in a name already in scope";
     NameReserved = "name.reserved", "a name the language or engine owns: `module Scene`, `type float`";
 
-    TypeMismatch = "check.type-mismatch", "a value of one type where another is needed";
+    TypeMismatch = "check.type-mismatch", "one type where another is needed";
     OperandType = "check.operand-type", "an operator on a type it doesn't take";
     NotComparable = "check.not-comparable", "`==` or `!=` on functions, engine values, or two different types";
     Ambiguous = "check.ambiguous", "a record literal or operator that fits several types: annotate it";
