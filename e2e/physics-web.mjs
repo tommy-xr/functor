@@ -32,6 +32,8 @@ async function native() {
       const at = log.match(/listening on (http:\S+:\d+)/)[1];
       return (await (await fetch(`${at}/state`)).json()).model;
     }, "native");
+  } catch (error) {
+    throw new Error(`${error.message}\n${log}`);
   } finally {
     game.kill();
   }
@@ -52,7 +54,9 @@ async function web() {
     const { step } = await page.evaluate(() => window.__state().model);
     await page.waitForFunction((step) => window.__state().model.step > step + 30, step);
     const after = await page.evaluate(() => window.__state());
-    expect(after.errors.count === 0 && after.model.now.every(fallen), "a hot reload leaves the bodies falling as they were");
+    const live = after.model.now;
+    // `step` past `ran.step`: the game carried on, it didn't start over.
+    expect(after.errors.count === 0 && step >= ran.step && live.length === 1 && live.every(fallen), "a hot reload leaves the bodies falling as they were");
     return ran;
   } finally {
     await browser?.close();
@@ -61,19 +65,21 @@ async function web() {
 }
 
 const numbers = (seen) => [seen.at, seen.forward, seen.up, seen.velocity].flatMap(({ x, y, z }) => [x, y, z]);
-const near = (a, b) => a.every((n, i) => Math.abs(n - b[i]) < CLOSE * Math.max(1, Math.abs(b[i])));
+const near = (a, b, scale = () => 1) => a.every((n, i) => Math.abs(n - b[i]) < CLOSE * scale(b[i]));
 const same = (a, b) =>
-  a.length === b.length && a.every((seen, i) => seen.step === b[i].step && near(numbers(seen), numbers(b[i])));
+  a.length === b.length &&
+  a.every((seen, i) => seen.step === b[i].step && seen.tag === b[i].tag && near(numbers(seen), numbers(b[i])));
 
 // Reset by step 30's `tick`, so step 31's is the first to read it: one step
-// of free fall from the tee, facing as it did there.
+// of free fall from the tee, facing as it did there. Rounding builds up over a
+// long fall, so the tolerance here is relative above 1.
 const RESET = 30;
 const fallen = (seen) => {
   const steps = seen.step - RESET;
   const g = 9.81 / 60;
   // The solver integrates a step in four substeps.
   const y = 5 - ((g / 60) * steps * (steps + 1 / 4)) / 2;
-  return steps > 0 && near(numbers(seen), [8, y, 0, 1, 0, 0, 0, 1, 0, 0, -g * steps, 0]);
+  return steps > 0 && near(numbers(seen), [8, y, 0, 1, 0, 0, 0, 1, 0, 0, -g * steps, 0], (n) => Math.max(1, Math.abs(n)));
 };
 
 try {
