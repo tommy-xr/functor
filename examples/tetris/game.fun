@@ -308,11 +308,18 @@ let input = (model, key, isDown) =>
   else
     { model with heldKeys: model.heldKeys |> List.filter((held) => held != key) }
 
-// The window's shape decides the layout. One as small as a phone has no keys to name.
+// A phone, upright or on its side, has no keys to name.
+let hasKeys = (width, height) => width >= 500.0 && height >= 360.0
+
+expect hasKeys(640.0, 400.0)
+expect not hasKeys(390.0, 440.0)
+expect not hasKeys(850.0, 330.0)
+
+// The window's shape decides the layout.
 let sampledInput = (model, snapshot: Input.snapshot) =>
   let mouse = snapshot.mouse in
   if mouse.surfaceWidth > 0.0 && mouse.surfaceHeight > 0.0
-  then { model with aspect: mouse.surfaceWidth / mouse.surfaceHeight, keys: Math.min(mouse.surfaceWidth, mouse.surfaceHeight) >= 500.0 }
+  then { model with aspect: mouse.surfaceWidth / mouse.surfaceHeight, keys: hasKeys(mouse.surfaceWidth, mouse.surfaceHeight) }
   else model
 
 let gravityStep = (interval, model) =>
@@ -510,8 +517,8 @@ let draw = (model, tts) =>
       |> Sprite.move(7.0, -9.25)
     ]) in
   // A tall or small window drops the wide panel for a slim one, so the board fills it.
-  let narrow = model.aspect < 1.1 || not model.keys in
-  let tall = if narrow then Math.max(21.6, 16.2 / model.aspect) else Math.max(24.0, 32.0 / model.aspect) in
+  let narrow = model.aspect < 4.0 / 3.0 || not model.keys in
+  let tall = if narrow then Math.max(21.6, 16.2 / model.aspect) else 24.0 in
   let wide = tall * model.aspect in
   Frame.create2D(
     Camera2D.create(wide, tall),
@@ -520,6 +527,6 @@ let draw = (model, tts) =>
       Sprite.circle(Color.rgb(0.08, 0.2, 0.42), 7.0) |> Sprite.opacity(0.18) |> Sprite.move(-11.0, 8.0),
       Sprite.circle(Color.rgb(0.5, 0.05, 0.3), 6.0) |> Sprite.opacity(0.14) |> Sprite.move(12.0, -8.0),
       if narrow
-      then Sprite.group([playfield |> Sprite.moveX(0.5), slimPanel(model) |> Sprite.moveX(5.4)])
+      then Sprite.group([playfield |> Sprite.moveX(-2.5 - boardMiddle), slimPanel(model) |> Sprite.moveX(5.4)])
       else Sprite.group([playfield, panel()])
     ]))
