@@ -524,6 +524,25 @@ mod tests {
         );
     }
 
+    /// Whichever encoder the platform uses: 4:2:0 colour, then 4:4:4 from 90.
+    #[test]
+    fn colour_is_halved_below_quality_90() {
+        let source = frame(16, 16, vec![200; 16 * 16 * 4]);
+        for (quality, sampling) in [(1, 0x22), (89, 0x22), (90, 0x11), (100, 0x11)] {
+            let params = StreamParams {
+                quality,
+                ..StreamParams::default()
+            };
+            let jpeg = encode_jpeg(&source, &params).unwrap();
+            // The frame header (SOF0): the first component's sampling is 11 bytes in.
+            let header = jpeg
+                .windows(2)
+                .position(|marker| marker == [0xFF, 0xC0])
+                .unwrap();
+            assert_eq!(jpeg[header + 11], sampling, "quality {quality}");
+        }
+    }
+
     #[test]
     fn part_carries_its_frame_number_capture_time_and_length() {
         let part = part(b"JPEG", 42, 1700000000123.375);

@@ -70,10 +70,11 @@ tokio-tungstenite = "0.21"
 [target.'cfg(any(target_os = "macos", target_os = "android"))'.dependencies]
 libc = "0.2"
 
-# `GET /stream`'s JPEG frames on Apple Silicon: libjpeg-turbo's NEON code takes a
-# third of `jpeg-encoder`'s time, which has SIMD for x86 only.
+# `GET /stream`'s JPEG frames on Apple Silicon: libjpeg-turbo's NEON code takes
+# under half the time of `jpeg-encoder`, which has none. Linked in statically:
+# what ships it carries THIRD-PARTY-NOTICES.md.
 [target.'cfg(all(target_os = "macos", target_arch = "aarch64"))'.dependencies]
-turbojpeg = { version = "1.6", default-features = false, features = ["cmake"] }
+turbojpeg = { version = "1.6", default-features = false, features = ["cmake", "require-simd"] }
 
 # Elsewhere: pure Rust, about twice as fast as `image`'s encoder.
 [target.'cfg(not(all(target_os = "macos", target_arch = "aarch64")))'.dependencies]

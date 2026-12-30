@@ -31,6 +31,7 @@ const bundle = join(resolve(opts.out ?? join(root, "target/package")), "Functor.
 rmSync(bundle, { recursive: true, force: true });
 for (const dir of ["MacOS", "Helpers", "Resources"]) mkdirSync(join(bundle, "Contents", dir), { recursive: true });
 cpSync(functor, join(bundle, "Contents/MacOS/functor"));
+cpSync(join(root, "THIRD-PARTY-NOTICES.md"), join(bundle, "Contents/Resources/THIRD-PARTY-NOTICES.md"));
 symlinkSync("../MacOS/functor", join(bundle, "Contents/Helpers/functor"));
 
 // One wording for the mic prompt: the plist the bare binary embeds.
