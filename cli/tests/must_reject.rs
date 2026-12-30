@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-/// Every code in the failed build's events; none if it succeeds.
+/// Every error code in the failed build's events; none if it succeeds.
 fn codes(game: &Path) -> Vec<String> {
     let dir = tempfile::tempdir().unwrap();
     // A named role: `build` checks the hooks of those.
@@ -23,7 +23,9 @@ fn codes(game: &Path) -> Vec<String> {
     String::from_utf8(run.stdout)
         .unwrap()
         .lines()
-        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap()["code"].as_str().map(String::from))
+        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+        .filter(|event| event["severity"] != "warning")
+        .filter_map(|event| event["code"].as_str().map(String::from))
         .collect()
 }
 
