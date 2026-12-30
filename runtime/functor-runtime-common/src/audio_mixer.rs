@@ -133,15 +133,23 @@ impl Sound {
             if output * channels.min(2) as u64 > available as u64 {
                 return Err("decoded audio exceeds 256 MiB".to_string());
             }
-            if frames * channels > MAX_INPUT_SAMPLES {
-                return Err("too much source PCM".to_string());
-            }
             let buffer = buffer.get_or_insert_with(|| {
                 symphonia::core::audio::SampleBuffer::<f32>::new(
                     decoded.capacity() as u64,
                     *decoded.spec(),
                 )
             });
+            // Leave room for the conversion packet. Vec's default doubling
+            // can overshoot the source budget on the last growth.
+            let limit = MAX_INPUT_SAMPLES - buffer.capacity();
+            let needed = frames * channels;
+            if needed > limit {
+                return Err("too much source PCM".to_string());
+            }
+            if needed > samples.capacity() {
+                let capacity = needed.max(samples.capacity() * 2).min(limit);
+                samples.reserve_exact(capacity - samples.len());
+            }
             buffer.copy_interleaved_ref(decoded);
             samples.extend_from_slice(buffer.samples());
         }
@@ -315,7 +323,8 @@ enum Load {
     /// Evicted on the host reply. Bound the wait if the host disappears.
     Fetching(Instant),
     Ready(Arc<Sound>),
-    Failed(Instant),
+    /// Only transient read errors retry without a file change.
+    Failed(Option<Instant>),
 }
 
 /// A live soundscape voice.
@@ -353,7 +362,14 @@ pub struct Player {
 }
 
 /// A decode's path, ticket and result.
-type Decoded = (String, u64, Result<Option<Arc<Sound>>, String>);
+type Decoded = (String, u64, DecodeResult);
+
+enum DecodeResult {
+    Ready(Arc<Sound>),
+    Fetching,
+    ReadError(String),
+    Invalid(String),
+}
 
 /// Starts the decode thread. If it can't start, asking it fails.
 fn decoder(cache: Arc<AssetCache>) -> (mpsc::Sender<(String, u64)>, mpsc::Receiver<Decoded>) {
@@ -368,20 +384,23 @@ fn decoder(cache: Arc<AssetCache>) -> (mpsc::Sender<(String, u64)>, mpsc::Receiv
             live.retain(|s| s.strong_count() != 0);
             let used: usize = live.iter().filter_map(|s| s.upgrade()).map(|s| s.samples.capacity()).sum();
             let reader = crate::storage::project_reader();
+            let mut read = false;
             let sound = caught(|| {
-                Sound::decode(&name, sound_bytes(&cache, reader.as_deref(), &name)?, MAX_LIVE_SAMPLES.saturating_sub(used))
-                    .map_err(|e| format!("'{name}': {e}"))
+                let bytes = sound_bytes(&cache, reader.as_deref(), &name)?;
+                read = true;
+                Sound::decode(&name, bytes, MAX_LIVE_SAMPLES.saturating_sub(used))
             });
             let sound = match sound {
-                Err(_) if reader.is_some_and(|r| r.pending(&name)) => Ok(None),
-                Err(e) => Err(e),
+                Err(e) if read => DecodeResult::Invalid(e),
+                Err(_) if reader.is_some_and(|r| r.pending(&name)) => DecodeResult::Fetching,
+                Err(e) => DecodeResult::ReadError(e),
                 Ok(sound) => {
                     let sound = Arc::new(sound);
                     live.push(Arc::downgrade(&sound));
-                    Ok(Some(sound))
+                    DecodeResult::Ready(sound)
                 }
             };
-            if let Ok(Some(sound)) = &sound {
+            if let DecodeResult::Ready(sound) = &sound {
                 let seconds = sound.frames() as f32 / RATE as f32;
                 log::info!("[audio] decoded '{name}' ({seconds:.2} s) in {:?}", began.elapsed());
             }
@@ -623,7 +642,7 @@ impl Player {
                 self.sounds.insert(path.to_string(), failed.clone());
                 return failed;
             }
-            Some(Load::Failed(at)) if at.elapsed() >= RETRY => {}
+            Some(Load::Failed(Some(at))) if at.elapsed() >= RETRY => {}
             Some(load) => return load.clone(),
             None => {}
         }
@@ -641,9 +660,13 @@ impl Player {
         while let Ok((path, ticket, sound)) = self.decoded.try_recv() {
             if matches!(self.sounds.get(&path), Some(Load::Decoding(t)) if *t == ticket) {
                 let load = match sound {
-                    Ok(Some(sound)) => Load::Ready(sound),
-                    Ok(None) => Load::Fetching(Instant::now()),
-                    Err(e) => self.failed(&path, &e),
+                    DecodeResult::Ready(sound) => Load::Ready(sound),
+                    DecodeResult::Fetching => Load::Fetching(Instant::now()),
+                    DecodeResult::ReadError(e) => self.failed(&path, &e),
+                    DecodeResult::Invalid(e) => {
+                        log::warn!("[audio] '{path}': {e}");
+                        Load::Failed(None)
+                    }
                 };
                 self.sounds.insert(path, load);
             }
@@ -655,7 +678,7 @@ impl Player {
         if self.warned.insert(path.to_string()) {
             log::warn!("[audio] {error}");
         }
-        Load::Failed(Instant::now())
+        Load::Failed(Some(Instant::now()))
     }
 }
 
@@ -767,6 +790,8 @@ mod tests {
         let play = |sound: &str| AudioCommand::play_one_shot(sound.into());
         one_shots(&mut player, vec![play("no/such.wav"), play("junk.wav")]);
         settle(&mut player, None);
+        assert!(matches!(player.sound("junk.wav"), Load::Failed(None)));
+        assert!(matches!(player.sound("no/such.wav"), Load::Failed(Some(_))));
         player.output = false;
         one_shots(&mut player, vec![play("ok.wav")]);
         let after = one_shot_counts();

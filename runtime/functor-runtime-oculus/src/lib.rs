@@ -954,6 +954,8 @@ struct DebugLoopState {
     status_follow: functor_runtime_common::link_overlay::Follow,
     /// The load in flight is a game (not the boot scene), and one is running.
     loading_game: bool,
+    /// Keep the current voices if a replacement fails to load.
+    audio_session_changed: bool,
     game: bool,
 }
 
@@ -990,9 +992,13 @@ impl DebugLoopState {
     }
 
     /// A `/load-project` ended: which program runs now, or why it failed.
-    fn loaded(&mut self, result: &Result<String, String>) {
+    fn loaded(&mut self, result: &Result<String, String>, audio: &mut audio::Audio, sim: &mut SimDriver) {
         match result {
             Ok(_) => {
+                if std::mem::take(&mut self.audio_session_changed) {
+                    audio.player.resumed(sim.take_one_shots());
+                    audio.player.evict_all();
+                }
                 self.game = self.loading_game;
                 // Its spot was in the game before.
                 self.visitor = Default::default();
@@ -1509,9 +1515,7 @@ desktop runtime's --headless/--debug-port path"
             };
             // Files the device lacks are asked of this host, if any (before
             // the load reads them).
-            if device_files.begin(host.session) {
-                audio.player.evict_all();
-            }
+            debug.audio_session_changed |= device_files.begin(host.session);
             // The load job evaluates off the frame: the loading screen draws
             // until it lands, and the request is answered then.
             let (done, landed) = mpsc::channel();
@@ -1540,7 +1544,7 @@ desktop runtime's --headless/--debug-port path"
                     if result.is_ok() {
                         link::set_project(name);
                     }
-                    debug.loaded(&result);
+                    debug.loaded(&result, audio, sim);
                     let _ = response.send(result);
                 }
             }
@@ -1564,12 +1568,17 @@ desktop runtime's --headless/--debug-port path"
             let _ = response.send(Ok(device_files.requests()));
         }
         DebugRequest::ProjectFileReply(reply, response) => {
+            let path = reply.path.clone();
             let result = device_files.accept(reply).map(|(status, locator)| {
-                // A texture or sound that failed to load retries with the new bytes.
+                // Wake the original entry-relative request even on a missing
+                // reply. Uploaded assets also have a project-root locator.
+                audio.player.evict_asset(&path);
                 if let Some(locator) = locator {
                     asset_cache.evict(&locator);
                     scene_context.evict_asset(&locator);
-                    audio.player.evict_asset(&locator);
+                    if locator != path {
+                        audio.player.evict_asset(&locator);
+                    }
                 }
                 status
             });
@@ -2294,7 +2303,7 @@ pub fn android_main(app: AndroidApp) {
                 if result.is_ok() {
                     link::set_project(name);
                 }
-                debug.loaded(&result);
+                debug.loaded(&result, &mut audio, &mut sim);
                 let _ = response.send(result);
             }
         }
@@ -2870,14 +2879,17 @@ images cannot be posed"
         });
         let lod_camera = frame.camera.at_head(tracking_reference, tracked_center);
         // Heard from the head, as it is seen.
-        if session_focused {
-            audio.player.frame(
-                Listener::from_camera(&lod_camera),
-                one_shots,
-                snapshot.audio_scene.as_ref(),
-            );
-        } else {
-            audio.player.resumed(one_shots);
+        // A loading snapshot may still carry the previous game's loops.
+        if debug.pending_load.is_none() {
+            if session_focused {
+                audio.player.frame(
+                    Listener::from_camera(&lod_camera),
+                    one_shots,
+                    snapshot.audio_scene.as_ref(),
+                );
+            } else {
+                audio.player.resumed(one_shots);
+            }
         }
         let eye_camera = |view: &xr::View| {
             let camera = frame.camera.at_head(tracking_reference, Some(tracking_pose_from_view(view)));

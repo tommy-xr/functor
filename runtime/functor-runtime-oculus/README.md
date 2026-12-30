@@ -87,11 +87,10 @@ the head. A low-latency AAudio stream (`src/audio.rs`) pulls the shared mixer
 - A sound decodes off the frame the first time it plays, one at a time, so
   that first play is late by its decode (and any before it); of the shots
   fired meanwhile only the newest plays, and every `playThen`. Repeats start
-  at once. Decoded sounds stay in memory (a
-  minute of stereo is 23 MB) until their file changes or leaves the project;
-  one longer than 5 minutes is refused.
-- A file fetched from the host when asked for (`Config.external`) isn't there
-  for its first play: that one is dropped, a `playThen` included.
+  at once. A minute of decoded stereo takes 23 MB. The player limits each
+  sound to 5 minutes, source PCM to 128 MiB and live decoded audio to 256 MiB.
+- The first play of a host file (`Config.external`) waits up to 30 seconds
+  for the reply. Changing host sessions discards the previous game's sounds.
 - 128 voices play at once; a one-shot past them is dropped. `/state.audio`
   counts one-shots played and dropped. A dropped `playThen` never sends its
   message, as on desktop.
