@@ -191,7 +191,13 @@ impl Found<'_> {
         if tag == "textarea" {
             return; // its elements show as text
         }
-        node.shown_children().iter().for_each(|child| self.html(child, fenced || (tag == "fieldset" && disabled)));
+        let fences = tag == "fieldset" && disabled;
+        // A disabled fieldset leaves its first legend alone.
+        let is_legend = |child: &HtmlNode| matches!(child, HtmlNode::Element { tag, .. } if tag == "legend");
+        let legend = node.shown_children().iter().position(is_legend);
+        for (index, child) in node.shown_children().iter().enumerate() {
+            self.html(child, fenced || (fences && Some(index) != legend));
+        }
     }
 }
 
@@ -280,12 +286,13 @@ mod tests {
                 el("span", &[], [None; 2], vec![HtmlNode::Text("set".into())]),
             ]),
             el("fieldset", &[("disabled", "")], [None; 2], vec![
+                el("legend", &[], [None; 2], vec![el("button", &[], [Some(10), None], vec![])]),
                 el("button", &[], [Some(6), None], vec![]),
                 el("div", &[], [Some(7), None], vec![]),
             ]),
         ]);
-        let trees = UiTrees { ui, open_ui: vec![false, true, true], webview: Some(page), open_webview: vec![true; 9] };
-        assert_eq!(json(&trees, ""), serde_json::json!({ "total": 12, "truncated": false, "items": [
+        let trees = UiTrees { ui, open_ui: vec![false, true, true], webview: Some(page), open_webview: vec![true; 11] };
+        assert_eq!(json(&trees, ""), serde_json::json!({ "total": 13, "truncated": false, "items": [
             { "event": "ui_event", "slot": 0, "kind": "button", "label": "Buy", "enabled": false },
             { "event": "ui_event", "slot": 1, "kind": "slider", "enabled": true, "slider": { "value": 2.5, "min": 0.0, "max": 10.0 } },
             { "event": "ui_event", "slot": 2, "kind": "text_input", "enabled": true, "text": "kit" },
@@ -296,6 +303,7 @@ mod tests {
             { "event": "webview_event", "slot": 8, "kind": "button", "label": "notes", "enabled": true },
             { "event": "webview_event", "slot": 4, "kind": "text_input", "label": "notes", "enabled": true, "text": "a  b  " },
             { "event": "webview_event", "slot": 5, "kind": "button", "label": "Reset", "enabled": true },
+            { "event": "webview_event", "slot": 10, "kind": "button", "enabled": true },
             { "event": "webview_event", "slot": 6, "kind": "button", "enabled": false },
             { "event": "webview_event", "slot": 7, "kind": "button", "enabled": true },
         ]}));

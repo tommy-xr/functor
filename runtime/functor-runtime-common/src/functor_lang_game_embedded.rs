@@ -1843,8 +1843,8 @@ let draw = (model, tts, alpha) =>
         use crate::ui::{UiEvent, UiEventKind};
         use crate::ui_controls::{list, UiQuery, UiTrees};
         const GAME: &str = r#"
-type Msg = | Add | Buy | Speed(v: float) | Name(s: string) | Page
-let init = { adds: 0.0, buys: 0.0, speed: 0.0, name: "", pages: 0.0 }
+type Msg = | Add | Buy | Speed(v: float) | Name(s: string) | Page | Note(s: string)
+let init = { adds: 0.0, buys: 0.0, speed: 0.0, name: "", pages: 0.0, note: "" }
 let tick = (m, dt, tts) => m
 let update = (m, msg) =>
   match msg with
@@ -1853,11 +1853,13 @@ let update = (m, msg) =>
   | Speed(v) => { m with speed: v }
   | Name(s) => { m with name: s }
   | Page => { m with pages: m.pages + 1.0 }
+  | Note(s) => { m with note: s }
 let ui = (m) =>
   let add = Ui.button("add", Add) in
   let buy = Ui.button("buy", Buy) in
   Ui.column([add, buy, Ui.disabled(true, buy), Ui.slider(0.0, 5.0, m.speed, Speed), Ui.textInput(m.name, Name)])
-let webview = (m) => Html.button([Attr.onClick(Page)], [Html.text("page")])
+let webview = (m) =>
+  Html.div([], [Html.button([Attr.onClick(Page)], [Html.text("page")]), Html.input([Attr.onInput(Note)])])
 let draw = (m, tts) =>
   Frame.create(Camera3D.lookAt(Vec3.make(0.0, 0.0, -5.0), Vec3.make(0.0, 0.0, 0.0)), Scene.cube())
 "#;
@@ -1868,7 +1870,7 @@ let draw = (m, tts) =>
         let controls = list(&UiTrees::of(&game), UiQuery::parse("").unwrap()).controls.items;
         let enabled: Vec<_> = controls.iter().map(|control| (control.slot, control.enabled)).collect();
         // `buy` is shown twice, and disabling one disables the slot they share.
-        assert_eq!(enabled, [(0, true), (1, false), (1, false), (2, true), (3, true), (0, true)]);
+        assert_eq!(enabled, [(0, true), (1, false), (1, false), (2, true), (3, true), (0, true), (1, true)]);
         for control in controls {
             let kind = match control.kind {
                 "slider" => UiEventKind::SliderChanged(4.0),
@@ -1884,13 +1886,13 @@ let draw = (m, tts) =>
         game.tick(time);
         assert_eq!(
             game.state_json(),
-            serde_json::json!({ "adds": 1.0, "buys": 0.0, "speed": 4.0, "name": "kit", "pages": 1.0 })
+            serde_json::json!({ "adds": 1.0, "buys": 0.0, "speed": 4.0, "name": "kit", "pages": 1.0, "note": "kit" })
         );
 
         let mut deaf = embedded(&GAME.replace("let update =", "let unused ="));
         deaf.render(frame_time(0.0, 0.1));
         let controls = list(&UiTrees::of(&deaf), UiQuery::parse("").unwrap()).controls.items;
-        assert!(controls.len() == 6 && controls.iter().all(|control| !control.enabled), "nothing receives them");
+        assert!(controls.len() == 7 && controls.iter().all(|control| !control.enabled), "nothing receives them");
     }
 
     /// The headset's `POST /pick`: the model, time and alpha of the last frame
