@@ -7237,9 +7237,11 @@ fn disable_ui_handler(slot: u32) {
     })
 }
 
-/// Whether each of `handlers` takes its event.
-pub fn open_slots(handlers: &[UiHandler]) -> Vec<bool> {
-    handlers.iter().map(|handler| !matches!(handler, UiHandler::Disabled)).collect()
+/// Whether each of `handlers` takes its event: none does without an `update` to
+/// receive the message.
+pub fn open_slots(session: &functor_lang::Session, update: &str, handlers: &[UiHandler]) -> Vec<bool> {
+    let received = session.global(update).is_some();
+    handlers.iter().map(|handler| received && !matches!(handler, UiHandler::Disabled)).collect()
 }
 
 /// Drain the handlers the just-finished `ui(model)` evaluation registered.

@@ -387,7 +387,8 @@ those of the `webview`. A [bounded read](#bounded-reads-protocol-v71), with
 `{"TextChanged": s}`. Slots are numbered anew each frame, so read them again after the UI
 changes.
 
-- `enabled` is `false` when the event would be refused, as under `Ui.disabled`.
+- `enabled` is `false` when the event would be refused, as under `Ui.disabled`
+  or in a game with no `update`.
 - A slider has no `label`: the game writes one beside it, as text.
 - In a `webview`, an element with `Attr.onClick` is a `button` and one with
   `Attr.onInput` a `text_input`. `label` is its `aria-label`, text (a

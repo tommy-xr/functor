@@ -1598,11 +1598,11 @@ impl GameProducer for FunctorLangEmbeddedGame {
     }
 
     fn open_ui_slots(&self) -> Vec<bool> {
-        crate::functor_lang_prelude::open_slots(&self.ui_handlers)
+        crate::functor_lang_prelude::open_slots(&self.session, self.names.update, &self.ui_handlers)
     }
 
     fn open_webview_slots(&self) -> Vec<bool> {
-        crate::functor_lang_prelude::open_slots(&self.webview_handlers)
+        crate::functor_lang_prelude::open_slots(&self.session, self.names.update, &self.webview_handlers)
     }
 
     fn ui(&self) -> View {
@@ -1886,6 +1886,11 @@ let draw = (m, tts) =>
             game.state_json(),
             serde_json::json!({ "adds": 1.0, "buys": 0.0, "speed": 4.0, "name": "kit", "pages": 1.0 })
         );
+
+        let mut deaf = embedded(&GAME.replace("let update =", "let unused ="));
+        deaf.render(frame_time(0.0, 0.1));
+        let controls = list(&UiTrees::of(&deaf), UiQuery::parse("").unwrap()).controls.items;
+        assert!(controls.len() == 6 && controls.iter().all(|control| !control.enabled), "nothing receives them");
     }
 
     /// The headset's `POST /pick`: the model, time and alpha of the last frame

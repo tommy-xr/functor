@@ -1453,7 +1453,8 @@ kind: "button" | "slider" | "text_input",
  */
 label?: string, 
 /**
- * `false` when its event would be refused, as under `Ui.disabled`. In a
+ * `false` when its event would be refused, as under `Ui.disabled` or in a
+ * game without `update`. In a
  * `webview`, also in a form element with the `disabled` attribute, which
  * the runtime itself does not enforce.
  */

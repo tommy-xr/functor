@@ -41,7 +41,8 @@ pub struct UiControl {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub label: Option<String>,
-    /// `false` when its event would be refused, as under `Ui.disabled`. In a
+    /// `false` when its event would be refused, as under `Ui.disabled` or in a
+    /// game without `update`. In a
     /// `webview`, also in a form element with the `disabled` attribute, which
     /// the runtime itself does not enforce.
     pub enabled: bool,
@@ -103,7 +104,7 @@ pub fn list(trees: &UiTrees, query: UiQuery) -> UiControls {
     let mut found = Found { trees, page: PageBuilder::new(query.limit), kinds: query.kinds };
     found.view(&trees.ui);
     if let Some(root) = &trees.webview {
-        found.html(root, true);
+        found.html(root, false);
     }
     UiControls { controls: found.page.finish() }
 }
@@ -151,15 +152,16 @@ impl Found<'_> {
         }
     }
 
-    fn html(&mut self, node: &HtmlNode, enabled: bool) {
+    /// `fenced`: inside a disabled `fieldset`, which disables form elements only.
+    fn html(&mut self, node: &HtmlNode, fenced: bool) {
         let HtmlNode::Element { tag, attrs, click_slot, input_slot, .. } = node else {
             return;
         };
         let trees = self.trees;
         let attr = |name: &str| attrs.iter().find(|(key, _)| key.eq_ignore_ascii_case(name)).map(|(_, value)| value.as_str());
         let tag = tag.to_ascii_lowercase();
-        let is_form = matches!(tag.as_str(), "button" | "input" | "select" | "textarea" | "fieldset");
-        let enabled = enabled && !(is_form && attr("disabled").is_some());
+        let is_form = matches!(tag.as_str(), "button" | "input" | "select" | "textarea");
+        let disabled = attr("disabled").is_some();
         let named = |name| attr(name).filter(|value| !value.trim().is_empty()).map(str::to_string);
         for (kind, slot) in [(BUTTON, click_slot), (TEXT_INPUT, input_slot)] {
             let &Some(slot) = slot else { continue };
@@ -168,12 +170,16 @@ impl Found<'_> {
                 slot,
                 kind,
                 label: named("aria-label")
-                    // An input's text is what it holds.
-                    .or_else(|| Some(text_of(node)).filter(|text| kind == BUTTON && !text.is_empty()))
+                    // The text in a textarea or a select is what it holds.
+                    .or_else(|| {
+                        (kind == BUTTON && (tag == "button" || !is_form))
+                            .then(|| text_of(node))
+                            .filter(|text| !text.is_empty())
+                    })
                     .or_else(|| named("title"))
                     .or_else(|| named("placeholder"))
                     .map(|label| bounded_text(&label)),
-                enabled: enabled && is_open(&trees.open_webview, slot),
+                enabled: !(is_form && (disabled || fenced)) && is_open(&trees.open_webview, slot),
                 text: match tag.as_str() {
                     "input" if kind == TEXT_INPUT => attr("value").map(bounded_text),
                     "textarea" if kind == TEXT_INPUT => Some(bounded_text(&raw_text(node))),
@@ -182,7 +188,7 @@ impl Found<'_> {
                 slider: None,
             });
         }
-        node.shown_children().iter().for_each(|child| self.html(child, enabled));
+        node.shown_children().iter().for_each(|child| self.html(child, fenced || (tag == "fieldset" && disabled)));
     }
 }
 
@@ -260,16 +266,20 @@ mod tests {
             el("input", &[("value", "a"), ("placeholder", "name")], [None, Some(2)], vec![]),
             // A void element's children are dropped, so nobody can press this.
             el("img", &[], [Some(3), None], vec![el("button", &[], [Some(9), None], vec![])]),
-            el("textarea", &[("title", "notes")], [None, Some(4)], vec![HtmlNode::Text("a  b".into())]),
-            // Only a form element is disabled by the attribute, and what is in it.
+            el("textarea", &[("title", "notes")], [Some(8), Some(4)], vec![HtmlNode::Text("a  b".into())]),
+            // Only a form element is disabled by the attribute, its own or a
+            // fieldset's.
             el("div", &[("disabled", "")], [Some(5), None], vec![
                 el("span", &[], [None; 2], vec![HtmlNode::Text("Re".into())]),
                 el("span", &[], [None; 2], vec![HtmlNode::Text("set".into())]),
             ]),
-            el("fieldset", &[("disabled", "")], [None; 2], vec![el("button", &[], [Some(6), None], vec![])]),
+            el("fieldset", &[("disabled", "")], [None; 2], vec![
+                el("button", &[], [Some(6), None], vec![]),
+                el("div", &[], [Some(7), None], vec![]),
+            ]),
         ]);
-        let trees = UiTrees { ui, open_ui: vec![false, true, true], webview: Some(page), open_webview: vec![true; 7] };
-        assert_eq!(json(&trees, ""), serde_json::json!({ "total": 10, "truncated": false, "items": [
+        let trees = UiTrees { ui, open_ui: vec![false, true, true], webview: Some(page), open_webview: vec![true; 9] };
+        assert_eq!(json(&trees, ""), serde_json::json!({ "total": 12, "truncated": false, "items": [
             { "event": "ui_event", "slot": 0, "kind": "button", "label": "Buy", "enabled": false },
             { "event": "ui_event", "slot": 1, "kind": "slider", "enabled": true, "slider": { "value": 2.5, "min": 0.0, "max": 10.0 } },
             { "event": "ui_event", "slot": 2, "kind": "text_input", "enabled": true, "text": "kit" },
@@ -277,9 +287,11 @@ mod tests {
             { "event": "webview_event", "slot": 0, "kind": "button", "label": "Close", "enabled": false },
             { "event": "webview_event", "slot": 2, "kind": "text_input", "label": "name", "enabled": true, "text": "a" },
             { "event": "webview_event", "slot": 3, "kind": "button", "enabled": true },
+            { "event": "webview_event", "slot": 8, "kind": "button", "label": "notes", "enabled": true },
             { "event": "webview_event", "slot": 4, "kind": "text_input", "label": "notes", "enabled": true, "text": "a  b" },
             { "event": "webview_event", "slot": 5, "kind": "button", "label": "Reset", "enabled": true },
             { "event": "webview_event", "slot": 6, "kind": "button", "enabled": false },
+            { "event": "webview_event", "slot": 7, "kind": "button", "enabled": true },
         ]}));
         let inputs = json(&trees, "kind=text_input,slider&limit=2");
         assert_eq!((&inputs["total"], &inputs["truncated"]), (&4.into(), &true.into()));
