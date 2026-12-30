@@ -30,11 +30,12 @@ fn boot() -> FunctorLangEmbeddedGame {
 /// One 60 Hz frame budget.
 const BUDGET: Duration = Duration::from_micros(16_667);
 
-/// Fails if one frame waited for most of the work it should run beside. A
-/// busy machine stalls frames for hundreds of ms, but slows the work with
-/// them, so the limit grows with `took`, up to a second.
+/// Fails if one frame waited for the work it should run beside. A busy
+/// machine stalls frames for hundreds of ms, but slows the work with them, so
+/// the limit grows with `took`, up to a second. A quarter: work done off the
+/// frame and then again on it stalls one frame for half of `took`.
 fn assert_frames_kept_coming(longest_gap: Duration, took: Duration) {
-    let limit = (took / 2).clamp(Duration::from_millis(250), Duration::from_secs(1));
+    let limit = (took / 4).clamp(Duration::from_millis(250), Duration::from_secs(1));
     assert!(longest_gap <= limit, "a {longest_gap:.1?} gap between frames, over {limit:.1?} ({took:.1?} of work)");
 }
 
