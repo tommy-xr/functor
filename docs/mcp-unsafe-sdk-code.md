@@ -200,7 +200,8 @@ nor `model_debug` is retained in compact mode.
 The child-side object mirrors the standalone `@functor/sdk` `FunctorClient`
 method surface within the runner's byte and call bounds:
 
-- observe: `state`, `scene`, `trace`, `capture`, `heldKeys`, `isKeyDown`,
+- observe: `state`, `scene`, `trace`, `sceneSummary({ kinds, limit })`,
+  `traceSummary({ entries, fields, limit })`, `capture`, `heldKeys`, `isKeyDown`,
   `xrInput`;
 - deterministic clock: `pause`, `step`, `stepFrames`, `stepUntil`, `resume`;
 - input: `input`, `key`, `keyDown`, `keyUp`, `pressKey`, `mouseMove`,

@@ -2205,6 +2205,34 @@ Content-Length: {}\r\n\r\n{body}",
         assert!(captured.contains("\r\nx-functor-frame: 3\r\n"), "{captured}");
     }
 
+    /// `?summary=1` answers from the frame the mirror shares, never asking the
+    /// render loop to serialize the scene; without it nothing changes.
+    #[test]
+    fn a_scene_summary_is_bounded_and_the_whole_scene_stays_the_default() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let rx = spawn_listener(listener.try_clone().unwrap()).unwrap();
+        let get = |path: &str| connect(&listener, format!("GET {path} HTTP/1.1\r\n\r\n"));
+        let answer = |request: DebugRequest| match request {
+            DebugRequest::Mirror(response) => {
+                let scene = std::sync::Arc::new(crate::Frame::new(crate::Camera::default(), crate::Scene3D::cube()));
+                let _ = response.send(Some(debug_protocol::MirrorSnapshot { rendered_frames: 3, tts: 0.0, view: None, scene }));
+            }
+            DebugRequest::Scene(response) => response.send("WHOLE".into()).unwrap(),
+            _ => panic!("unexpected request"),
+        };
+        for (path, expected) in [
+            ("/scene?summary=1&limit=1", "\"nodes\":{\"total\":1,\"truncated\":false,\"items\":[{\"path\":\"scene\""),
+            ("/scene?summary=1&limit=0", "HTTP/1.1 400"),
+            ("/scene?summary=1&depth=2", "unknown key `depth`"),
+            ("/scene", "WHOLE"),
+        ] {
+            let client = get(path);
+            answer(rx.recv().unwrap());
+            let response = client.join().unwrap();
+            assert!(response.contains(expected), "{path}: {response}");
+        }
+    }
+
     /// A frame that never comes answers within the bound, saying what is shown.
     #[test]
     fn a_capture_of_a_frame_that_never_comes_times_out() {

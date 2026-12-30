@@ -146,6 +146,8 @@ function createGame() {
     state: () => call("state"),
     scene: () => call("scene"),
     trace: () => call("trace"),
+    sceneSummary: (options = {}) => call("sceneSummary", [options]),
+    traceSummary: (options = {}) => call("traceSummary", [options]),
     capture: (options) =>
       options === undefined ? call("capture") : call("capture", [options]),
 
