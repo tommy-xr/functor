@@ -65,8 +65,9 @@ export class FunctorClient {
     return this.summary("/scene/summary", { kind: kinds, limit });
   }
 
-  /** The physics bodies by tag and the pairs touching now, each bounded to
-   * `limit` (default 100); with `tags`, those bodies and contacts with one. */
+  /** The physics bodies by tag and the pairs touching now (one of each
+   * dynamic), each bounded to `limit` (default 100); with `tags`, those bodies
+   * and contacts with one. */
   physics({ tags, limit }: PhysicsOptions = {}): Promise<PhysicsSummary> {
     return this.summary("/physics", { tag: tags, limit });
   }

@@ -59,6 +59,7 @@ const UNSUPPORTED: &[&str] = &[
 ];
 
 /// `limit=`, `tag=ball,flipper`.
+#[derive(Clone)]
 pub struct PhysicsQuery {
     tags: Option<Vec<String>>,
     limit: usize,
@@ -183,6 +184,11 @@ mod tests {
         assert_eq!(pairs(&summary(&world, "")), [("a", "left"), ("b", "right")]);
         world.reconcile(&PhysicsScene::create([0.0, -9.81, 0.0], [floors.to_vec(), vec![ball("b", 2.0)]].concat()));
         assert_eq!(pairs(&summary(&world, "")), [("b", "right")], "`a` was despawned, with no step since");
+        // `right` leaves the shared collider.
+        let mut moving = slab("right", [2.0, -0.5, 0.0]);
+        moving.kind = BodyKind::Kinematic;
+        world.reconcile(&PhysicsScene::create([0.0, -9.81, 0.0], vec![floors[0].clone(), moving, ball("b", 2.0)]));
+        assert_eq!(pairs(&summary(&world, "")), [("b", "right")], "still touching, with no step since");
     }
 
     #[test]

@@ -450,7 +450,7 @@ pub const DEBUG_ROUTES: &[DebugRoute] = &[
     DebugRoute {
         method: "GET",
         path: "/physics",
-        description: "the simulated bodies, bounded: {bodies: {tag, kind, sensor, position, rotation, velocity, sleeping, grounded?}, contacts: {a, b, sensor} pairs touching now}; ?limit=, ?tag=ball,flipper",
+        description: "the simulated bodies, bounded: {bodies: {tag, kind, sensor, position, rotation, velocity, sleeping, grounded?}, contacts: {a, b, sensor} pairs touching now, one of each dynamic}; ?limit=, ?tag=ball,flipper",
     },
     DebugRoute {
         method: "GET",
@@ -2057,7 +2057,7 @@ pub enum DebugRequest {
     /// `GET /mirror`; `None` before the first frame.
     Mirror(Sender<Option<MirrorSnapshot>>),
     Trace(Sender<String>),
-    Physics(std::sync::Arc<crate::physics_summary::PhysicsQuery>, Sender<crate::physics_summary::PhysicsSummary>),
+    Physics(crate::physics_summary::PhysicsQuery, Sender<crate::physics_summary::PhysicsSummary>),
     /// `GET /ui`: the last drawn `ui` and `webview`.
     Ui(Sender<crate::ui_controls::UiTrees>),
     /// `GET /frames`: the newest `last` frames (all when `None`).

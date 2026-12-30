@@ -7,7 +7,7 @@
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream, ToSocketAddrs};
-use std::sync::{mpsc, Arc};
+use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use serde::de::DeserializeOwned;
@@ -349,8 +349,8 @@ fn handle(mut stream: TcpStream, tx: &mpsc::Sender<DebugRequest>) -> Option<()> 
             }
         }
         ("GET", "/physics") => {
-            let query = physics_summary::PhysicsQuery::parse(query).map(Arc::new);
-            let request = |query: &Arc<physics_summary::PhysicsQuery>, answer| DebugRequest::Physics(query.clone(), answer);
+            let query = physics_summary::PhysicsQuery::parse(query);
+            let request = |query: &physics_summary::PhysicsQuery, answer| DebugRequest::Physics(query.clone(), answer);
             match ask(&mut stream, cors_origin, tx, query, request) {
                 Ok((_, answer)) => respond_report(&mut stream, cors_origin, answer),
                 Err(end) => return end,
