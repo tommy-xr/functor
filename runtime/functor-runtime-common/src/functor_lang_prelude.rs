@@ -7257,14 +7257,15 @@ pub fn take_ui_handlers() -> Vec<UiHandler> {
 /// `Attr.onClick` value can be on several elements.)
 pub fn take_webview_handlers(webview: &HtmlNode) -> Vec<UiHandler> {
     let mut handlers = take_ui_handlers();
-    let (mut enabled, mut disabled) = (Vec::new(), Vec::new());
-    webview.for_each_slot(&mut |slot, is_disabled| {
-        if is_disabled { &mut disabled } else { &mut enabled }.push(slot)
-    });
-    for slot in disabled.into_iter().filter(|slot| !enabled.contains(slot)) {
-        if let Some(handler) = handlers.get_mut(slot as usize) {
-            *handler = UiHandler::Disabled;
+    // Per slot: whether any element showing it is enabled.
+    let mut enabled = vec![None; handlers.len()];
+    webview.for_each_slot(&mut |slot, disabled| {
+        if let Some(enabled) = enabled.get_mut(slot as usize) {
+            *enabled = Some(*enabled == Some(true) || !disabled);
         }
+    });
+    for (handler, _) in handlers.iter_mut().zip(enabled).filter(|(_, enabled)| *enabled == Some(false)) {
+        *handler = UiHandler::Disabled;
     }
     handlers
 }

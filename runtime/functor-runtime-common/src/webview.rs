@@ -41,9 +41,6 @@ pub enum HtmlNode {
     },
 }
 
-/// On the wire, marks what [`HtmlNode::is_disabled`].
-pub const DISABLED_ATTR: &str = "data-fn-disabled";
-
 /// The disabled element a node is in, if any.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Within {
@@ -54,7 +51,8 @@ pub(crate) enum Within {
     DisabledControl,
 }
 
-pub(crate) fn is_form_control(tag: &str) -> bool {
+/// The elements `disabled` works on.
+pub fn is_form_control(tag: &str) -> bool {
     ["button", "input", "select", "textarea"].iter().any(|form| tag.eq_ignore_ascii_case(form))
 }
 
@@ -106,8 +104,9 @@ fn escape_css(css: &str, out: &mut String) {
 impl HtmlNode {
     /// Serialize the tree to an HTML string — the shared wire format for both
     /// shells. Handler slots become `data-fn-click` / `data-fn-input`
-    /// attributes so events can be routed back by walking the bubble chain,
-    /// which a [`DISABLED_ATTR`] stops: blitz does nothing with `disabled`.
+    /// attributes so events can be routed back by walking the bubble chain.
+    /// A form control in a disabled `fieldset` gets a `disabled` of its own:
+    /// blitz reads only that.
     pub fn to_html(&self) -> String {
         let mut out = String::new();
         self.write_html(Within::Enabled, &mut out);
@@ -161,9 +160,12 @@ impl HtmlNode {
     /// Each handler slot in the tree, and whether its element is disabled.
     pub(crate) fn for_each_slot(&self, f: &mut impl FnMut(u32, bool)) {
         fn walk(node: &HtmlNode, within: Within, f: &mut impl FnMut(u32, bool)) {
-            if let HtmlNode::Element { click_slot, input_slot, .. } = node {
+            if let HtmlNode::Element { tag, click_slot, input_slot, .. } = node {
                 for slot in [click_slot, input_slot].into_iter().flatten() {
                     f(*slot, node.is_disabled(within));
+                }
+                if tag.eq_ignore_ascii_case("textarea") {
+                    return; // its elements show as text
                 }
                 node.children_within(within).for_each(|(child, within)| walk(child, within, f));
             }
@@ -196,9 +198,8 @@ impl HtmlNode {
                 if let Some(slot) = input_slot {
                     out.push_str(&format!(" data-fn-input=\"{slot}\""));
                 }
-                if self.is_disabled(within) {
-                    out.push(' ');
-                    out.push_str(DISABLED_ATTR);
+                if within == Within::DisabledFieldset && self.is_disabled(within) && !self.has_disabled_attr() {
+                    out.push_str(" disabled=\"\"");
                 }
                 out.push('>');
                 if is_void(tag) {
@@ -328,32 +329,28 @@ mod tests {
         assert_eq!(tree.to_html(), r#"<input value="hi" data-fn-input="5">"#);
     }
 
-    /// The marker, for the native overlay's event walk. The cases are what
-    /// Chromium does with a click on each.
+    /// Blitz reads only a control's own `disabled`.
     #[test]
-    fn what_a_browser_disables_is_marked() {
+    fn a_disabled_fieldset_disables_its_controls_on_the_wire() {
         let off: &[(&str, &str)] = &[("DISABLED", "false")];
         let button = || el("button", &[], vec![]);
-        let html = |tree: HtmlNode| tree.to_html().replace(r#" DISABLED="false""#, "!").replace(DISABLED_ATTR, "x");
-        assert_eq!(
-            html(el("button", off, vec![el("b", &[], vec![HtmlNode::Text("Buy".into())])])),
-            "<button! x><b x>Buy</b></button>"
-        );
+        let html = |tree: HtmlNode| tree.to_html().replace(r#" DISABLED="false""#, "!").replace(r#" disabled="""#, "+");
         assert_eq!(html(el("div", off, vec![button()])), "<div!><button></button></div>");
         assert_eq!(
             html(el("fieldset", off, vec![
                 el("legend", &[], vec![button()]),
                 el("legend", &[], vec![button()]),
-                el("p", &[], vec![el("INPUT", &[], vec![])]),
+                el("p", &[], vec![el("INPUT", &[], vec![]), el("button", off, vec![])]),
+                el("textarea", &[], vec![button()]),
             ])),
-            "<fieldset!><legend><button></button></legend>\
-             <legend><button x></button></legend><p><INPUT x></INPUT></p></fieldset>"
+            "<fieldset!><legend><button></button></legend><legend><button+></button></legend>\
+             <p><INPUT+></INPUT><button!></button></p><textarea+><button></button></textarea></fieldset>"
         );
         // An inner fieldset's legend is still in the outer one.
         let inner = el("fieldset", off, vec![el("legend", &[], vec![button()])]);
         assert_eq!(
             html(el("fieldset", off, vec![inner])),
-            "<fieldset!><fieldset!><legend><button x></button></legend></fieldset></fieldset>"
+            "<fieldset!><fieldset!><legend><button+></button></legend></fieldset></fieldset>"
         );
     }
 }

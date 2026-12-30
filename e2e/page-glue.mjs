@@ -152,6 +152,7 @@ for (const [name, url] of await pages("captured")) {
     (m) => m.title === "Bob" && m.webHits === 1 && m.keys === keys,
     `${name}: the webview's field and button work`
   );
+  await shot(page, `${name} disabled`);
   // The browser swallows the first click; the second reaches the runtime.
   const off = page.locator("#webview button", { hasText: "off" });
   await off.click({ force: true });

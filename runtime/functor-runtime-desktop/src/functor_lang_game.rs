@@ -4200,7 +4200,8 @@ Vec3.make(0.0, 0.0, 0.0)), Scene.cube())\n\
                | WebClicked => { m with web: m.web + 1.0 }\n\
              let tick = (m, dt, tts) => { m with t: m.t + dt }\n\
              let ui = (m) => Ui.button(\"ui\", UiClicked)\n\
-             let webview = (m) => Html.button([Attr.onClick(WebClicked)], [Html.text(\"web\")])\n\
+             let webview = (m) => Html.div([], [Html.button([Attr.onClick(WebClicked)], [Html.text(\"web\")]),\n\
+             Html.button([Attr.attr(\"disabled\", \"\"), Attr.onClick(WebClicked)], [])])\n\
              let draw = (m, tts) => Frame.create(Camera3D.lookAt(Vec3.make(0.0, 0.0, -5.0), Vec3.make(0.0, 0.0, 0.0)), Scene.cube())\n",
         )
         .expect("write game");
@@ -4224,10 +4225,10 @@ Vec3.make(0.0, 0.0, 0.0)), Scene.cube())\n\
         // Live continuation: a render adopts both handler tables (the tree the
         // user saw), then the shell reports a webview click, then N frames run.
         let _ = game.render(FrameTime { tts, dts: SUB_DT });
-        game.webview_event(UiEvent {
-            slot: 0,
-            kind: UiEventKind::Clicked,
-        });
+        // Slot 1's button is disabled: recorded, but refused live and in replay.
+        for slot in [0, 1] {
+            game.webview_event(UiEvent { slot, kind: UiEventKind::Clicked });
+        }
         let mut live: Vec<String> = Vec::with_capacity(N);
         for _ in 0..N {
             tts += SUB_DT;
@@ -4250,7 +4251,7 @@ Vec3.make(0.0, 0.0, 0.0)), Scene.cube())\n\
             .flatten()
             .filter(|e| matches!(e, functor_runtime_common::RecordedInput::WebviewEvent(_)))
             .count();
-        assert_eq!(webview_events, 1, "exactly one recorded webview click");
+        assert_eq!(webview_events, 2, "both webview clicks are recorded");
 
         // Forward-step from the fork, replaying the recorded log: every frame's
         // model reproduces the live continuation exactly (divisions = N fine

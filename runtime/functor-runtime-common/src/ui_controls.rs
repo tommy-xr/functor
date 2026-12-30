@@ -43,7 +43,8 @@ pub struct UiControl {
     pub label: Option<String>,
     /// `false` when its event would be refused, as under `Ui.disabled` or in a
     /// game without `update`. In a `webview`, for a disabled form element, one
-    /// in a disabled `fieldset`, and anything inside either.
+    /// in a disabled `fieldset`, and anything inside either; its event still
+    /// works if an enabled element has the same slot.
     pub enabled: bool,
     /// What a `text_input` holds; absent when its element doesn't say.
     #[serde(skip_serializing_if = "Option::is_none")]

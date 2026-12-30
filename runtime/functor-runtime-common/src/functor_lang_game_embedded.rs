@@ -1913,6 +1913,8 @@ let update = (m, msg) =>
 let webview = (m) =>
   let off = if m.locked then [Attr.attr("disabled", "")] else [] in
   let shared = Attr.onClick(Hit("shared")) in
+  // Its other element is text in a textarea, which nobody can click.
+  let quoted = Attr.onClick(Hit("quoted")) in
   Html.div([Attr.onClick(Hit("page"))], [
     Html.button(List.append(off, [Attr.onClick(Hit("buy"))]), [
       Html.span([Attr.onClick(Hit("inside"))], [Html.text("Buy")])]),
@@ -1923,6 +1925,8 @@ let webview = (m) =>
       Html.div([Attr.onClick(Hit("div"))], []),
       Html.button([shared], [])]),
     Html.button([shared], []),
+    Html.button(List.append(off, [quoted]), []),
+    Html.element("textarea", [], [Html.span([quoted], [])]),
     Html.button([Attr.onClick(Hit("unlock"))], [Html.text("unlock")])])
 let draw = (m, tts) =>
   Frame.create(Camera3D.lookAt(Vec3.make(0.0, 0.0, -5.0), Vec3.make(0.0, 0.0, 0.0)), Scene.cube())
@@ -1942,13 +1946,13 @@ let draw = (m, tts) =>
             }
             controls.iter().map(|control| control.enabled).collect::<Vec<_>>()
         };
-        // page, buy, inside, typed, legend, fenced, div, shared twice, unlock.
+        // page, buy, inside, typed, legend, fenced, div, shared twice, quoted, unlock.
         let enabled = use_all(&mut game);
-        assert_eq!(enabled, [true, false, false, false, true, false, true, false, true, true]);
+        assert_eq!(enabled, [true, false, false, false, true, false, true, false, true, false, true]);
         // `shared` is one slot: its event arrives for both, by the enabled one.
         assert_eq!(game.state_json()["hits"], serde_json::json!(["page", "legend", "div", "shared", "shared"]));
         assert!(use_all(&mut game).iter().all(|enabled| *enabled), "unlocked");
-        assert_eq!(game.state_json()["hits"].as_array().unwrap().len(), 5 + 9);
+        assert_eq!(game.state_json()["hits"].as_array().unwrap().len(), 5 + 10);
     }
 
     /// The headset's `POST /pick`: the model, time and alpha of the last frame
