@@ -1640,6 +1640,9 @@ events (clicks, injected `ui_event`s, replays) against the last rendered view �
 keep the matching guard in `update`, since two clicks before the next frame both
 pass; `Ui.progress(fraction)` is a meter, the fraction clamped to
 `[0, 1]`.
+`Attr.attr("disabled", "")` does the same for a `webview` button, input, select or
+textarea, all that is inside one, and the ones in a `fieldset` that has it
+(except its first `legend`). A handler value also on an enabled element stays open.
 
 **Worked references:** `examples/hello` (models, camera, lights) ·
 `examples/counter` (Ui + update) · `examples/ui` (every widget) ·
