@@ -104,7 +104,9 @@ fn hit(camera: &Camera, [x, y]: [i32; 2], [width, height]: [i32; 2], d: &Depths,
         None => (world_projection, 0.0, 1.0),
     };
     let local = |z: f32| (z - start) / (end - start);
-    let neighbour = |z: Option<f32>| z.filter(|v| (start..end).contains(v)).map(local);
+    let neighbour = |z: Option<f32>| {
+        z.filter(|v| slice.is_none() || (*v < DEPTH) == (d.center < DEPTH)).map(local)
+    };
     let d = Depths {
         center: local(d.center),
         left: neighbour(d.left),
