@@ -305,9 +305,34 @@ pub fn encode_jpeg(frame: &StreamFrame, params: &StreamParams) -> Result<Vec<u8>
     let (Ok(w), Ok(h)) = (u16::try_from(width), u16::try_from(height)) else {
         return Err(format!("{width}x{height} exceeds JPEG's 65535 limit"));
     };
+    compress(&rgba, w, h, params.quality)
+}
+
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+fn compress(rgba: &[u8], width: u16, height: u16, quality: u8) -> Result<Vec<u8>, String> {
+    let image = turbojpeg::Image {
+        pixels: rgba,
+        width: width.into(),
+        pitch: usize::from(width) * 4,
+        height: height.into(),
+        format: turbojpeg::PixelFormat::RGBA,
+    };
+    // Full colour resolution from quality 90, as `jpeg-encoder` does.
+    let subsampling = if quality < 90 {
+        turbojpeg::Subsamp::Sub2x2
+    } else {
+        turbojpeg::Subsamp::None
+    };
+    turbojpeg::compress(image, quality.into(), subsampling)
+        .map(|jpeg| jpeg.to_vec())
+        .map_err(|error| error.to_string())
+}
+
+#[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
+fn compress(rgba: &[u8], width: u16, height: u16, quality: u8) -> Result<Vec<u8>, String> {
     let mut jpeg = Vec::new();
-    jpeg_encoder::Encoder::new(&mut jpeg, params.quality)
-        .encode(&rgba, w, h, jpeg_encoder::ColorType::Rgba)
+    jpeg_encoder::Encoder::new(&mut jpeg, quality)
+        .encode(rgba, width, height, jpeg_encoder::ColorType::Rgba)
         .map_err(|error| error.to_string())?;
     Ok(jpeg)
 }
@@ -480,7 +505,7 @@ mod tests {
 
     #[test]
     fn encodes_a_jpeg_at_the_fitted_size() {
-        let source = frame(64, 32, vec![200; 64 * 32 * 4]);
+        let source = frame(64, 32, [200, 100, 50, 255].repeat(64 * 32));
         let params = StreamParams {
             max_width: Some(16),
             ..StreamParams::default()
@@ -488,6 +513,15 @@ mod tests {
         let jpeg = encode_jpeg(&source, &params).unwrap();
         let decoded = image::load_from_memory_with_format(&jpeg, image::ImageFormat::Jpeg).unwrap();
         assert_eq!((decoded.width(), decoded.height()), (16, 8));
+        // The channels in order, within what the compression loses.
+        let pixel = decoded.to_rgb8().get_pixel(8, 4).0;
+        assert!(
+            pixel
+                .iter()
+                .zip([200u8, 100, 50])
+                .all(|(got, want)| got.abs_diff(want) <= 3),
+            "{pixel:?}"
+        );
     }
 
     #[test]

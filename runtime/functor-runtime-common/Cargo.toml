@@ -28,8 +28,6 @@ functor-solid = { path = "../../functor-solid" }
 egui = "0.34"
 egui_glow = { version = "0.34", default-features = false }
 image = "0.25.1"
-# `GET /stream`'s JPEG frames: pure Rust, about twice as fast as `image`'s encoder.
-jpeg-encoder = "0.7.1"
 once_cell = "1.19.0"
 # Rigid-body physics (docs/physics.md). Default features only — NO
 # `enhanced-determinism` (we need local single-binary determinism, which rapier
@@ -71,6 +69,15 @@ tokio-tungstenite = "0.21"
 # Job workers run at utility QoS on macOS, nice 10 on Android (`jobs::Pool`).
 [target.'cfg(any(target_os = "macos", target_os = "android"))'.dependencies]
 libc = "0.2"
+
+# `GET /stream`'s JPEG frames on Apple Silicon: libjpeg-turbo's NEON code takes a
+# third of `jpeg-encoder`'s time, which has SIMD for x86 only.
+[target.'cfg(all(target_os = "macos", target_arch = "aarch64"))'.dependencies]
+turbojpeg = { version = "1.6", default-features = false, features = ["cmake"] }
+
+# Elsewhere: pure Rust, about twice as fast as `image`'s encoder.
+[target.'cfg(not(all(target_os = "macos", target_arch = "aarch64")))'.dependencies]
+jpeg-encoder = "0.7.1"
 
 # Conditionally include dependencies for the WebAssembly target
 [target.'cfg(target_arch = "wasm32")'.dependencies]
