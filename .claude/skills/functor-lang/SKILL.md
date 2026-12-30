@@ -468,6 +468,12 @@ let grab = (s) =>
   `functor -d <dir> reads` lists every def's classes with the path to the
   built-in (`level : impure[file] — file: World.load → File.exists`).
   Nothing is annotated; the runtime's tracking decides reuse.
+- **VSCode marks a call that reads host state with a `!`** hint
+  (`Physics.position!(tag)`), directly or through the function it calls; hover
+  it for the class and the path. The `!` isn't source: don't type it. A call
+  is marked only when the function it runs is known, so some that read have no
+  mark (a function from a `match`, a parameter, or another call's result).
+  Building an `Effect.t` reads nothing.
 - **Each read class has a phase, and `functor build` enforces it.** File
   reads happen only at load (top-level values, `expect`s): a hook (`tick`,
   `draw`, `ui`, …) or anything it calls reading a file is an error — read it
