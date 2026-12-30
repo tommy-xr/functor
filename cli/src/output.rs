@@ -11,7 +11,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::OnceLock;
 
 use colored::Colorize;
-use serde::Serialize;
+use functor_lang::Code;
+use serde::{Serialize, Serializer};
 
 mod live;
 
@@ -25,6 +26,41 @@ pub enum Severity {
     #[allow(dead_code)]
     Warning,
 }
+
+fn code_name<S: Serializer>(code: &Code, serializer: S) -> Result<S::Ok, S::Error> {
+    serializer.serialize_str(code.as_str())
+}
+
+fn optional_code_name<S: Serializer>(code: &Option<Code>, serializer: S) -> Result<S::Ok, S::Error> {
+    code.map(Code::as_str).serialize(serializer)
+}
+
+/// A fault in the program with no position to point a diagnostic at: a missing
+/// `tick`, an Effect in `init`. Travels inside an `io::Error`.
+#[derive(Debug)]
+pub struct CodedError {
+    code: Code,
+    message: String,
+}
+
+impl CodedError {
+    pub fn new(code: Code, message: String) -> std::io::Error {
+        std::io::Error::other(CodedError { code, message })
+    }
+
+    /// The code inside `error`, if it is one of these.
+    pub fn code_of(error: &std::io::Error) -> Option<Code> {
+        Some(error.get_ref()?.downcast_ref::<CodedError>()?.code)
+    }
+}
+
+impl std::fmt::Display for CodedError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for CodedError {}
 
 /// The level of a free-form [`Event::Log`] line. `Debug`/`Info`/`Warn`/`Error`
 /// mirror the `log` crate's levels (its `Trace` folds into `Debug`) and are
@@ -84,14 +120,21 @@ pub enum Event {
     /// raw offending line (no caret baked in) so the human renderer can draw a
     /// rustc-style caret under `col`; machine consumers get the same structured
     /// fields and can render their own. Omitted from JSON when absent.
+    /// `end_line`/`end_col` are exclusive. Tools key on `code`.
     Diagnostic {
         severity: Severity,
+        #[serde(serialize_with = "code_name")]
+        code: Code,
         #[serde(skip_serializing_if = "Option::is_none")]
         file: Option<String>,
         #[serde(skip_serializing_if = "Option::is_none")]
         line: Option<usize>,
         #[serde(skip_serializing_if = "Option::is_none")]
         col: Option<usize>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        end_line: Option<usize>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        end_col: Option<usize>,
         message: String,
         #[serde(skip_serializing_if = "Option::is_none")]
         source_line: Option<String>,
@@ -103,8 +146,11 @@ pub enum Event {
     Info { message: String },
     /// A non-fatal issue.
     Warning { message: String },
-    /// A fatal error, emitted just before the process exits non-zero.
+    /// A fatal error, emitted just before the process exits non-zero. `code`
+    /// is set when it says what is wrong with the program ([`CodedError`]).
     Error {
+        #[serde(skip_serializing_if = "Option::is_none", serialize_with = "optional_code_name")]
+        code: Option<Code>,
         message: String,
         #[serde(skip_serializing_if = "Option::is_none")]
         hint: Option<String>,
@@ -363,6 +409,7 @@ impl PlainRenderer {
                 col,
                 message,
                 source_line,
+                ..
             } => {
                 let label = match severity {
                     Severity::Error => "error".red().bold(),
@@ -388,7 +435,7 @@ impl PlainRenderer {
             Event::Warning { message } => {
                 vec![format!("{}: {message}", "warning".yellow().bold())]
             }
-            Event::Error { message, hint } => {
+            Event::Error { message, hint, .. } => {
                 let mut out = vec![format!("{}: {message}", "error".red().bold())];
                 if let Some(hint) = hint {
                     out.push(format!("{}: {hint}", "hint".cyan().bold()));

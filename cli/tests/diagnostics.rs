@@ -1,0 +1,86 @@
+//! `functor --json build` / `test` through the real binary: each kind of
+//! error's code, and where it starts and ends.
+
+use std::process::Command;
+
+/// The `diagnostic` and `error` events of `functor --json <command>` on a
+/// project of `files`, as `type code start end`.
+fn events(command: &str, config: &str, files: &[(&str, &str)]) -> Vec<String> {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("functor.json"), config).unwrap();
+    for (name, src) in files {
+        std::fs::write(dir.path().join(name), src).unwrap();
+    }
+    let run = Command::new(env!("CARGO_BIN_EXE_functor"))
+        .arg("-d")
+        .arg(dir.path())
+        .args(["--json", command])
+        .output()
+        .unwrap();
+    assert!(!run.status.success(), "{command} should fail");
+    String::from_utf8(run.stdout)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+        .filter(|event| event["type"] == "diagnostic" || event["type"] == "error")
+        .map(|event| {
+            let kind = event["type"].as_str().unwrap();
+            match (event["code"].as_str(), event["line"].as_u64()) {
+                (Some(code), Some(line)) => format!(
+                    "{kind} {code} {line}:{} {}:{}",
+                    event["col"], event["end_line"], event["end_col"]
+                ),
+                (Some(code), None) => format!("{kind} {code}"),
+                (None, _) => kind.to_string(),
+            }
+        })
+        .collect()
+}
+
+const ONE: &str = r#"{"language": "functor-lang", "entry": "game.fun"}"#;
+const GAME: &str = "let init = 0.0\nlet tick = (m, dt, tts) => m\nlet draw = (m, tts) => 0.0\n";
+
+#[test]
+fn build_reports_a_code_and_a_range() {
+    let build = |src: &str| events("build", ONE, &[("game.fun", src)]);
+    assert_eq!(build("let = 3\n"), ["diagnostic parse.unexpected-token 1:5 1:6", "error"]);
+    assert_eq!(build("let a = nope\n"), ["diagnostic name.unknown 1:9 1:13", "error"]);
+    // The end can be on a later line, and is exclusive.
+    assert_eq!(
+        build("let f = (b: bool) =>\n  match b with\n  | true => 1.0\n"),
+        ["diagnostic check.non-exhaustive 2:3 3:16", "error"]
+    );
+    assert_eq!(
+        build(&format!("{GAME}let m = Asset.model(\"gone.glb\")\n")),
+        ["diagnostic asset.missing 4:9 4:32", "error"]
+    );
+    // A read in a hook is found after the types check.
+    assert_eq!(
+        build("let init = 0.0\nlet tick = (m, dt, tts) => if File.exists(Path.of(\"a\")) then m else m\nlet draw = (m, tts) => 0.0\n"),
+        ["diagnostic read.wrong-phase 2:31 2:42", "error"]
+    );
+}
+
+#[test]
+fn a_whole_file_problem_is_an_empty_range_at_its_top() {
+    let cycle = [("game.fun", "let a = Utils.b\n"), ("utils.fun", "let b = Game.a\n")];
+    assert_eq!(events("build", ONE, &cycle), ["diagnostic load.cycle 1:1 1:1", "error"]);
+}
+
+#[test]
+fn an_entry_fault_puts_its_code_on_the_error_event() {
+    let roles = r#"{"language": "functor-lang", "entries": {"client": "game.fun"}}"#;
+    let build = |src: &str| events("build", roles, &[("game.fun", src)]);
+    assert_eq!(build("let init = 0.0\n"), ["error entry.contract"]);
+    assert_eq!(build(&GAME.replace("0.0\nlet tick", "Effect.none()\nlet tick")), ["error entry.contract"]);
+}
+
+#[test]
+fn test_tells_a_false_expect_from_a_broken_one() {
+    let test = |src: &str| events("test", ONE, &[("game.fun", src)]);
+    assert_eq!(test("expect 1.0 == 2.0\n"), ["diagnostic expect.failed 1:8 1:18", "error"]);
+    assert_eq!(
+        test("let f = (x: float): bool requires x > 0.0 => true\nexpect f(0.0)\n"),
+        ["diagnostic expect.error 2:8 2:14", "error"]
+    );
+}

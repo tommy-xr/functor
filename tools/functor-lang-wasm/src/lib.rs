@@ -44,7 +44,7 @@ const USER_FILE: &str = "game.fun";
 ///
 /// ```json
 /// {
-///   "diagnostics": [{ "from": u16, "to": u16, "message": str, "severity": "error" }],
+///   "diagnostics": [{ "from": u16, "to": u16, "code": str, "message": str, "severity": "error" }],
 ///   "inlays":      [{ "pos": u16, "label": str, "tooltip": str|null }],
 ///   "lenses":      [{ "from": u16, "text": str }]
 /// }
@@ -178,6 +178,7 @@ fn analyze_impl(sources: Vec<(PathBuf, String)>, active: &Path) -> String {
             json!({
                 "from": to_u16(file, d.span.start),
                 "to": to_u16(file, d.span.end),
+                "code": d.code.as_str(),
                 "message": d.message,
                 "severity": "error",
             })
@@ -448,7 +449,7 @@ fn load_error_json(active: &Path, active_src: &str, err: project::ProjectError) 
         (0, format!("{}: {}", err.path.display(), err.message))
     };
     json!({
-        "diagnostics": [{ "from": at, "to": at, "message": message, "severity": "error" }],
+        "diagnostics": [{ "from": at, "to": at, "code": err.code.as_str(), "message": message, "severity": "error" }],
         "inlays": Value::Null,
         "lenses": Value::Null,
     })

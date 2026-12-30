@@ -1109,7 +1109,8 @@ fn finish(res: io::Result<()>, started: Instant) -> tokio::io::Result<()> {
         Err(error) => {
             let message = error.to_string();
             let hint = hint_for(&message);
-            emit(Event::Error { message, hint });
+            let code = output::CodedError::code_of(&error);
+            emit(Event::Error { code, message, hint });
             emit(Event::CommandFinished {
                 ok: false,
                 duration_ms,

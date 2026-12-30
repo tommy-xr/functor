@@ -23,6 +23,8 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
+use functor_lang::Code;
+
 use crate::functor_lang_prelude::FunctorHost;
 
 /// One evaluated `expect`, located in the file that wrote it.
@@ -31,13 +33,16 @@ pub struct ExpectCase {
     pub file: PathBuf,
     pub line: usize,
     pub col: usize,
+    /// Where the `expect` ends (exclusive).
+    pub end_line: usize,
+    pub end_col: usize,
     /// The offending source line, carried from the already-in-memory
     /// `SourceFile` so the caller renders a caret without re-reading (and
     /// without risking a *different* snapshot than the one evaluated).
     pub source_line: Option<String>,
-    /// `None` when the expect held; otherwise the human-facing reason (a
-    /// rendered comparison, or a located runtime error).
-    pub failure: Option<String>,
+    /// `None` when the expect held; otherwise its code and the human-facing
+    /// reason (a rendered comparison, or a located runtime error).
+    pub failure: Option<(Code, String)>,
 }
 
 /// Every expect in the project, in source order.
@@ -65,9 +70,12 @@ impl ExpectRun {
 /// rather than N failures).
 #[derive(Debug, Clone)]
 pub struct ExpectRunError {
+    pub code: Code,
     pub file: PathBuf,
     pub line: usize,
     pub col: usize,
+    pub end_line: usize,
+    pub end_col: usize,
     pub message: String,
 }
 
@@ -86,9 +94,12 @@ pub fn run_project_expects(entry: &Path) -> Result<ExpectRun, ExpectRunError> {
         &functor_prelude::bundled_modules(),
     )
     .map_err(|e| ExpectRunError {
+        code: e.code,
         file: e.path,
         line: e.line,
         col: e.col,
+        end_line: e.end_line,
+        end_col: e.end_col,
         message: e.message,
     })?;
     run_expects_in(&project)
@@ -108,10 +119,14 @@ pub fn run_expects_in(project: &functor_lang::project::Project) -> Result<Expect
     let reports =
         functor_lang::run_expects(&project.module, &mut FunctorHost).map_err(|failure| {
             let (file, line, col) = project.sources.resolve(failure.error.span.start);
+            let (_, end_line, end_col) = project.sources.resolve(failure.error.span.end);
             ExpectRunError {
+                code: Code::RunError,
                 file: file.path.clone(),
                 line,
                 col,
+                end_line,
+                end_col,
                 message: failure.error.message.clone(),
             }
         });
@@ -133,32 +148,44 @@ pub fn run_expects_in(project: &functor_lang::project::Project) -> Result<Expect
         })
         .map(|report| {
             let (file, line, col) = project.sources.resolve(report.span.start);
+            let (_, end_line, end_col) = project.sources.resolve(report.span.end);
             let failure = match &report.outcome {
                 functor_lang::ExpectOutcome::Pass => None,
-                functor_lang::ExpectOutcome::Fail(Some(cmp)) => Some(format!(
-                    "expect failed: left {} right — left: {}, right: {}",
-                    cmp.op, cmp.lhs, cmp.rhs
+                functor_lang::ExpectOutcome::Fail(Some(cmp)) => Some((
+                    Code::ExpectFailed,
+                    format!(
+                        "expect failed: left {} right — left: {}, right: {}",
+                        cmp.op, cmp.lhs, cmp.rhs
+                    ),
                 )),
-                functor_lang::ExpectOutcome::Fail(None) => {
-                    Some("expect failed: expected true, got false".to_string())
-                }
+                functor_lang::ExpectOutcome::Fail(None) => Some((
+                    Code::ExpectFailed,
+                    "expect failed: expected true, got false".to_string(),
+                )),
                 // The error's own span can be inside a callee (a different
                 // file), so carry its location in the text — the case stays
                 // reported at the `expect` the developer wrote.
-                functor_lang::ExpectOutcome::Error(error) => Some(format!(
-                    "expect errored: {}",
-                    project.sources.render(error.span.start, &error.message)
+                functor_lang::ExpectOutcome::Error(error) => Some((
+                    Code::ExpectError,
+                    format!(
+                        "expect errored: {}",
+                        project.sources.render(error.span.start, &error.message)
+                    ),
                 )),
             };
             // A red `forall` names the inputs that broke it.
             let failure = match (failure, &report.counterexample) {
-                (Some(failure), Some(case)) => Some(format!("{failure}\n  counterexample: {case}")),
+                (Some((code, failure)), Some(case)) => {
+                    Some((code, format!("{failure}\n  counterexample: {case}")))
+                }
                 (failure, _) => failure,
             };
             ExpectCase {
                 file: file.path.clone(),
                 line,
                 col,
+                end_line,
+                end_col,
                 source_line: nth_line(&file.src, line),
                 failure,
             }
@@ -228,7 +255,9 @@ expect List.length([Scene.cube(), Scene.sphere()]) == 2
         let bad = &run.cases[0];
         assert_eq!(bad.line, 2);
         assert_eq!(bad.file.file_name().unwrap(), "game.fun");
-        let message = bad.failure.as_deref().expect("a failure detail");
+        let (code, message) = bad.failure.as_ref().expect("a failure detail");
+        assert_eq!(*code, Code::ExpectFailed);
+        assert_eq!((bad.end_line, bad.end_col), (2, 26), "the end is exclusive");
         assert!(message.contains('4'), "{message}");
         assert!(message.contains('5'), "{message}");
         assert!(run.cases[1].failure.is_none());
@@ -259,7 +288,7 @@ expect List.length([Scene.cube(), Scene.sphere()]) == 2
         let run = run_project_expects(&entry).expect("project runs");
         assert_eq!(run.total(), cases.len());
         for (case, (expr, shown)) in run.cases.iter().zip(cases) {
-            let failure = case.failure.as_deref().unwrap_or("passed");
+            let failure = case.failure.as_ref().map_or("passed", |(_, message)| message);
             assert_eq!(failure, format!("expect failed: {shown}"), "{expr}");
         }
     }

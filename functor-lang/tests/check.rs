@@ -131,9 +131,13 @@ fn golden_check_broken() {
         .join("checks");
     let src = fs::read_to_string(dir.join("broken.fun")).unwrap();
     let golden_path = dir.join("broken.check");
-    let actual: String = check_src(&src)
+    let module = functor_lang::lower(functor_lang::parse(&src).unwrap()).unwrap();
+    let actual: String = functor_lang::check(&module)
         .into_iter()
-        .map(|(message, line, col)| format!("broken.fun:{line}:{col}: error: {message}\n"))
+        .map(|diag| {
+            let (line, col) = functor_lang::line_col(&src, diag.span.start);
+            format!("broken.fun:{line}:{col}: error[{}]: {}\n", diag.code, diag.message)
+        })
         .collect();
     assert!(!actual.is_empty(), "broken.fun should produce diagnostics");
     if std::env::var_os("UPDATE_GOLDENS").is_some() {

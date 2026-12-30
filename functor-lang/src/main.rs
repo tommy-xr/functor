@@ -16,13 +16,20 @@
 //! surface syntax).
 //!
 //! On failure (parse, lowering, checking, or runtime) prints
-//! `file:line:col: error: message` to stderr and exits nonzero. `check` is
-//! the one command that reports *every* diagnostic, one per line, rather
+//! `file:line:col: error[code]: message` to stderr and exits nonzero (codes:
+//! [`functor_lang::Code`]). `check` is the one command that reports *every* diagnostic, one per line, rather
 //! than stopping at the first; `run` deliberately does not typecheck.
 
+use std::path::Path;
 use std::process::exit;
 
+use functor_lang::Code;
+
 mod bench;
+
+fn report(path: &Path, line: usize, col: usize, code: Code, message: &str) {
+    eprintln!("{}:{line}:{col}: error[{code}]: {message}", path.display());
+}
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -56,7 +63,7 @@ fn main() {
             Ok(program) => println!("{program:#?}"),
             Err(err) => {
                 let (line, col) = functor_lang::line_col(&src, err.span.start);
-                eprintln!("{path}:{line}:{col}: error: {}", err.message);
+                report(Path::new(path), line, col, err.code, &err.message);
                 exit(1);
             }
         }
@@ -64,16 +71,10 @@ fn main() {
     }
 
     // Project commands: the file is the entry; siblings load with it.
-    let project = match functor_lang::project::load(std::path::Path::new(path)) {
+    let project = match functor_lang::project::load(Path::new(path)) {
         Ok(project) => project,
         Err(err) => {
-            eprintln!(
-                "{}:{}:{}: error: {}",
-                err.path.display(),
-                err.line,
-                err.col,
-                err.message
-            );
+            report(&err.path, err.line, err.col, err.code, &err.message);
             exit(1);
         }
     };
@@ -85,11 +86,7 @@ fn main() {
         let diags = project.check();
         for diag in &diags {
             let (file, line, col) = project.sources.resolve(diag.span.start);
-            eprintln!(
-                "{}:{line}:{col}: error: {}",
-                file.path.display(),
-                diag.message
-            );
+            report(&file.path, line, col, diag.code, &diag.message);
         }
         if !diags.is_empty() {
             exit(1);
@@ -103,11 +100,7 @@ fn main() {
             Ok(reports) => reports,
             Err(failure) => {
                 let (file, line, col) = project.sources.resolve(failure.error.span.start);
-                eprintln!(
-                    "{}:{line}:{col}: error: {}",
-                    file.path.display(),
-                    failure.error.message
-                );
+                report(&file.path, line, col, Code::RunError, &failure.error.message);
                 exit(1);
             }
         };
@@ -166,11 +159,7 @@ fn main() {
                 print!("{}", functor_lang::render_trace(&failure.trace));
             }
             let (file, line, col) = project.sources.resolve(failure.error.span.start);
-            eprintln!(
-                "{}:{line}:{col}: error: {}",
-                file.path.display(),
-                failure.error.message
-            );
+            report(&file.path, line, col, Code::RunError, &failure.error.message);
             exit(1);
         }
     };

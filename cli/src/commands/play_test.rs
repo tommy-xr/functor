@@ -116,9 +116,12 @@ pub fn execute(
     }
     emit(Event::Diagnostic {
         severity: Severity::Error,
+        code: functor_lang::Code::PlayFailed,
         file: None,
         line: None,
         col: None,
+        end_line: None,
+        end_col: None,
         message,
         source_line: None,
     });

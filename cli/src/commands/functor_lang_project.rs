@@ -22,13 +22,14 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use clap::Parser;
+use functor_lang::Code;
 use functor_runtime_common::data_watch::DataWatch;
 use functor_runtime_common::debug_protocol::DEFAULT_DEVELOP_PORT;
 use functor_runtime_common::runtime_settings::ExternalPrefix;
 use functor_runtime_common::storage::ProjectReader;
 
 use super::project_files;
-use crate::output::{emit, Event, Severity};
+use crate::output::{emit, CodedError, Event, Severity};
 // `util` (the shell-command runner + wasm dev server) is only used by the
 // `web`-gated `run wasm` path.
 #[cfg(feature = "web")]
@@ -616,9 +617,12 @@ value `config` doesn't use"
                     .and_then(|src| nth_line(&src, e.line));
                 emit(Event::Diagnostic {
                     severity: Severity::Error,
+                    code: e.code,
                     file: Some(e.path.display().to_string()),
                     line: Some(e.line),
                     col: Some(e.col),
+                    end_line: Some(e.end_line),
+                    end_col: Some(e.end_col),
                     message: e.message.clone(),
                     source_line,
                 });
@@ -627,7 +631,7 @@ value `config` doesn't use"
         };
         let diags = self.check(&project)?;
         for diag in &diags {
-            emit_at(&project, diag.span.start, Severity::Error, diag.message.clone());
+            emit_at(&project, diag.span, Severity::Error, diag.code, diag.message.clone());
         }
         if !diags.is_empty() {
             return Err(Error::other(format!(
@@ -663,13 +667,13 @@ value `config` doesn't use"
             &self.external_dirs(&externals),
             &mut crate::util::asset_verify::probe_url_live,
         );
-        for (finding, severity) in findings
+        for (finding, severity, code) in findings
             .errors
             .iter()
-            .map(|f| (f, Severity::Error))
-            .chain(findings.warnings.iter().map(|f| (f, Severity::Warning)))
+            .map(|f| (f, Severity::Error, Code::AssetMissing))
+            .chain(findings.warnings.iter().map(|f| (f, Severity::Warning, Code::AssetUnverified)))
         {
-            emit_at(&project, finding.span.start, severity, finding.message.clone());
+            emit_at(&project, finding.span, severity, code, finding.message.clone());
         }
         if !findings.errors.is_empty() {
             return Err(Error::other(format!(
@@ -693,7 +697,7 @@ value `config` doesn't use"
         let names = self
             .entry_role()
             .resolve(&self.entry, project)
-            .map_err(Error::other)?;
+            .map_err(|e| CodedError::new(Code::EntryContract, e))?;
         let hooks = names.hooks();
         let entry = functor_lang::reads::Entry {
             hooks: &hooks,
@@ -757,22 +761,23 @@ value `config` doesn't use"
         // A module role resolves against the linked project (the block's
         // CANONICAL path); an unknown block is a build error naming the role.
         let names = self.entry_role().resolve(&self.entry, project).map_err(|e| {
-            Error::other(match self.role.as_str() {
+            let message = match self.role.as_str() {
                 "" => e,
                 role => format!("functor.json entry `{role}`: {e}"),
-            })
+            };
+            CodedError::new(Code::EntryContract, message)
         })?;
         let session = functor_lang::Session::load(&project.module, &mut FunctorHost)
             .map_err(|f| {
-                Error::other(format!(
-                    "cannot load the {} project: {}",
-                    self.entry,
-                    project.sources.render(f.error.span.start, &f.error.message)
-                ))
+                let at = project.sources.render(f.error.span.start, &f.error.message);
+                CodedError::new(
+                    Code::RunError,
+                    format!("cannot load the {} project: {at}", self.entry),
+                )
             })?;
         validate_contract(&self.entry, &session, &names)
             .map(|_| ())
-            .map_err(Error::other)
+            .map_err(|e| CodedError::new(Code::EntryContract, e))
     }
 
     /// Run the project's inline `expect` tests headlessly under the ENGINE
@@ -790,9 +795,12 @@ value `config` doesn't use"
             Err(e) => {
                 emit(Event::Diagnostic {
                     severity: Severity::Error,
+                    code: e.code,
                     file: Some(e.file.display().to_string()),
                     line: Some(e.line),
                     col: Some(e.col),
+                    end_line: Some(e.end_line),
+                    end_col: Some(e.end_col),
                     message: e.message,
                     source_line: std::fs::read_to_string(&e.file)
                         .ok()
@@ -803,14 +811,17 @@ value `config` doesn't use"
         };
 
         for case in &run.cases {
-            let Some(message) = &case.failure else {
+            let Some((code, message)) = &case.failure else {
                 continue;
             };
             emit(Event::Diagnostic {
                 severity: Severity::Error,
+                code: *code,
                 file: Some(case.file.display().to_string()),
                 line: Some(case.line),
                 col: Some(case.col),
+                end_line: Some(case.end_line),
+                end_col: Some(case.end_col),
                 message: message.clone(),
                 source_line: case.source_line.clone(),
             });
@@ -3106,7 +3117,7 @@ pub fn warn_unsupported(
     let mut roots = names.hooks().to_vec();
     roots.extend([names.init, names.config, names.loading]);
     for finding in crate::util::shell_support::check(project, &roots, environment) {
-        emit_at(project, finding.span.start, Severity::Warning, finding.message);
+        emit_at(project, finding.span, Severity::Warning, Code::ShellUnsupported, finding.message);
     }
 }
 
@@ -3126,20 +3137,31 @@ fn pointing_at_error(
         Box::new(Type::Variant("Option.t".to_string(), vec![Type::String])),
     );
     (!compatible(found, &hook)).then(|| functor_lang::CheckError {
+        code: Code::EntryContract,
         message: format!("`{name}` must be (model) => Option.t<string>, is {found}"),
         span: def.span,
     })
 }
 
-/// Emit a diagnostic at a project-wide offset, with its source line for the
-/// caret (already in memory: no extra IO).
-fn emit_at(project: &functor_lang::project::Project, offset: usize, severity: Severity, message: String) {
-    let (file, line, col) = project.sources.resolve(offset);
+/// Emit a diagnostic at a project-wide span, with its first source line for
+/// the caret (already in memory: no extra IO).
+fn emit_at(
+    project: &functor_lang::project::Project,
+    span: functor_lang::Span,
+    severity: Severity,
+    code: Code,
+    message: String,
+) {
+    let (file, line, col) = project.sources.resolve(span.start);
+    let (_, end_line, end_col) = project.sources.resolve(span.end);
     emit(Event::Diagnostic {
         severity,
+        code,
         file: Some(file.path.display().to_string()),
         line: Some(line),
         col: Some(col),
+        end_line: Some(end_line),
+        end_col: Some(end_col),
         message,
         source_line: nth_line(&file.src, line),
     });
