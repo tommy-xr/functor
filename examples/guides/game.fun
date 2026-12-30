@@ -6,7 +6,7 @@ let at = (x: float, z: float): Vec3.t => Vec3.make(x, 0.12, z)
 
 // Fixed, so it is built and uploaded once.
 let route =
-  [at(-6.5, -3.0), at(-2.0, -3.0), at(-2.0, 2.5), at(2.0, 2.5), at(2.0, -1.0), at(6.5, -1.0)]
+  [at(-5.4, -3.0), at(-2.0, -3.0), at(-2.0, 2.5), at(2.0, 2.5), at(2.0, -1.0), at(5.4, -1.0)]
   |> Scene.polyline(0.18)
   |> Scene.lit(Color.rgb(0.95, 0.65, 0.25))
 

@@ -11,23 +11,20 @@ const RING_SEGMENTS: f64 = 64.0;
 
 type Ring = [Vector3<f64>; SIDES as usize];
 
-/// A tube through `points`. A non-finite point breaks it in two, a repeated one
-/// is skipped, and a piece left with fewer than two points is dropped. `None`
-/// when nothing is left to draw.
+/// A tube through `points`, repeated ones skipped. `None` when there is nothing
+/// to draw: fewer than two points, or one that isn't finite.
 pub fn polyline(thickness: f64, points: &[[f32; 3]]) -> Option<MeshData> {
     let radius = radius(thickness)?;
     let mut tube = Tube::default();
-    for run in points.split(|point| point.iter().any(|x| !x.is_finite())) {
-        let mut path: Vec<Vector3<f64>> = Vec::with_capacity(run.len());
-        for point in run {
-            let point = Vector3::from(*point).cast().unwrap();
-            // Nearer than this, the way between two points is only noise.
-            if path.last().is_none_or(|last| (point - last).magnitude() > thickness * 1e-3) {
-                path.push(point);
-            }
+    let mut path: Vec<Vector3<f64>> = Vec::with_capacity(points.len());
+    for point in points {
+        let point = Vector3::from(*point).cast().unwrap();
+        // Nearer than this, the way between two points is only noise.
+        if !path.last().is_some_and(|last| (point - last).magnitude() <= thickness * 1e-3) {
+            path.push(point);
         }
-        tube.sweep(&path, radius);
     }
+    tube.sweep(&path, radius);
     tube.finish()
 }
 
@@ -144,7 +141,7 @@ impl Tube {
     }
 
     fn finish(self) -> Option<MeshData> {
-        // Points near the end of f32's range can push a side past it.
+        // A point that isn't, or a side past the end of f32's range.
         let finite = self.positions.iter().flatten().all(|x| x.is_finite());
         (finite && !self.triangles.is_empty())
             .then_some(MeshData { positions: self.positions, triangles: self.triangles })
@@ -240,21 +237,15 @@ mod tests {
     }
 
     #[test]
-    fn a_non_finite_point_is_a_gap() {
-        let [a, b, c] = RIGHT;
-        for hole in [[f32::NAN, 0.0, 0.0], [0.0, f32::INFINITY, 0.0]] {
-            let split = polyline(0.5, &[hole, a, b, hole, b, c, hole, a]).unwrap();
-            assert!(near(volume(&split), 7.0 * area(0.5)));
-            assert_eq!(split.positions.len(), 4 * SIDES as usize, "two tubes");
-            assert_eq!(polyline(0.5, &[a, hole, b]), None);
-        }
-    }
-
-    #[test]
     fn nothing_to_draw_is_none() {
         let a = [1.0, 2.0, 3.0];
         for points in [&[][..], &[a], &[a, a, a]] {
             assert_eq!(polyline(0.5, points), None);
+        }
+        for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            for points in [[[bad, 0.0, 0.0], a, [0.0; 3]], [a, [0.0, bad, 0.0], [0.0; 3]], [a, [0.0; 3], [0.0, 0.0, bad]]] {
+                assert_eq!(polyline(0.5, &points), None);
+            }
         }
         for bad in [0.0, -1.0, f64::NAN, f64::INFINITY] {
             assert_eq!(polyline(bad, &RIGHT), None);

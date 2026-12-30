@@ -1397,8 +1397,7 @@ origin, flat in XZ) and `Scene.arc(thickness, radius, sweep)` (an `Angle`, from 
 towards +X). Round tubes in world units: they shrink with distance, `Scene.scale`
 scales the thickness, and every material, transform and `Scene.opacity` works on
 them. Corners are mitred up to a 120° turn, ends flat. They cast shadows unless
-`Scene.castShadows(false)`. Too few points or a thickness of 0 draws nothing, and an
-infinite point leaves a gap. Each call builds and uploads a mesh, so keep a fixed
+`Scene.castShadows(false)`. Too few points or a thickness of 0 draws nothing. Each call builds and uploads a mesh, so keep a fixed
 one in a top-level `let` or `Scene.memo`. `Plot.segments` suits thousands of
 separate segments.
 

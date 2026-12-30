@@ -11520,16 +11520,20 @@ Vec3.make(x, y, z)"
             "Scene.polyline(0.1, [])",
             "Scene.polyline(0.1, [p(1.0, 0.0)])",
             "Scene.line(0.1, p(1.0, 0.0), p(1.0, 0.0))",
-            // Past what a 32-bit float holds, so infinite.
-            "Scene.line(0.1, p(0.0, 0.0), p(1.0e300, 0.0))",
             "Scene.line(0.0, p(0.0, 0.0), p(1.0, 0.0))",
             "Scene.ring(0.1, -1.0)",
             "Scene.arc(0.1, 2.0, Angle.degrees(0.0)) |> Scene.opacity(0.5)",
         ] {
             assert_eq!(vertices(nothing), [0usize; 0], "{nothing}");
         }
-        let err = eval_with_prelude_unchecked("let main = () => Scene.arc(0.1, 2.0, 90.0)").err().unwrap();
-        assert!(err.contains("Angle"), "{err}");
+        for (source, why) in [
+            ("Scene.arc(0.1, 2.0, 90.0)", "Angle"),
+            ("Scene.ring(0.0 / 0.0, 2.0)", "expected a finite number"),
+            ("Scene.line(0.1, Vec3.make(0.0, 0.0, 0.0), Vec3.make(1.0 / 0.0, 0.0, 0.0))", "expected a finite number"),
+        ] {
+            let err = eval_with_prelude_unchecked(&format!("let main = () => {source}")).err().unwrap();
+            assert!(err.contains(why), "{source}: {err}");
+        }
     }
 
     // --- Scene.text ---

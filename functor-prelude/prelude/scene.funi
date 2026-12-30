@@ -126,8 +126,7 @@ let line : (float, Vec3.t, Vec3.t) => t
 /// two points again.
 ///
 /// Fewer than two points draw nothing, and points repeated in a row count as
-/// one. A point too far off to be a finite 32-bit float leaves a gap: the line
-/// ends before it and starts again after it. (`Vec3.make` refuses NaN.)
+/// one. (A point that isn't finite is an error in `Vec3.make`.)
 let polyline : (float, List<Vec3.t>) => t
 /// A circle around the origin, lying flat in the XZ plane like `Scene.plane`:
 /// a tower's range. The arguments are the thickness, as for `Scene.line`, and
