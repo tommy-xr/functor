@@ -526,7 +526,7 @@ fn bench_lines() {
     println!("workload: one line, its points made anew every frame");
     println!("  points = making the points, no line");
     println!("  line   = and Scene.polyline through them");
-    println!("NOTE: CPU only; the upload (2304 B/segment) is not seen.");
+    println!("NOTE: CPU only; the upload (2304 B/segment, 1728 B for the ends) is not seen.");
     println!();
     println!(
         "{:>7} {:>7} {:>15} {:>15} {:>13} {:>12}",

@@ -1398,7 +1398,7 @@ towards +X). Eight-sided tubes in world units: they shrink with distance, and
 `Scene.scale` scales the thickness. They take transforms, `Scene.opacity` and the
 colour materials; they have no UVs, so the only texture that maps is
 `Scene.litWorldTexture`. Corners are mitred up to a 120° turn, ends flat; close a
-loop by starting and ending partway along a straight stretch. They cast shadows
+flat loop by starting and ending partway along a straight stretch. They cast shadows
 unless `Scene.castShadows(false)`. Too few points or a thickness of 0 draws
 nothing. Each call builds and uploads a mesh, so keep a fixed one in a top-level
 `let` or `Scene.memo`. `Plot.segments` suits thousands of separate segments.
