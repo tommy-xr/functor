@@ -156,8 +156,8 @@ let withSkyGradient : (Color.t, t) => t
 ///
 /// Pass only what may come that near: it is walked at least twice more for each
 /// eye. Only the main view draws it, and a frame keeps one. Real surfaces
-/// (`withRoomOcclusion`) don't hide it, an eye through a portal doesn't see it,
-/// nor does the transparent debug view. `near` must be above 0 and
+/// (`withRoomOcclusion`) don't hide it, an eye through a portal sees the portal's
+/// frame's instead, and the transparent debug view shows none. `near` must be above 0 and
 /// in front of the camera's; else, or with an orthographic camera, it does
 /// nothing.
 let withCloseUp : (float, Scene.t, t) => t
