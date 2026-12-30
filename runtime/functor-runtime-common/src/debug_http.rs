@@ -18,7 +18,7 @@ use crate::debug_protocol::{
 };
 use crate::frame_stream;
 use crate::function_profile::{self, ProfileCommand};
-use crate::{inspector, scene_summary, ui_controls};
+use crate::{inspector, physics_summary, scene_summary, ui_controls};
 
 const MAX_HEADER_LINE_BYTES: u64 = 8 * 1024;
 const MAX_HEADER_LINES: usize = 64;
@@ -127,14 +127,14 @@ fn ask<Q, T>(
     cors_origin: Option<&str>,
     tx: &mpsc::Sender<DebugRequest>,
     query: Result<Q, String>,
-    request: impl FnOnce(mpsc::Sender<T>) -> DebugRequest,
+    request: impl FnOnce(&Q, mpsc::Sender<T>) -> DebugRequest,
 ) -> Result<(Q, Result<T, mpsc::RecvTimeoutError>), Option<()>> {
     let query = query.map_err(|error| {
         respond_text(stream, cors_origin, 400, "Bad Request", &error);
         Some(())
     })?;
     let (resp_tx, resp_rx) = mpsc::channel();
-    if tx.send(request(resp_tx)).is_err() {
+    if tx.send(request(&query, resp_tx)).is_err() {
         return Err(runtime_gone(stream, cors_origin));
     }
     Ok((query, recv(resp_rx)))
@@ -324,7 +324,7 @@ fn handle(mut stream: TcpStream, tx: &mpsc::Sender<DebugRequest>) -> Option<()> 
         // shares: it costs the render loop a pointer.
         ("GET", "/scene/summary") => {
             let query = scene_summary::SceneQuery::parse(query);
-            let (query, answer) = match ask(&mut stream, cors_origin, tx, query, DebugRequest::Mirror) {
+            let (query, answer) = match ask(&mut stream, cors_origin, tx, query, |_, answer| DebugRequest::Mirror(answer)) {
                 Ok(asked) => asked,
                 Err(end) => return end,
             };
@@ -339,7 +339,7 @@ fn handle(mut stream: TcpStream, tx: &mpsc::Sender<DebugRequest>) -> Option<()> 
         }
         ("GET", "/trace/summary") => {
             let query = inspector::TraceQuery::parse(query);
-            let (query, answer) = match ask(&mut stream, cors_origin, tx, query, DebugRequest::Trace) {
+            let (query, answer) = match ask(&mut stream, cors_origin, tx, query, |_, answer| DebugRequest::Trace(answer)) {
                 Ok(asked) => asked,
                 Err(end) => return end,
             };
@@ -348,9 +348,17 @@ fn handle(mut stream: TcpStream, tx: &mpsc::Sender<DebugRequest>) -> Option<()> 
                 summary => respond_report(&mut stream, cors_origin, summary.map(Result::ok)),
             }
         }
+        ("GET", "/physics") => {
+            let query = physics_summary::PhysicsQuery::parse(query);
+            let request = |query: &physics_summary::PhysicsQuery, answer| DebugRequest::Physics(query.clone(), answer);
+            match ask(&mut stream, cors_origin, tx, query, request) {
+                Ok((_, answer)) => respond_report(&mut stream, cors_origin, answer),
+                Err(end) => return end,
+            }
+        }
         ("GET", "/ui") => {
             let query = ui_controls::UiQuery::parse(query);
-            let (query, answer) = match ask(&mut stream, cors_origin, tx, query, DebugRequest::Ui) {
+            let (query, answer) = match ask(&mut stream, cors_origin, tx, query, |_, answer| DebugRequest::Ui(answer)) {
                 Ok(asked) => asked,
                 Err(end) => return end,
             };
@@ -2241,6 +2249,9 @@ Content-Length: {}\r\n\r\n{body}",
             DebugRequest::Trace(response) => response
                 .send(r#"{"paused":true,"frame":1,"tts":0.5,"invocations":[{"entry":"draw"}],"coverage":{}}"#.into())
                 .unwrap(),
+            DebugRequest::Physics(query, response) => {
+                response.send(physics_summary::of_game(&query)).unwrap();
+            }
             DebugRequest::Ui(response) => {
                 let ui = crate::ui::View::Button { slot: 0, label: "Go".into() };
                 response.send(ui_controls::UiTrees { ui, open_ui: vec![true], ..Default::default() }).unwrap();
@@ -2249,6 +2260,8 @@ Content-Length: {}\r\n\r\n{body}",
         };
         for (path, expected) in [
             ("/ui?kind=button", r#"[{"event":"ui_event","slot":0,"kind":"button","label":"Go","enabled":true}]"#),
+            ("/physics?tag=ball", r#"{"bodies":{"total":0,"truncated":false,"items":[]},"contacts":{"total":0,"#),
+            ("/physics?id=ball", "unknown key `id`"),
             ("/ui?kinds=button", "unknown key `kinds`"),
             ("/scene/summary?limit=1", "\"nodes\":{\"total\":1,\"truncated\":false,\"items\":[{\"path\":\"scene\""),
             ("/scene/summary?limit=0", "HTTP/1.1 400"),

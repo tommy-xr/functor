@@ -5,6 +5,8 @@ import type {
   InputCommand,
   KeyName,
   MouseButtonName,
+  PhysicsOptions,
+  PhysicsSummary,
   ProjectAssets,
   ProjectSources,
   RuntimeState,
@@ -61,6 +63,13 @@ export class FunctorClient {
    * `limit` (default 100) drawn nodes, or those of `kinds`. */
   sceneSummary({ kinds, limit }: SceneSummaryOptions = {}): Promise<SceneSummary> {
     return this.summary("/scene/summary", { kind: kinds, limit });
+  }
+
+  /** The physics bodies by tag and the pairs touching now (one of each
+   * dynamic), each bounded to `limit` (default 100); with `tags`, those bodies
+   * and contacts with one. */
+  physics({ tags, limit }: PhysicsOptions = {}): Promise<PhysicsSummary> {
+    return this.summary("/physics", { tag: tags, limit });
   }
 
   /** The controls the game shows in its `ui` and `webview`: the first `limit`

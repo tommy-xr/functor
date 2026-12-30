@@ -1306,6 +1306,23 @@ pub struct SceneSummaryOptions {
 }
 
 #[derive(Deserialize, JsonSchema)]
+pub struct PhysicsArgs {
+    /// Session id from `launch_game` / `connect_game` (see `list_sessions`).
+    pub session: String,
+    #[serde(flatten)]
+    pub options: PhysicsOptions,
+}
+
+#[derive(Default, Deserialize, JsonSchema)]
+pub struct PhysicsOptions {
+    /// Only the bodies with these tags, and contacts that involve one.
+    #[serde(alias = "tag")]
+    pub tags: Option<Vec<String>>,
+    /// At most this many bodies, and contacts, 1 to 1000 (default 100).
+    pub limit: Option<u32>,
+}
+
+#[derive(Deserialize, JsonSchema)]
 pub struct UiArgs {
     /// Session id from `launch_game` / `connect_game` (see `list_sessions`).
     pub session: String,
@@ -2213,6 +2230,19 @@ MCP server before reconnecting or reusing that runtime URL.",
             Some(path) => self.proxy_get(&args.session, &path).await,
             None => self.proxy_get(&args.session, "/scene").await,
         }
+    }
+
+    /// The physics world by the game's own tags: `{bodies: {total, truncated,
+    /// items: [{tag, kind, sensor, position, rotation, velocity, sleeping,
+    /// grounded?}]}, contacts: {…, items: [{a, b, sensor}]}, unsupported}`,
+    /// where `contacts` are the pairs touching now of which at least one is
+    /// `dynamic`: a `character` has `grounded` instead. Works headlessly.
+    #[tool]
+    async fn get_physics(
+        &self,
+        Parameters(args): Parameters<PhysicsArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        self.proxy_get(&args.session, &args.options.path()).await
     }
 
     /// The controls the game shows, in its `ui` and its `webview`: `{controls:
@@ -4169,11 +4199,13 @@ state/step polling may"
                     value,
                 })
             }
-            "sceneSummary" | "traceSummary" | "ui" => {
+            "sceneSummary" | "traceSummary" | "ui" | "physics" => {
                 require_arity_range(method, args, 0, 1)?;
                 let options = args.first();
                 let path = if method == "sceneSummary" {
                     sdk_options::<SceneSummaryOptions>(method, &["kinds", "limit"], options)?.path(true)
+                } else if method == "physics" {
+                    Some(sdk_options::<PhysicsOptions>(method, &["tags", "limit"], options)?.path())
                 } else if method == "ui" {
                     Some(sdk_options::<UiOptions>(method, &["kinds", "limit"], options)?.path())
                 } else {
@@ -5408,6 +5440,12 @@ async fn blocking<T: Send + 'static>(
 impl SceneSummaryOptions {
     fn path(&self, summary: bool) -> Option<String> {
         summary_path("/scene/summary", summary, &[("kind", &self.kinds)], self.limit)
+    }
+}
+
+impl PhysicsOptions {
+    fn path(&self) -> String {
+        summary_path("/physics", true, &[("tag", &self.tags)], self.limit).unwrap_or_default()
     }
 }
 
@@ -8355,6 +8393,8 @@ mod tests {
         assert_eq!(scene.options.path(scene.summary).as_deref(), Some("/scene/summary?kind=cube"));
         let trace: super::TraceArgs = serde_json::from_value(serde_json::json!({ "session": "s", "entry": ["tick"] })).unwrap();
         assert_eq!(trace.options.path(trace.summary).as_deref(), Some("/trace/summary?entry=tick"));
+        let physics = super::PhysicsOptions { tags: Some(vec!["tile 3,1".into(), "ball".into()]), limit: None };
+        assert_eq!(physics.path(), "/physics?tag=tile%203%2C1,ball");
         let ui = super::UiOptions { kinds: Some(vec!["button".into()]), limit: Some(3) };
         assert_eq!((ui.path(), super::UiOptions::default().path()), ("/ui?kind=button&limit=3".into(), "/ui".into()));
         let typo = serde_json::json!({ "kind": ["cube"] });

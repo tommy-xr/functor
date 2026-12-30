@@ -349,7 +349,9 @@ pub const DEBUG_PROTOCOL_SERVICE: &str = "functor debug runtime";
 /// reads ([`crate::bounded_read`]).
 ///
 /// 72 adds `GET /ui` ([`crate::ui_controls`]).
-pub const DEBUG_PROTOCOL_VERSION: u32 = 72;
+///
+/// 73 adds `GET /physics` ([`crate::physics_summary`]).
+pub const DEBUG_PROTOCOL_VERSION: u32 = 73;
 
 /// The well-known localhost port `functor develop` serves this protocol on
 /// when no explicit `--debug-port` is given, so an agent can attach to a
@@ -444,6 +446,11 @@ pub const DEBUG_ROUTES: &[DebugRoute] = &[
         method: "GET",
         path: "/trace",
         description: "paused-inspector trace: last real frame's entry-point invocations (bindings + result) replayed while paused; {paused:false, invocations:[]} while playing",
+    },
+    DebugRoute {
+        method: "GET",
+        path: "/physics",
+        description: "the simulated bodies, bounded: {bodies: {tag, kind, sensor, position, rotation, velocity, sleeping, grounded?}, contacts: {a, b, sensor} pairs touching now, one of each dynamic}; ?limit=, ?tag=ball,flipper",
     },
     DebugRoute {
         method: "GET",
@@ -2050,6 +2057,7 @@ pub enum DebugRequest {
     /// `GET /mirror`; `None` before the first frame.
     Mirror(Sender<Option<MirrorSnapshot>>),
     Trace(Sender<String>),
+    Physics(crate::physics_summary::PhysicsQuery, Sender<crate::physics_summary::PhysicsSummary>),
     /// `GET /ui`: the last drawn `ui` and `webview`.
     Ui(Sender<crate::ui_controls::UiTrees>),
     /// `GET /frames`: the newest `last` frames (all when `None`).
@@ -2138,6 +2146,7 @@ impl DebugRequest {
             DebugRequest::State(false, _) => "GET /state?model=0",
             DebugRequest::Scene(..) => "GET /scene",
             DebugRequest::Mirror(..) => "GET /mirror or /scene/summary",
+            DebugRequest::Physics(..) => "GET /physics",
             DebugRequest::Ui(..) => "GET /ui",
             DebugRequest::Trace(..) => "GET /trace or /trace/summary",
             DebugRequest::Frames(..) => "GET /frames",
@@ -2977,6 +2986,7 @@ mod tests {
             "GET /trace",
             "GET /trace/summary",
             "GET /ui",
+            "GET /physics",
             "GET /project",
             "POST /input",
             "POST /time",

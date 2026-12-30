@@ -1338,6 +1338,9 @@ fn service_debug_request(
                 scene,
             }));
         }
+        DebugRequest::Physics(query, response) => sim.post(move |_| {
+            let _ = response.send(functor_runtime_common::physics_summary::of_game(&query));
+        }),
         DebugRequest::Ui(response) => sim.post(move |g| {
             let _ = response.send(functor_runtime_common::ui_controls::UiTrees::of(g));
         }),

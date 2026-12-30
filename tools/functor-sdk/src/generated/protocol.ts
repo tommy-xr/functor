@@ -43,6 +43,24 @@ charge_uah: number | null, voltage_mv: number | null, temp_c: number | null,
  */
 sampled_ms: number, };
 
+export type BodySummary = { tag: string, kind: "dynamic" | "kinematic" | "fixed" | "character", 
+/**
+ * It detects overlaps and pushes nothing.
+ */
+sensor: boolean, position: [number, number, number], 
+/**
+ * Unit quaternion, `[x, y, z, w]`.
+ */
+rotation: [number, number, number, number], velocity: [number, number, number], 
+/**
+ * A `dynamic` body at rest, which the solver skips until it is disturbed.
+ */
+sleeping: boolean, 
+/**
+ * Whether a `character` stands on walkable ground.
+ */
+grounded?: boolean, };
+
 /**
  * A camera description produced by the game's `draw3d`. Stores plain scalars
  * (so it serializes cleanly across the wasm boundary); the runtime turns it
@@ -112,6 +130,16 @@ generation: number,
  * Successful code swaps (hot reloads) since the program loaded.
  */
 program_revision: number, };
+
+/**
+ * Two bodies that touch, `a` before `b`. Solid ones count from just before
+ * they meet, as `Physics.events` does.
+ */
+export type ContactSummary = { a: string, b: string, 
+/**
+ * One is a sensor: they overlap, and neither is pushed.
+ */
+sensor: boolean, };
 
 /**
  * One frame's frustum culling, summed over every pass (shadow, render
@@ -756,6 +784,25 @@ camera?: SensorStreamState, };
  * Who paused the clock (v52).
  */
 export type PausedBy = "agent" | "user" | "start" | "invariant";
+
+/**
+ * `GET /physics`: the world as of its last step, in world units.
+ */
+export type PhysicsSummary = { 
+/**
+ * By tag, whole: it is the body's identity.
+ */
+bodies: Page<BodySummary>, 
+/**
+ * The pairs the last step found touching, by tag, of which one is
+ * `dynamic`: the solver pairs no others. One that touched and parted
+ * between two reads is not here.
+ */
+contacts: Page<ContactSummary>, 
+/**
+ * What this read cannot tell.
+ */
+unsupported: Array<string>, };
 
 /**
  * `POST /pick`'s answer.

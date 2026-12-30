@@ -12,7 +12,7 @@
 //! mid-flight. Rapier's scratch `PhysicsPipeline` is deliberately skipped
 //! (recreated on restore; it holds no simulation-visible state).
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
 use rapier3d::control::{CharacterLength, KinematicCharacterController};
@@ -1642,6 +1642,41 @@ impl World {
             }
         }
         pairs
+    }
+
+    /// Every body declared, by tag.
+    pub fn declared_bodies(&self) -> impl Iterator<Item = &Body> {
+        self.declared.values()
+    }
+
+    /// Whether the solver has put `tag`'s body to sleep.
+    pub fn is_sleeping(&self, tag: &str) -> bool {
+        let body = self.tags.get(tag).and_then(|&rb| self.bodies.get(rb));
+        body.is_some_and(|body| body.is_dynamic() && body.is_sleeping())
+    }
+
+    /// Every pair of bodies the last step found in contact, or overlapping a
+    /// sensor, `(a, b, sensor)` with `a < b`, that has a body `asked` for. The
+    /// solver pairs bodies only when one of them is dynamic.
+    pub fn touching(&self, asked: impl Fn(&str) -> bool) -> BTreeSet<(&str, &str, bool)> {
+        let tags: HashMap<_, _> = self.tags.iter().map(|(tag, &body)| (body, tag.as_str())).collect();
+        let tag_of = |collider| tags.get(&self.colliders.get(collider)?.parent()?).copied();
+        let contacts = (self.narrow_phase.contact_pairs())
+            .filter(|pair| pair.has_any_active_contact())
+            .map(|pair| (pair.collider1, pair.collider2, false));
+        let overlaps = (self.narrow_phase.intersection_pairs())
+            .filter(|&(_, _, hit)| hit)
+            .map(|(c1, c2, _)| (c1, c2, true));
+        let live = contacts.chain(overlaps).filter_map(|(c1, c2, sensor)| Some((tag_of(c1)?, tag_of(c2)?, sensor)));
+        // A fused body has no collider of its own, so its pairs are kept apart.
+        // They outlive a body despawned since the step.
+        let kept = (self.fused_touching.iter().chain(&self.handoff))
+            .map(|(a, b, sensor)| (a.as_str(), b.as_str(), *sensor))
+            .filter(|(a, b, _)| self.declared.contains_key(*a) && self.declared.contains_key(*b));
+        live.chain(kept)
+            .filter(|(a, b, _)| asked(a) || asked(b))
+            .map(|(a, b, sensor)| if a <= b { (a, b, sensor) } else { (b, a, sensor) })
+            .collect()
     }
 
     /// The tag of the body `collider` belongs to, or belonged to if a
