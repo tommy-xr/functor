@@ -428,6 +428,7 @@ fn runnable_json(runnable: &[usize], sources: &[InspectorSource]) -> serde_json:
 pub struct TraceSummary {
     /// `false` while the game runs, when there are no invocations.
     pub paused: bool,
+    /// As the whole trace numbers it: from 0, so one less than `/state`'s.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub frame: Option<u64>,

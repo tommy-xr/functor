@@ -1135,8 +1135,8 @@ export type SceneNodeSummary = {
  */
 path: string, kind: string, 
 /**
- * A model's file, a text's first characters, or what an `instanced` node
- * copies.
+ * A model's file, a text's first characters, or the first thing an
+ * `instanced` node copies.
  */
 name?: string, 
 /**
@@ -1393,7 +1393,11 @@ export type TraceSummary = {
 /**
  * `false` while the game runs, when there are no invocations.
  */
-paused: boolean, frame?: number, tts?: number, 
+paused: boolean, 
+/**
+ * As the whole trace numbers it: from 0, so one less than `/state`'s.
+ */
+frame?: number, tts?: number, 
 /**
  * In the order they ran, `draw` last.
  */

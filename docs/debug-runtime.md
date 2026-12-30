@@ -343,7 +343,7 @@ whose lists all have one shape:
 
 Nodes come depth-first, the 3D scene before the sprite layers; `path` is the child
 indices from the root. Without `kind` they are what draws: shapes, `model`, `terrain`
-and `instanced` (with `instances`, its copies, and as `name` what it copies). `name`
+and `instanced` (with `instances`, its copies, and as `name` the first thing it copies). `name`
 is a model's file or a text's first 80 characters. What is inside an `instanced` or
 `resident` node is not listed or counted. The render loop hands over a pointer; the
 walk runs on the connection's thread.
@@ -356,7 +356,8 @@ walk runs on the connection's thread.
    {"entry": "tick", "index": 0, "count": 1, "provenance": "tick dt=0.0167", "result_preview": "{ … }"}]}}
 ```
 
-Calls come in the order they ran, `draw` last. `fields=result` adds each one's
+`frame` counts from 0, as in the whole trace: one less than `/state`'s. Calls come in
+the order they ran, `draw` last. `fields=result` adds each one's
 `result` as structure, and `fields=bindings` its `bindings`, a list of the same shape
 and limit: `{name, file, start, site, count, preview}`.
 

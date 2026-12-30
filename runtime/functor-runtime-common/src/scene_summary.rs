@@ -34,8 +34,8 @@ pub struct SceneNodeSummary {
     /// Child indices from the root: `scene/0/2`, `sprite_layers/0/1`.
     pub path: String,
     pub kind: &'static str,
-    /// A model's file, a text's first characters, or what an `instanced` node
-    /// copies.
+    /// A model's file, a text's first characters, or the first thing an
+    /// `instanced` node copies.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub name: Option<String>,
@@ -92,12 +92,21 @@ fn name(obj: &SceneObject) -> Option<String> {
         },
         SceneObject::Geometry(Shape::Text { text, .. }) => text,
         SceneObject::Instanced { template, .. } => {
-            let template = template.obj.resolved();
-            return name(template).or_else(|| Some(kind(template).to_string()));
+            let copied = first_drawn(&template.obj)?;
+            return name(copied).or_else(|| Some(kind(copied).to_string()));
         }
         _ => return None,
     };
     Some(name.chars().take(MAX_NAME_CHARS).collect())
+}
+
+/// The first thing under `obj`, wrappers looked through, that draws.
+fn first_drawn(obj: &SceneObject) -> Option<&SceneObject> {
+    let obj = obj.resolved();
+    if KINDS[..DRAWN].contains(&kind(obj)) {
+        return Some(obj);
+    }
+    children(obj).iter().find_map(|child| first_drawn(&child.obj))
 }
 
 struct Walk<'a> {
@@ -189,7 +198,7 @@ mod tests {
     #[test]
     fn a_summary_lists_what_is_drawn_where_it_is() {
         let copies = SceneObject::Instanced {
-            template: Box::new(Scene3D::cube()),
+            template: Box::new(at(0.0, SceneObject::Group(cubes(1)))),
             instances: vec![crate::scene3d::InstanceData::default(); 3].into(),
             paints: None,
         };
