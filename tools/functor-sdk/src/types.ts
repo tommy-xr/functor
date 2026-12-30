@@ -180,6 +180,14 @@ export interface SceneSummaryOptions {
   limit?: number;
 }
 
+/** {@link FunctorClient.physics}'s options. */
+export interface PhysicsOptions {
+  /** Only bodies with these tags, and contacts that involve one. */
+  tags?: readonly string[];
+  /** 1 to 1000. */
+  limit?: number;
+}
+
 /** {@link FunctorClient.ui}'s options. */
 export interface UiOptions {
   kinds?: readonly ("button" | "slider" | "text_input")[];

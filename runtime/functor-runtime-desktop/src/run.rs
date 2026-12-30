@@ -1417,6 +1417,7 @@ fn leaves_picture(req: &debug_server::DebugRequest) -> bool {
             | Mirror(_)
             | Trace(_)
             | Ui(_)
+            | Physics(..)
             | Frames(..)
             | Spikes(_)
             | InputLog(..)
@@ -1690,6 +1691,9 @@ fn service_debug_request(
                 scene: frame.clone(),
             }));
         }
+        debug_server::DebugRequest::Physics(query, resp) => sim.post(move |_| {
+            let _ = resp.send(functor_runtime_common::physics_summary::of_game(&query));
+        }),
         debug_server::DebugRequest::Ui(resp) => sim.post(move |g| {
             let _ = resp.send(functor_runtime_common::ui_controls::UiTrees::of(g));
         }),

@@ -12,7 +12,7 @@
 //! mid-flight. Rapier's scratch `PhysicsPipeline` is deliberately skipped
 //! (recreated on restore; it holds no simulation-visible state).
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
 use rapier3d::control::{CharacterLength, KinematicCharacterController};
@@ -1641,6 +1641,37 @@ impl World {
                 }
             }
         }
+        pairs
+    }
+
+    /// Every body declared, by tag.
+    pub fn declared_bodies(&self) -> impl Iterator<Item = &Body> {
+        self.declared.values()
+    }
+
+    /// Whether the solver has put `tag`'s body to sleep.
+    pub fn is_sleeping(&self, tag: &str) -> bool {
+        let body = self.tags.get(tag).and_then(|&rb| self.bodies.get(rb));
+        body.is_some_and(|body| body.is_dynamic() && body.is_sleeping())
+    }
+
+    /// Every pair of bodies touching as of the last step, `(a, b, sensor)` with
+    /// `a < b`.
+    pub fn touching(&self) -> BTreeSet<(String, String, bool)> {
+        let tags: HashMap<_, _> = self.tags.iter().map(|(tag, &body)| (body, tag)).collect();
+        let tag_of = |collider| tags.get(&self.colliders.get(collider)?.parent()?).copied();
+        let contacts = (self.narrow_phase.contact_pairs())
+            .filter(|pair| pair.has_any_active_contact())
+            .map(|pair| (pair.collider1, pair.collider2, false));
+        let overlaps = (self.narrow_phase.intersection_pairs())
+            .filter(|&(_, _, hit)| hit)
+            .map(|(c1, c2, _)| (c1, c2, true));
+        // A fused body has no collider of its own: its pairs are kept apart.
+        let mut pairs = self.fused_touching.clone();
+        pairs.extend(contacts.chain(overlaps).filter_map(|(c1, c2, sensor)| {
+            let (a, b) = (tag_of(c1)?.clone(), tag_of(c2)?.clone());
+            Some(if a <= b { (a, b, sensor) } else { (b, a, sensor) })
+        }));
         pairs
     }
 

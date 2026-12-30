@@ -18,7 +18,7 @@ use crate::debug_protocol::{
 };
 use crate::frame_stream;
 use crate::function_profile::{self, ProfileCommand};
-use crate::{inspector, scene_summary, ui_controls};
+use crate::{inspector, physics_summary, scene_summary, ui_controls};
 
 const MAX_HEADER_LINE_BYTES: u64 = 8 * 1024;
 const MAX_HEADER_LINES: usize = 64;
@@ -347,6 +347,20 @@ fn handle(mut stream: TcpStream, tx: &mpsc::Sender<DebugRequest>) -> Option<()> 
                 Ok(Err(error)) => respond_text(&mut stream, cors_origin, 500, "Internal Server Error", &error),
                 summary => respond_report(&mut stream, cors_origin, summary.map(Result::ok)),
             }
+        }
+        ("GET", "/physics") => {
+            let query = match physics_summary::PhysicsQuery::parse(query) {
+                Ok(query) => query,
+                Err(error) => {
+                    respond_text(&mut stream, cors_origin, 400, "Bad Request", &error);
+                    return Some(());
+                }
+            };
+            let (resp_tx, resp_rx) = mpsc::channel();
+            if tx.send(DebugRequest::Physics(query, resp_tx)).is_err() {
+                return runtime_gone(&mut stream, cors_origin);
+            }
+            respond_report(&mut stream, cors_origin, recv(resp_rx));
         }
         ("GET", "/ui") => {
             let query = ui_controls::UiQuery::parse(query);
@@ -2241,6 +2255,9 @@ Content-Length: {}\r\n\r\n{body}",
             DebugRequest::Trace(response) => response
                 .send(r#"{"paused":true,"frame":1,"tts":0.5,"invocations":[{"entry":"draw"}],"coverage":{}}"#.into())
                 .unwrap(),
+            DebugRequest::Physics(query, response) => {
+                response.send(physics_summary::summarize(None, &query)).unwrap();
+            }
             DebugRequest::Ui(response) => {
                 let ui = crate::ui::View::Button { slot: 0, label: "Go".into() };
                 response.send(ui_controls::UiTrees { ui, open_ui: vec![true], ..Default::default() }).unwrap();
@@ -2249,6 +2266,8 @@ Content-Length: {}\r\n\r\n{body}",
         };
         for (path, expected) in [
             ("/ui?kind=button", r#"[{"event":"ui_event","slot":0,"kind":"button","label":"Go","enabled":true}]"#),
+            ("/physics?tag=ball", r#"{"bodies":{"total":0,"truncated":false,"items":[]},"contacts":{"total":0,"#),
+            ("/physics?id=ball", "unknown key `id`"),
             ("/ui?kinds=button", "unknown key `kinds`"),
             ("/scene/summary?limit=1", "\"nodes\":{\"total\":1,\"truncated\":false,\"items\":[{\"path\":\"scene\""),
             ("/scene/summary?limit=0", "HTTP/1.1 400"),

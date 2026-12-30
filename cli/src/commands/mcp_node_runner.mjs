@@ -147,6 +147,7 @@ function createGame() {
     scene: () => call("scene"),
     trace: () => call("trace"),
     sceneSummary: (options = {}) => call("sceneSummary", [options]),
+    physics: (options = {}) => call("physics", [options]),
     ui: (options = {}) => call("ui", [options]),
     traceSummary: (options = {}) => call("traceSummary", [options]),
     capture: (options) =>
