@@ -1510,7 +1510,7 @@ fn apply_camera_command(
 fn service_debug_request(
     req: debug_server::DebugRequest,
     sim: &mut SimDriver,
-    frame: &Frame,
+    frame: &std::sync::Arc<Frame>,
     frame_count: &mut u64,
     // `/state.rendered_frames`: buffer swaps so far (0 in headless).
     rendered_frames: u64,
@@ -1676,7 +1676,7 @@ fn service_debug_request(
             });
         }
         debug_server::DebugRequest::Scene(resp) => {
-            let json = serde_json::to_string_pretty(frame)
+            let json = serde_json::to_string_pretty(&**frame)
                 .unwrap_or_else(|e| format!("{{\"error\":{:?}}}", e.to_string()));
             let _ = resp.send(json);
         }
@@ -1686,7 +1686,7 @@ fn service_debug_request(
                 rendered_frames,
                 tts,
                 view: Some(frame.camera.clone()),
-                scene: std::sync::Arc::new(frame.clone()),
+                scene: frame.clone(),
             }));
         }
         debug_server::DebugRequest::Trace(resp) => {

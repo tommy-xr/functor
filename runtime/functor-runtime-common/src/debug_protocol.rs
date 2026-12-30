@@ -343,7 +343,11 @@ pub const DEBUG_PROTOCOL_SERVICE: &str = "functor debug runtime";
 /// 70: `POST /capture?frame=N` waits for the picture of game frame N or later,
 /// and every capture names the frame it shows ([`FRAME_HEADER`]). An earlier
 /// runtime ignores `frame` and omits the header.
-pub const DEBUG_PROTOCOL_VERSION: u32 = 70;
+///
+/// 71 adds `GET /scene/summary` ([`crate::scene_summary`]) and `GET
+/// /trace/summary` ([`crate::inspector::TraceSummary`]): bounded, projected
+/// reads ([`crate::bounded_read`]).
+pub const DEBUG_PROTOCOL_VERSION: u32 = 71;
 
 /// The well-known localhost port `functor develop` serves this protocol on
 /// when no explicit `--debug-port` is given, so an agent can attach to a
@@ -426,6 +430,11 @@ pub const DEBUG_ROUTES: &[DebugRoute] = &[
     },
     DebugRoute {
         method: "GET",
+        path: "/scene/summary",
+        description: "the current frame, bounded: node counts by kind and the drawn nodes as {path, kind, name?, position, instances?}; ?limit= (default 100, at most 1000), ?kind=cube,model",
+    },
+    DebugRoute {
+        method: "GET",
         path: "/mirror",
         description: "what a mirror draws, compact: {rendered_frames, tts, view (the camera the frame on screen was viewed from: the head on a headset), scene (that frame, as /scene)}; serialized off the render thread. 503 before the first frame, 413 past 8 MiB",
     },
@@ -433,6 +442,11 @@ pub const DEBUG_ROUTES: &[DebugRoute] = &[
         method: "GET",
         path: "/trace",
         description: "paused-inspector trace: last real frame's entry-point invocations (bindings + result) replayed while paused; {paused:false, invocations:[]} while playing",
+    },
+    DebugRoute {
+        method: "GET",
+        path: "/trace/summary",
+        description: "the trace, bounded: its calls as {entry, index, count, provenance, result_preview}; ?limit=, ?entry=tick,update, ?fields=result,bindings",
     },
     DebugRoute {
         method: "POST",
@@ -1813,7 +1827,7 @@ pub fn percent_encode(value: &str) -> String {
 }
 
 /// `%XX` escapes decoded (`my%20src` → `my src`).
-fn percent_decode(value: &str) -> Result<String, String> {
+pub(crate) fn percent_decode(value: &str) -> Result<String, String> {
     let mut out = Vec::with_capacity(value.len());
     let mut at = 0;
     while at < value.len() {
@@ -2114,8 +2128,8 @@ impl DebugRequest {
             DebugRequest::State(true, _) => "GET /state",
             DebugRequest::State(false, _) => "GET /state?model=0",
             DebugRequest::Scene(..) => "GET /scene",
-            DebugRequest::Mirror(..) => "GET /mirror",
-            DebugRequest::Trace(..) => "GET /trace",
+            DebugRequest::Mirror(..) => "GET /mirror or /scene/summary",
+            DebugRequest::Trace(..) => "GET /trace or /trace/summary",
             DebugRequest::Frames(..) => "GET /frames",
             DebugRequest::Spikes(..) => "GET /spikes",
             DebugRequest::Profile(..) => "POST /profile",
@@ -2948,8 +2962,10 @@ mod tests {
             "POST /profile",
             "GET /input-log",
             "GET /scene",
+            "GET /scene/summary",
             "GET /mirror",
             "GET /trace",
+            "GET /trace/summary",
             "GET /project",
             "POST /input",
             "POST /time",

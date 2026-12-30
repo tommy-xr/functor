@@ -9,10 +9,14 @@ import type {
   ProjectSources,
   RuntimeState,
   Scene,
+  SceneSummary,
+  SceneSummaryOptions,
   StepUntilOptions,
   WaitForOptions,
   TouchPhaseName,
   TouchSnapshot,
+  TraceSummary,
+  TraceSummaryOptions,
   XrInputSample,
   XrInputSnapshot,
 } from "./types.js";
@@ -49,6 +53,27 @@ export class FunctorClient {
   /** Current paused-inspector trace JSON. Its nested value schema is open. */
   trace(): Promise<unknown> {
     return this.http.getJson<unknown>("/trace");
+  }
+
+  /** What the current frame draws, bounded: node counts by kind and the first
+   * `limit` (default 100) drawn nodes, or those of `kinds`. */
+  sceneSummary({ kinds, limit }: SceneSummaryOptions = {}): Promise<SceneSummary> {
+    return this.summary("/scene/summary", { kind: kinds, limit });
+  }
+
+  /** The paused frame's entry-point calls, bounded to `limit` (default 100)
+   * and, with `entries`, to those entry points. `fields` adds each call's
+   * `result` or `bindings`. */
+  traceSummary({ entries, fields, limit }: TraceSummaryOptions = {}): Promise<TraceSummary> {
+    return this.summary("/trace/summary", { entry: entries, fields, limit });
+  }
+
+  private summary<T>(path: string, options: Record<string, readonly string[] | number | undefined>): Promise<T> {
+    const query = Object.entries(options)
+      .filter(([, value]) => value !== undefined && !(Array.isArray(value) && value.length === 0))
+      .map(([key, value]) => `${key}=${[value].flat().map((item) => encodeURIComponent(String(item))).join(",")}`)
+      .join("&");
+    return this.http.getJson<T>(query ? `${path}?${query}` : path);
   }
 
   /** Keys the runtime currently considers held (structured, game-agnostic). */

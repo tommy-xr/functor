@@ -220,6 +220,28 @@ test("capture warns when the game is failing, and still returns the picture", as
   ]);
 });
 
+test("summaries ask for the projection given", async () => {
+  const paths: string[] = [];
+  const page = { total: 0, truncated: false, items: [] };
+  const http = {
+    getJson: async (path: string) => {
+      paths.push(path);
+      return { nodes: page, invocations: page };
+    },
+  };
+  const client = new FunctorClient(http as unknown as HttpClient);
+  assert.equal((await client.sceneSummary()).nodes.total, 0);
+  await client.sceneSummary({ kinds: ["cube", "model"], limit: 5 });
+  await client.traceSummary({ entries: ["a&b"], fields: [] });
+  await client.scene();
+  assert.deepEqual(paths, [
+    "/scene/summary",
+    "/scene/summary?kind=cube,model&limit=5",
+    "/trace/summary?entry=a%26b",
+    "/scene",
+  ]);
+});
+
 test("isKeyDown maps bare digit input to serialized Num key names", async () => {
   const client = new FunctorClient({
     getJson: async () => ({ input: { held_keys: ["Num1"] } }),

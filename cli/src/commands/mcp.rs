@@ -23,7 +23,10 @@ use std::time::{Duration, Instant};
 use base64::Engine as _;
 use functor_docgen::{ApiItem, ApiReference};
 use functor_runtime_common::net::ConnCommand;
-use functor_runtime_common::{debug_protocol::DEBUG_PROTOCOL_SERVICE, Key};
+use functor_runtime_common::{
+    debug_protocol::{percent_encode, DEBUG_PROTOCOL_SERVICE},
+    Key,
+};
 use rmcp::handler::server::router::tool::ToolRouter;
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::{CallToolResult, ContentBlock};
@@ -1280,6 +1283,53 @@ pub struct SessionArgs {
 }
 
 #[derive(Deserialize, JsonSchema)]
+pub struct SceneArgs {
+    /// Session id from `launch_game` / `connect_game` (see `list_sessions`).
+    pub session: String,
+    /// Answer with counts and a bounded list of nodes instead of the whole
+    /// scene.
+    #[serde(default)]
+    pub summary: bool,
+    #[serde(flatten)]
+    pub options: SceneSummaryOptions,
+}
+
+/// What a scene summary lists; giving one asks for a summary.
+#[derive(Default, Deserialize, JsonSchema)]
+pub struct SceneSummaryOptions {
+    /// Only nodes of these kinds: `cube`, `model`, `text`, `group`, … (an
+    /// unknown one's error lists them). Default: every kind that draws.
+    #[serde(alias = "kind")]
+    pub kinds: Option<Vec<String>>,
+    /// At most this many nodes, 1 to 1000 (default 100).
+    pub limit: Option<u32>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+pub struct TraceArgs {
+    /// Session id from `launch_game` / `connect_game` (see `list_sessions`).
+    pub session: String,
+    /// Answer with a bounded list of the calls instead of the whole trace.
+    #[serde(default)]
+    pub summary: bool,
+    #[serde(flatten)]
+    pub options: TraceSummaryOptions,
+}
+
+/// What a trace summary lists; giving one asks for a summary.
+#[derive(Default, Deserialize, JsonSchema)]
+pub struct TraceSummaryOptions {
+    /// Only calls of these entry points, such as `tick` or `update`.
+    #[serde(alias = "entry")]
+    pub entries: Option<Vec<String>>,
+    /// Also give each call's `result` (as structure) or `bindings` (the values
+    /// its names had).
+    pub fields: Option<Vec<String>>,
+    /// At most this many calls, and bindings in each, 1 to 1000 (default 100).
+    pub limit: Option<u32>,
+}
+
+#[derive(Deserialize, JsonSchema)]
 pub struct CaptureArgs {
     /// Session id from `launch_game` / `connect_game` (see `list_sessions`).
     pub session: String,
@@ -2134,24 +2184,34 @@ MCP server before reconnecting or reusing that runtime URL.",
     }
 
     /// The current frame as data: the camera, the scene graph, and the lights
-    /// the game's `draw` produced. Works headlessly (it never renders).
+    /// the game's `draw` produced. Works headlessly (it never renders). A whole
+    /// scene can be megabytes: `summary` answers `{counts, nodes: {total,
+    /// truncated, items: [{path, kind, name?, position, instances?}]}, …}`.
     #[tool]
     async fn get_scene(
         &self,
-        Parameters(args): Parameters<SessionArgs>,
+        Parameters(args): Parameters<SceneArgs>,
     ) -> Result<CallToolResult, ErrorData> {
-        self.proxy_get(&args.session, "/scene").await
+        match args.options.path(args.summary) {
+            Some(path) => self.proxy_get(&args.session, &path).await,
+            None => self.proxy_get(&args.session, "/scene").await,
+        }
     }
 
     /// The paused inspector trace: the last real frame's entry-point
     /// invocations with the value at every binder and variable read. Pause the
     /// session first — while it is playing this reports `{"paused": false}`.
+    /// `summary` answers `{paused, frame, tts, invocations: {total, truncated,
+    /// items: [{entry, index, count, provenance, result_preview}]}}`.
     #[tool]
     async fn get_trace(
         &self,
-        Parameters(args): Parameters<SessionArgs>,
+        Parameters(args): Parameters<TraceArgs>,
     ) -> Result<CallToolResult, ErrorData> {
-        self.proxy_get(&args.session, "/trace").await
+        match args.options.path(args.summary) {
+            Some(path) => self.proxy_get(&args.session, &path).await,
+            None => self.proxy_get(&args.session, "/trace").await,
+        }
     }
 
     /// Render the next frame and return it as a PNG image. Requires a GL
@@ -3247,6 +3307,11 @@ that session is not consuming its traffic"
         ok_text(resolve!(self.get(&url, path).await))
     }
 
+    async fn get_json(&self, url: &str, path: &str) -> Result<Value, String> {
+        let body = self.get(url, path).await?;
+        serde_json::from_str(&body).map_err(|error| format!("GET {path} returned invalid JSON: {error}"))
+    }
+
     async fn proxy_mutating_post(
         &self,
         session: &str,
@@ -4069,9 +4134,21 @@ state/step polling may"
                 } else {
                     "/trace"
                 };
-                let body = self.get(url, path).await?;
-                let value: Value = serde_json::from_str(&body)
-                    .map_err(|error| format!("GET {path} returned invalid JSON: {error}"))?;
+                let value = self.get_json(url, path).await?;
+                Ok(SdkCallOutput {
+                    trace_result: summarize_value(&value),
+                    value,
+                })
+            }
+            "sceneSummary" | "traceSummary" => {
+                require_arity_range(method, args, 0, 1)?;
+                let options = args.first();
+                let path = if method == "sceneSummary" {
+                    sdk_options::<SceneSummaryOptions>(method, &["kinds", "limit"], options)?.path(true)
+                } else {
+                    sdk_options::<TraceSummaryOptions>(method, &["entries", "fields", "limit"], options)?.path(true)
+                };
+                let value = self.get_json(url, &path.unwrap_or_default()).await?;
                 Ok(SdkCallOutput {
                     trace_result: summarize_value(&value),
                     value,
@@ -5297,6 +5374,54 @@ async fn blocking<T: Send + 'static>(
         .map_err(|error| format!("image work failed: {error}"))?
 }
 
+impl SceneSummaryOptions {
+    fn path(&self, summary: bool) -> Option<String> {
+        summary_path("/scene/summary", summary, &[("kind", &self.kinds)], self.limit)
+    }
+}
+
+impl TraceSummaryOptions {
+    fn path(&self, summary: bool) -> Option<String> {
+        summary_path("/trace/summary", summary, &[("entry", &self.entries), ("fields", &self.fields)], self.limit)
+    }
+}
+
+/// The path and query of a bounded read, or `None` when neither `summary` nor
+/// an option asks for one.
+fn summary_path(
+    route: &str,
+    summary: bool,
+    lists: &[(&str, &Option<Vec<String>>)],
+    limit: Option<u32>,
+) -> Option<String> {
+    let asked = summary || limit.is_some() || lists.iter().any(|(_, names)| names.is_some());
+    let mut query = Vec::new();
+    for (key, names) in lists {
+        if let Some(names) = names.as_ref().filter(|names| !names.is_empty()) {
+            query.push(format!("{key}={}", names.iter().map(|name| percent_encode(name)).collect::<Vec<_>>().join(",")));
+        }
+    }
+    if let Some(limit) = limit {
+        query.push(format!("limit={limit}"));
+    }
+    asked.then(|| if query.is_empty() { route.to_string() } else { format!("{route}?{}", query.join("&")) })
+}
+
+/// A submitted-code call's options object, which may hold only `keys`; `{}`
+/// when it is left out.
+fn sdk_options<T: Default + serde::de::DeserializeOwned>(
+    method: &str,
+    keys: &[&str],
+    options: Option<&Value>,
+) -> Result<T, String> {
+    let Some(options) = options else { return Ok(T::default()) };
+    let unknown = options.as_object().and_then(|options| options.keys().find(|key| !keys.contains(&key.as_str())));
+    if let Some(key) = unknown {
+        return Err(format!("{method} has no option `{key}`: it takes {}", keys.join(", ")));
+    }
+    T::deserialize(options).map_err(|error| format!("{method} options: {error}"))
+}
+
 /// A `POST /capture` answer.
 #[derive(Debug)]
 struct Picture {
@@ -6480,7 +6605,8 @@ fn tail(log: &Arc<Mutex<Vec<u8>>>) -> String {
 mod tests {
     use super::{
         acquire_target_operation, base64_encoded_len, capture_label, capture_options,
-        checked_output_total, declared_entries, CodeCapture,
+        checked_output_total, declared_entries, sdk_options, CodeCapture, SceneSummaryOptions,
+        TraceSummaryOptions,
         deliverable_prefix, encoded_capture_total, group_labels, group_roles, MAX_DELIVERY_BYTES,
         ensure_operation_active, extend_bounded, find_guide_section, guide_sections,
         json_encoded_len, node_code_call_result, node_code_summary, node_executable,
@@ -8174,6 +8300,27 @@ mod tests {
         let error = FunctorMcp::new().capture_png(&old, Some(12)).await.err().unwrap();
         assert!(error.contains("protocol v70"), "{error}");
         assert_eq!(FunctorMcp::new().capture_png(&old, None).await.unwrap().frame, None);
+    }
+
+    #[test]
+    fn summary_options_are_optional_and_named() {
+        assert_eq!(SceneSummaryOptions::default().path(false), None, "the whole scene stays the default");
+        let none = SceneSummaryOptions { kinds: Some(vec![]), limit: None };
+        assert_eq!(none.path(false).as_deref(), Some("/scene/summary"), "an empty option still asks for a summary");
+        assert_eq!(SceneSummaryOptions::default().path(true).as_deref(), Some("/scene/summary"));
+        let trace = TraceSummaryOptions { entries: Some(vec!["a&b".into()]), fields: Some(vec![]), limit: None };
+        assert_eq!(trace.path(false).as_deref(), Some("/trace/summary?entry=a%26b"), "encoded; an empty list is none");
+        let options = serde_json::json!({ "kinds": ["cube", "model"], "limit": 5 });
+        let options: SceneSummaryOptions = sdk_options("sceneSummary", &["kinds", "limit"], Some(&options)).unwrap();
+        assert_eq!(options.path(false).as_deref(), Some("/scene/summary?kind=cube,model&limit=5"));
+        // An MCP call may use the route's own names.
+        let scene: super::SceneArgs = serde_json::from_value(serde_json::json!({ "session": "s", "kind": ["cube"] })).unwrap();
+        assert_eq!(scene.options.path(scene.summary).as_deref(), Some("/scene/summary?kind=cube"));
+        let trace: super::TraceArgs = serde_json::from_value(serde_json::json!({ "session": "s", "entry": ["tick"] })).unwrap();
+        assert_eq!(trace.options.path(trace.summary).as_deref(), Some("/trace/summary?entry=tick"));
+        let typo = serde_json::json!({ "kind": ["cube"] });
+        let error = sdk_options::<SceneSummaryOptions>("sceneSummary", &["kinds", "limit"], Some(&typo)).err().unwrap();
+        assert!(error.contains("no option `kind`: it takes kinds, limit"), "{error}");
     }
 
     #[test]

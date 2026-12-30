@@ -2972,6 +2972,24 @@ pub enum Shape {
     },
 }
 
+impl Shape {
+    /// What perf notes and `GET /scene/summary` call it.
+    pub(crate) fn name(&self) -> &'static str {
+        match self {
+            Shape::Cube => "cube",
+            Shape::Sphere => "sphere",
+            Shape::Cylinder => "cylinder",
+            Shape::Quad => "quad",
+            Shape::Billboard => "billboard",
+            Shape::Plane => "plane",
+            Shape::Heightmap { .. } => "heightmap",
+            Shape::ConvexPolygon { .. } => "polygon",
+            Shape::Mesh { .. } => "mesh",
+            Shape::Text { .. } => "text",
+        }
+    }
+}
+
 // The unit primitives' local bounds (see `geometry`). The cylinder fits
 // the cube's box.
 pub(crate) const CUBE_BOUNDS: Aabb = Aabb::new([-0.5; 3], [0.5; 3]);

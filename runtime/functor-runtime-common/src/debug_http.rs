@@ -18,6 +18,7 @@ use crate::debug_protocol::{
 };
 use crate::frame_stream;
 use crate::function_profile::{self, ProfileCommand};
+use crate::{inspector, scene_summary};
 
 const MAX_HEADER_LINE_BYTES: u64 = 8 * 1024;
 const MAX_HEADER_LINES: usize = 64;
@@ -297,6 +298,46 @@ fn handle(mut stream: TcpStream, tx: &mpsc::Sender<DebugRequest>) -> Option<()> 
                     "Internal Server Error",
                     "mirror failed",
                 ),
+            }
+        }
+        // Walked here, on this connection's thread, from the frame the mirror
+        // shares: it costs the render loop a pointer.
+        ("GET", "/scene/summary") => {
+            let query = match scene_summary::SceneQuery::parse(query) {
+                Ok(query) => query,
+                Err(error) => {
+                    respond_text(&mut stream, cors_origin, 400, "Bad Request", &error);
+                    return Some(());
+                }
+            };
+            let (resp_tx, resp_rx) = mpsc::channel();
+            if tx.send(DebugRequest::Mirror(resp_tx)).is_err() {
+                return runtime_gone(&mut stream, cors_origin);
+            }
+            match recv(resp_rx) {
+                Ok(None) => respond_text(&mut stream, cors_origin, 503, "Service Unavailable", "no frame rendered yet"),
+                snapshot => respond_report(
+                    &mut stream,
+                    cors_origin,
+                    snapshot.map(|snapshot| snapshot.map(|snapshot| scene_summary::summarize(&snapshot, query))),
+                ),
+            }
+        }
+        ("GET", "/trace/summary") => {
+            let query = match inspector::TraceQuery::parse(query) {
+                Ok(query) => query,
+                Err(error) => {
+                    respond_text(&mut stream, cors_origin, 400, "Bad Request", &error);
+                    return Some(());
+                }
+            };
+            let (resp_tx, resp_rx) = mpsc::channel();
+            if tx.send(DebugRequest::Trace(resp_tx)).is_err() {
+                return runtime_gone(&mut stream, cors_origin);
+            }
+            match recv(resp_rx).map(|doc| inspector::summarize_trace(&doc, &query)) {
+                Ok(Err(error)) => respond_text(&mut stream, cors_origin, 500, "Internal Server Error", &error),
+                summary => respond_report(&mut stream, cors_origin, summary.map(Result::ok)),
             }
         }
         ("GET", "/scene") | ("GET", "/trace") => {
@@ -2165,6 +2206,44 @@ Content-Length: {}\r\n\r\n{body}",
         assert!(stepped.unwrap().join().unwrap().starts_with("HTTP/1.1 200"));
         let captured = captured.join().unwrap();
         assert!(captured.contains("\r\nx-functor-frame: 3\r\n"), "{captured}");
+    }
+
+    /// A scene summary answers from the frame the mirror shares, never asking
+    /// the render loop to serialize the scene. A bad query asks it nothing.
+    #[test]
+    fn summaries_are_bounded_and_the_whole_documents_stay() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let rx = spawn_listener(listener.try_clone().unwrap()).unwrap();
+        let get = |path: &str| connect(&listener, format!("GET {path} HTTP/1.1\r\n\r\n"));
+        let answer = |request: DebugRequest| match request {
+            DebugRequest::Mirror(response) => {
+                let scene = std::sync::Arc::new(crate::Frame::new(crate::Camera::default(), crate::Scene3D::cube()));
+                let _ = response.send(Some(debug_protocol::MirrorSnapshot { rendered_frames: 3, tts: 0.0, view: None, scene }));
+            }
+            DebugRequest::Scene(response) => response.send("WHOLE".into()).unwrap(),
+            DebugRequest::Trace(response) => response
+                .send(r#"{"paused":true,"frame":1,"tts":0.5,"invocations":[{"entry":"draw"}],"coverage":{}}"#.into())
+                .unwrap(),
+            _ => panic!("unexpected request"),
+        };
+        for (path, expected) in [
+            ("/scene/summary?limit=1", "\"nodes\":{\"total\":1,\"truncated\":false,\"items\":[{\"path\":\"scene\""),
+            ("/scene/summary?limit=0", "HTTP/1.1 400"),
+            ("/scene/summary?depth=2", "unknown key `depth`"),
+            ("/scene", "WHOLE"),
+            ("/trace/summary?entry=tick", r#"{"paused":true,"frame":1,"tts":0.5,"invocations":{"total":0,"#),
+            ("/trace/summary?field=result", "unknown key `field`"),
+            ("/trace", r#""coverage""#),
+        ] {
+            let client = get(path);
+            let refused = expected.contains("400") || expected.contains("unknown");
+            if !refused {
+                answer(rx.recv().unwrap());
+            }
+            let response = client.join().unwrap();
+            assert!(response.contains(expected), "{path}: {response}");
+            assert_eq!(response.starts_with("HTTP/1.1 400"), refused, "{path}");
+        }
     }
 
     /// A frame that never comes answers within the bound, saying what is shown.
