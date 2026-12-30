@@ -157,9 +157,14 @@ struct Callee<'m> {
 const HOPS: u8 = 8;
 const DEPTH: u8 = 32;
 
-/// Whether `function` is the engine's, not the language's: it doesn't curry.
-fn host(function: &Expr) -> bool {
-    matches!(&function.kind, ExprKind::External(path) if builtin(path).is_none())
+/// Whether `function` can be given its arguments a few at a time. A host
+/// function can't, and a parameter may be one.
+fn curries(function: &Expr) -> bool {
+    match &function.kind {
+        ExprKind::Lambda { .. } => true,
+        ExprKind::External(path) => builtin(path).is_some(),
+        _ => false,
+    }
 }
 
 struct Calls<'c, 'm> {
@@ -195,14 +200,18 @@ impl<'m> Calls<'_, 'm> {
         runs
     }
 
-    /// `expr` evaluates now. A lambda is only built.
+    /// `expr` evaluates now. A lambda is only built. A work list, since a sum
+    /// can have thousands of terms.
     fn now(&self, expr: &'m Expr, runs: &mut Runs<'m>) {
-        match &expr.kind {
-            ExprKind::Lambda { .. } => return,
-            ExprKind::Call { callee, args } => self.call(callee, args, runs),
-            _ => {}
+        let mut work = vec![expr];
+        while let Some(expr) = work.pop() {
+            match &expr.kind {
+                ExprKind::Lambda { .. } => continue,
+                ExprKind::Call { callee, args } => self.call(callee, args, runs),
+                _ => {}
+            }
+            crate::rebind::each_child(expr, &mut |child| work.push(child));
         }
-        crate::rebind::each_child(expr, &mut |child| self.now(child, runs));
     }
 
     /// What a call itself runs: its function, and those it hands over to be
@@ -214,9 +223,6 @@ impl<'m> Calls<'_, 'm> {
         }
         for (i, arg) in args.iter().enumerate() {
             let Some(handed) = self.callee(arg, HOPS) else { continue };
-            if self.arity(handed.function).is_none() {
-                continue;
-            }
             if let Some(given) = self.gives(called.function, called.bound + i) {
                 self.run(&handed, given, runs);
             }
@@ -228,8 +234,8 @@ impl<'m> Calls<'_, 'm> {
     fn run(&self, callee: &Callee<'m>, given: usize, runs: &mut Runs<'m>) -> bool {
         let Callee { function, bound } = *callee;
         let Some(arity) = self.arity(function) else { return false };
-        // A host function takes exactly its arguments.
-        if bound + given < arity || (host(function) && bound + given != arity) {
+        // A host function refuses extra arguments.
+        if bound + given < arity || (!curries(function) && bound + given > arity) {
             return false;
         }
         match &function.kind {
@@ -267,7 +273,7 @@ impl<'m> Calls<'_, 'm> {
                 let mut partial = self.callee(callee, hops.checked_sub(1)?)?;
                 partial.bound += args.len();
                 let open = partial.bound < self.arity(partial.function)?;
-                (open && !host(partial.function)).then_some(partial)
+                (open && curries(partial.function)).then_some(partial)
             }
             _ => None,
         }

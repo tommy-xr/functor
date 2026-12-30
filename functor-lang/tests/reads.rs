@@ -744,6 +744,13 @@ fn a_function_that_is_only_passed_around_is_not_marked() {
         "let has = (a, b) => File.exists!(a) && b\n\
          let ap = (f: (string, bool) => bool) => let h = f(\"x\") in 1.0\n\
          let g = (m) => ap(has)",
+        // Given its arguments in two calls, which a host function refuses.
+        "let ap = (f: (string, float) => Ui.view) => let part = f(\"a\") in part(1.0)\n\
+         let g = (m) => ap(Ui.button)",
+        // Handed over second, after a partial call: only the first is called.
+        "let pick = (f: (string) => bool, g: (string) => bool) => f(\"x\")\n\
+         let p = pick((x) => true)\n\
+         let g = (m) => p(File.exists)",
         // Handed to a function that is itself a parameter.
         "let later = (f: (string) => bool, wrap: (() => bool) => 'r) => wrap(() => f(\"x\"))\n\
          let g = (wrap) => later(File.exists, wrap)\n\
@@ -806,6 +813,17 @@ fn a_path_starts_at_the_called_name() {
         ]
     );
     assert_marked("let f = (p) => ((q) => File.exists!(q))(p)\n");
+}
+
+/// A sum nests a term per level, and each function it calls does too.
+#[test]
+fn long_expressions_do_not_overflow() {
+    let mut src = "let r0 = { ok: () => File.size!(\"x\") }\n".to_string();
+    let terms = " + 1.0".repeat(3000);
+    for i in 1..20 {
+        src += &format!("let r{i} = {{ ok: () => r{}.ok!(){terms} }}\n", i - 1);
+    }
+    assert_marked(&src);
 }
 
 /// Each lambda is worked out once, however many calls reach it, and a
