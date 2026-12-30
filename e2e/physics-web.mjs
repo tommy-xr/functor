@@ -11,7 +11,8 @@ import { functorBin } from "./functor-bin.mjs";
 import { ROOT, expect, launchSoftwareGL, serveExportedBundle, sleep } from "./wasm-harness.mjs";
 
 const DIR = path.join(ROOT, "e2e/fixtures/physics-parity");
-const STEPS = 100;
+// Long enough for the marble to settle at the bottom of its dish.
+const STEPS = 360;
 // Metres and metres per second: rapier's trigonometry differs per platform in the last bits.
 const CLOSE = 1e-3;
 
