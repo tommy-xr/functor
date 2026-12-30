@@ -154,8 +154,10 @@ let withSkyGradient : (Color.t, t) => t
 /// Frame.createLit(camera, Scene.group([world, held]), lights) |> Frame.withCloseUp(0.01, held)
 /// ```
 ///
-/// Pass only what may come that near: it is walked at least twice more for each
-/// eye. Only the main view draws it, and a frame keeps one. Real surfaces
+/// Pass only what may come that near. Each eye reserves the first 1/256 of
+/// its depth range for this extra pass. A narrow overlap (0.1% of the camera's
+/// near distance) prevents cracks but can blend translucent surfaces twice.
+/// Only the main view draws it, and a frame keeps one. Real surfaces
 /// (`withRoomOcclusion`) don't hide it, an eye through a portal sees the portal's
 /// frame's instead, and the transparent debug view shows none. `near` must be above 0 and
 /// in front of the camera's; else, or with an orthographic camera, it does

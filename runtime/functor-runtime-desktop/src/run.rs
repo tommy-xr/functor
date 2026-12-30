@@ -4436,9 +4436,14 @@ Escape again to quit"
                     diagnostics.render_mode,
                 );
             }
+            let close_up = drawn_frame.close_up.as_deref().filter(|_| {
+                diagnostics.render_mode != functor_runtime_common::DebugRenderMode::Transparent
+            });
             for (at, resp) in picks.drain(..) {
                 let frame = snapshot.state_frame();
-                let hit = functor_runtime_common::pick::read(&gl, &view_camera, viewport, [at.x, at.y]);
+                let hit = functor_runtime_common::pick::read_with_close_up(
+                    &gl, &view_camera, viewport, [at.x, at.y], close_up,
+                );
                 let _ = resp.send(hit.map(|hit| {
                     let source = at.source.then(|| {
                         // The same pixel and camera as the depth read.
@@ -4466,6 +4471,7 @@ Escape again to quit"
                         asset_cache.clone(),
                         &scene_context,
                         over,
+                        close_up,
                         &view_camera,
                         None,
                         frame_time.clone(),

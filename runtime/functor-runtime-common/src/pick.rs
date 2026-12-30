@@ -38,6 +38,16 @@ pub fn read(
     viewport: Viewport,
     at: [f32; 2],
 ) -> Result<Option<PickHit>, String> {
+    read_with_close_up(gl, camera, viewport, at, None)
+}
+
+pub fn read_with_close_up(
+    gl: &glow::Context,
+    camera: &Camera,
+    viewport: Viewport,
+    at: [f32; 2],
+    close_up: Option<&crate::close_up::CloseUp>,
+) -> Result<Option<PickHit>, String> {
     let (width, height) = (viewport.width as i32, viewport.height as i32);
     if width == 0 || height == 0 {
         return Err("the picture has no size (a minimized window?)".to_string());
@@ -78,14 +88,32 @@ pub fn read(
     if error != glow::NO_ERROR {
         return Err(format!("depth readback failed (GL error 0x{error:04x})"));
     }
-    Ok(depths.and_then(|depths| hit(camera, [x, y], [width, height], &depths)))
+    let world = camera.projection_matrix(viewport.aspect());
+    let slice = close_up.and_then(|close| crate::close_up::slice_projection(&world, close.near));
+    Ok(depths.and_then(|depths| hit(camera, [x, y], [width, height], &depths, slice)))
 }
 
-/// The hit at pixel `[x, y]` (from the bottom left) of a `[width, height]` picture.
-fn hit(camera: &Camera, [x, y]: [i32; 2], [width, height]: [i32; 2], d: &Depths) -> Option<PickHit> {
-    let aspect = width as f32 / height as f32;
+/// The hit at pixel [x, y] from the bottom left.
+fn hit(camera: &Camera, [x, y]: [i32; 2], [width, height]: [i32; 2], d: &Depths, slice: Option<Matrix4<f32>>) -> Option<PickHit> {
+    let world_projection = camera.projection_matrix(width as f32 / height as f32);
+    // Ignore neighbours across the slice boundary when estimating the normal.
+    use crate::close_up::DEPTH;
+    let (projection, start, end) = match slice {
+        Some(p) if d.center < DEPTH => (p, 0.0, DEPTH),
+        Some(_) => (world_projection, DEPTH, 1.0),
+        None => (world_projection, 0.0, 1.0),
+    };
+    let local = |z: f32| (z - start) / (end - start);
+    let neighbour = |z: Option<f32>| z.filter(|v| (start..end).contains(v)).map(local);
+    let d = Depths {
+        center: local(d.center),
+        left: neighbour(d.left),
+        right: neighbour(d.right),
+        down: neighbour(d.down),
+        up: neighbour(d.up),
+    };
     // f64: far depths differ only in f32's last bits.
-    let to_world = (camera.projection_matrix(aspect).cast::<f64>()?
+    let to_world = (projection.cast::<f64>()?
         * camera.view_matrix().cast::<f64>()?)
     .invert()?;
     let world = |dx: i32, dy: i32, depth: f32| unproject(&to_world, [x + dx, y + dy], [width, height], depth);
@@ -156,7 +184,7 @@ mod tests {
             down: Some(at(0, -1)),
             up: Some(at(0, 1)),
         };
-        hit(camera, [x, y], SIZE, &depths).unwrap()
+        hit(camera, [x, y], SIZE, &depths, None).unwrap()
     }
 
     fn assert_near(actual: [f32; 3], expected: [f32; 3], tolerance: f32) {
@@ -207,7 +235,7 @@ mod tests {
             down: wall(320, 179),
             up: None,
         };
-        let normal = |depths: &Depths| hit(&camera, [320, 180], SIZE, depths).unwrap().normal;
+        let normal = |depths: &Depths| hit(&camera, [320, 180], SIZE, depths, None).unwrap().normal;
         assert_near(normal(&depths).unwrap(), [0.0, 0.0, -1.0], 0.02);
         // With no neighbour on an axis there is a position but no facing.
         depths.down = None;

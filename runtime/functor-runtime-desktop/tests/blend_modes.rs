@@ -330,7 +330,7 @@ fn a_close_up_draws_before_the_near_plane(h: &Harness) {
     assert_near(h.pixel(&held(vec![solid(blue, -0.03), solid(red, -0.05)])), linear(blue), "nearest first");
     assert_near(h.pixel(&held(vec![solid(red, -0.05), solid(blue, -0.03)])), linear(blue), "nearest last");
     assert_near(h.pixel(&held(vec![solid(red, -0.05), solid(blue, -0.5)])), linear(red), "over the rest of it");
-    // Just past the camera's near plane, the world's depth is less than the slice's.
+    // Even a wall touching the near plane stays behind the slice.
     let touching = Frame::with_close_up(frame(vec![solid(blue, -0.10001)]), 0.01, solid(red, -0.09));
     assert_near(h.pixel(&touching), linear(red), "over what all but touches the near plane");
     assert_eq!(h.pixel(&held(vec![solid(red, -0.005)])), bare, "nearer than its own near plane");
@@ -344,11 +344,25 @@ fn a_close_up_draws_before_the_near_plane(h: &Harness) {
     let lit = h.pixel(&held(vec![solid(red, -0.05), plain(additive(glow), -0.03, 0.0)]));
     assert_near(lit, add(linear(red), linear(glow)), "additive before what is held");
 
+    let against_wall = |item| Frame::with_close_up(frame(vec![solid(blue, -0.1002)]), 0.01, item);
+    let half = Scene3D { obj: SceneObject::Opacity(0.5, vec![solid(red, -0.05)]), xform: Matrix4::from_scale(1.0) };
+    assert_near(h.pixel(&against_wall(half)), mul(add(linear(red), linear(blue)), [0.5; 3]), "opacity before a near wall");
+    assert_near(h.pixel(&against_wall(plain(additive(glow), -0.05, 0.0))), add(linear(blue), linear(glow)), "additive before a near wall");
+    for z in [-0.05, -0.5] {
+        let drawn = held(vec![solid(red, z)]);
+        h.pixel(&drawn);
+        let hit = functor_runtime_common::pick::read_with_close_up(
+            h.gl, &drawn.camera, Viewport::new(1, 1), [0.5, 0.5], drawn.close_up.as_deref(),
+        ).unwrap().unwrap();
+        assert!((hit.position[2] - z).abs() < 1e-4, "pick at {z}: {:?}", hit.position);
+    }
+
     // What a shell adds is still hidden by the wall, and by what is held.
     let over = |drawn: &Frame, z| {
         h.pixel(drawn);
-        h.over(&frame(vec![solid(blue, z)]))
+        h.over(drawn, &frame(vec![solid(blue, z)]))
     };
+    assert_near(over(&held(vec![solid(red, -0.05)]), -0.1002), linear(red), "over: touching near plane");
     assert_eq!(over(&held(vec![]), -5.0), bare, "over: behind the wall");
     assert_near(over(&held(vec![]), -2.0), linear(blue), "over: before the wall");
     assert_near(over(&held(vec![solid(red, -0.05)]), -0.2), linear(red), "over: behind what is held");
@@ -558,13 +572,14 @@ impl<'a> Harness<'a> {
     }
 
     /// `over` added to the picture `pixel` just drew.
-    fn over(&self, over: &Frame) -> [f32; 3] {
+    fn over(&self, drawn: &Frame, over: &Frame) -> [f32; 3] {
         render_over(
             self.gl,
             "#version 410",
             Arc::new(AssetCache::new()),
             &self.context,
             over,
+            drawn.close_up.as_deref(),
             &over.camera,
             None,
             FrameTime { tts: 0.0, dts: 0.0 },

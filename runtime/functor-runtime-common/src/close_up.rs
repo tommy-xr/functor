@@ -7,10 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::Scene3D;
 
-/// How much of the depth range the slice takes, in front of all that is there.
-/// The world keeps the whole range, so what lies within this much of its near
-/// plane (0.4 mm past 10 cm) shares it: a shell overlay there can cover what is
-/// held, and hides its blended parts.
+/// Split window depth here, with the close-up first and the world behind it.
 pub(crate) const DEPTH: f32 = 1.0 / 256.0;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

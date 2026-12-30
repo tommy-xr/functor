@@ -591,6 +591,7 @@ pub fn render_over(
     asset_cache: Arc<AssetCache>,
     scene_context: &SceneContext,
     over: &Frame,
+    close_up: Option<&crate::close_up::CloseUp>,
     camera: &Camera,
     projection: Option<&Matrix4<f32>>,
     frame_time: FrameTime,
@@ -603,6 +604,13 @@ pub fn render_over(
             viewport.width as i32,
             viewport.height as i32,
         );
+    }
+    let sliced = close_up.is_some_and(|close| {
+        let world = projection.copied().unwrap_or_else(|| camera.projection_matrix(viewport.aspect()));
+        crate::close_up::slice_projection(&world, close.near).is_some()
+    });
+    if sliced {
+        unsafe { gl.depth_range_f32(crate::close_up::DEPTH, 1.0) };
     }
     forward_pass(
         gl,
@@ -638,6 +646,9 @@ pub fn render_over(
         false,
         scene_context.output_srgb_encode(),
     );
+    if sliced {
+        unsafe { gl.depth_range_f32(0.0, 1.0) };
+    }
 }
 
 /// What a passthrough camera would see of `frame` on a shell without one:
@@ -963,7 +974,7 @@ pub fn render_composited_frames_with_view(
             None,
             None,
             None,
-            None,
+            frame.close_up.as_deref(),
             false,
             // Composite inputs render into sRGB attachments — hardware encode.
             false,
@@ -1308,6 +1319,15 @@ fn forward_pass(
     let sky_projection = projection_matrix;
     let projection_matrix = clipped_projection.copied().unwrap_or(projection_matrix);
 
+    // Reserve the front of the depth buffer even where the slice only blends.
+    let slice = close_up.filter(|_| !transparent_debug).and_then(|close| {
+        let projection = crate::close_up::slice_projection(&projection_matrix, close.near)?;
+        Some((&close.scene, projection))
+    });
+    if slice.is_some() {
+        unsafe { gl.depth_range_f32(crate::close_up::DEPTH, 1.0) };
+    }
+
     // The skybox draws first, behind everything (it writes no depth); fog
     // does not apply to it — the sky IS the horizon.
     if passthrough_room {
@@ -1458,30 +1478,13 @@ fn forward_pass(
         } else {
             scene_context.draw_texts(&render_context, &projection_matrix, &view_matrix);
         }
-        let slice = close_up.and_then(|close| {
-            let projection = crate::close_up::slice_projection(&projection_matrix, close.near)?;
-            Some((&close.scene, projection))
-        });
         if let Some((close, projection)) = slice {
             // A context of its own: shaders keep a pass's projection.
             let context = make_context(pass_blends, render_context.opacity_stage, None);
             let mut root_material = BasicMaterial::create();
             root_material.initialize(&context);
             let blends = crate::scene3d::BlendQueue::default();
-            // All of it is nearer than what is drawn, so it covers that: first
-            // push the depth behind it back, then draw it in front of all.
-            unsafe {
-                gl.color_mask(false, false, false, false);
-                gl.depth_func(glow::ALWAYS);
-                gl.depth_range_f32(1.0, 1.0);
-            }
-            close.render(&context, scene_context, &world_matrix, &projection, &view_matrix, &root_material);
-            scene_context.discard_texts();
-            unsafe {
-                gl.color_mask(true, true, true, true);
-                gl.depth_func(glow::LESS);
-                gl.depth_range_f32(0.0, crate::close_up::DEPTH);
-            }
+            unsafe { gl.depth_range_f32(0.0, crate::close_up::DEPTH) };
             close.render_queueing_blends(
                 &context,
                 scene_context,
