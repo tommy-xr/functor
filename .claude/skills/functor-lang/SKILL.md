@@ -722,8 +722,9 @@ expect forall 20 (mm in Gen.float(0.0, 40.0)) => clamp(mm) >= 0.0  // 20 cases
 - Sources are evaluated outside the binders, so `y in [x]` can't reference
   `x`. `forall` is contextual: `expect forall(1.0)` still calls a function
   named `forall`.
-- After adding a property, break the code on purpose and confirm it goes red.
-  A property that can't fail proves nothing. Never weaken a property to make it pass.
+- Prefer properties when one rule covers many inputs, such as parts fitting
+  across dimensions or a game model staying valid after each move. Keep an
+  example for a specific regression or a known sequence of moves.
 - Each case costs a step, and one budget covers the whole expect, so expensive
   bodies (CSG) cost roughly cases × body: give those a low count
   (`expect forall 10 (…)`, a literal). Every edge still runs, however low the
@@ -767,6 +768,22 @@ let withdraw = (acct: Account, amt: float): Account
   `Debug.log` in it prints, and an `impure[…]` read in it is the function's.
 - A contract takes one more eval level per call, so a recursive function meets
   the depth cap sooner (a bare tail call: 83 deep, not 126).
+
+### Checking contracts and properties
+
+After adding a check, plant a bug in the body (or pass an invalid argument
+for `requires`). Confirm the intended check fails, undo the bug and rerun.
+**Never weaken a contract or property to make it pass.** Fix the code. If
+the specification was wrong, explain why before changing it.
+
+Read the code and message together in `functor --json test` output.
+
+| Symptom | Cause | Fix |
+| --- | --- | --- |
+| `check.forall-count` | Invalid count or only list binders | Use a whole number from 1 to 1,000,000 with a generator. Omit the count for lists alone. |
+| `expect.failed` with a counterexample | The property returned false | Replay the reported inputs and fix the failing case. |
+| `expect.error` naming `requires` | The caller broke a precondition | Check the arguments and fix the caller. A generated invalid call fails the case. |
+| `expect.error` naming `ensures` | The returned value broke a postcondition | Compare the reported result with the promise and fix the body. |
 
 ### Running them: `functor test` (a GAME) vs `functor-lang test` (pure logic)
 
