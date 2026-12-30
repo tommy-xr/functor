@@ -1,6 +1,6 @@
 use std::{cell::RefCell, collections::HashMap, sync::Arc};
 
-use super::{AssetCache, AssetHandle};
+use super::{AssetCache, AssetHandle, AssetPollState};
 
 pub struct AssetPipelineContext {}
 
@@ -21,6 +21,7 @@ pub fn build_pipeline<T>(pipeline: Box<dyn AssetPipeline<T>>) -> Arc<BuiltAssetP
     Arc::new(BuiltAssetPipeline {
         asset_pipeline: Arc::from(pipeline),
         asset_cache: RefCell::new(HashMap::new()),
+        loading: RefCell::new(HashMap::new()),
     })
 }
 
@@ -28,6 +29,9 @@ pub struct BuiltAssetPipeline<TRuntimeAsset> {
     asset_pipeline: Arc<dyn AssetPipeline<TRuntimeAsset>>,
 
     asset_cache: RefCell<HashMap<String, Arc<AssetHandle<TRuntimeAsset>>>>,
+
+    /// The cached handles whose load hasn't settled (see [`Self::drive_loads`]).
+    loading: RefCell<HashMap<String, Arc<AssetHandle<TRuntimeAsset>>>>,
 }
 
 impl<TRuntimeAsset> BuiltAssetPipeline<TRuntimeAsset> {
@@ -39,6 +43,16 @@ impl<TRuntimeAsset> BuiltAssetPipeline<TRuntimeAsset> {
         self.asset_cache
             .borrow_mut()
             .insert(asset_name.to_owned(), asset.clone());
+        self.loading.borrow_mut().insert(asset_name.to_owned(), asset);
+    }
+
+    /// Poll every load that hasn't settled. A load advances only when polled,
+    /// and nothing draws one whose asset has left the scene: undriven, it would
+    /// stay in `Sub.assets`' total, neither loaded nor failed.
+    pub fn drive_loads(&self) {
+        self.loading
+            .borrow_mut()
+            .retain(|_, handle| matches!(handle.poll_state(), AssetPollState::Loading));
     }
 
     /// Drop the cached handle for `asset_name` so the next lookup rebuilds it
@@ -47,6 +61,7 @@ impl<TRuntimeAsset> BuiltAssetPipeline<TRuntimeAsset> {
     /// path again (the very next frame, in practice).
     pub fn evict(&self, asset_name: &str) {
         self.asset_cache.borrow_mut().remove(asset_name);
+        self.loading.borrow_mut().remove(asset_name);
     }
 }
 

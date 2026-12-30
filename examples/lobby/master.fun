@@ -37,7 +37,8 @@ let update = (m: Model, msg: Msg) =>
            let others = m.entries |> List.filter((e) => not e.cid == cid) in
            { m with entries:
                [{ cid: cid, info: Protocol.serverInfo(name, addr) }, ..others] }
-       | Protocol.ListServers => (m, Effect.sendMsg(cid, Protocol.Servers(listed(m))))
+       | Protocol.ListServers(attempt) =>
+           (m, Effect.sendMsg(cid, Protocol.Servers(attempt, listed(m))))
        | _ => m)
   | Gone(cid) =>
       { m with entries: m.entries |> List.filter((e) => not e.cid == cid) }

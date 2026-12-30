@@ -16,7 +16,7 @@ use super::text_layout::GlyphQuad;
 use crate::overlay_font;
 use crate::shader::{Shader, ShaderType};
 use crate::shader_program::{ShaderProgram, UniformLocation};
-use crate::RenderContext;
+use crate::{PerView, RenderContext};
 
 /// One queued label: its glyphs, where they go, and their linear colour.
 pub struct TextDraw {
@@ -75,12 +75,16 @@ const FRAGMENT_SHADER: &str = r#"
     }
 "#;
 
-pub(super) struct TextRenderer {
+struct Program {
     program: ShaderProgram,
     view_projection: UniformLocation,
     atlas_loc: UniformLocation,
     linear_blend: UniformLocation,
     output: crate::color_space::OutputEncodeUniform,
+}
+
+pub(super) struct TextRenderer {
+    programs: PerView<Program>,
     vao: glow::VertexArray,
     vbo: glow::Buffer,
     // Held for the VAO, which records it as the element buffer.
@@ -91,8 +95,8 @@ pub(super) struct TextRenderer {
     vertices: Vec<f32>,
 }
 
-impl TextRenderer {
-    pub(super) fn new(gl: &glow::Context, shader_version: &str) -> Self {
+impl Program {
+    fn new(gl: &glow::Context, shader_version: &str) -> Self {
         let vertex = Shader::build(gl, ShaderType::Vertex, VERTEX_SHADER, shader_version);
         let fragment = Shader::build(
             gl,
@@ -101,6 +105,18 @@ impl TextRenderer {
             shader_version,
         );
         let program = ShaderProgram::link(gl, &vertex, &fragment);
+        Program {
+            view_projection: program.get_uniform_location(gl, "viewProjection"),
+            atlas_loc: program.get_uniform_location(gl, "u_atlas"),
+            linear_blend: program.get_uniform_location(gl, "u_linear_blend"),
+            output: crate::color_space::OutputEncodeUniform::get(&program, gl),
+            program,
+        }
+    }
+}
+
+impl TextRenderer {
+    pub(super) fn new(gl: &glow::Context) -> Self {
         let counters = crate::gpu_counters::gpu_counters();
         unsafe {
             let vao = gl.create_vertex_array().expect("text VAO");
@@ -127,11 +143,7 @@ impl TextRenderer {
             gl.bind_vertex_array(None);
             gl.bind_buffer(glow::ARRAY_BUFFER, None);
             TextRenderer {
-                view_projection: program.get_uniform_location(gl, "viewProjection"),
-                atlas_loc: program.get_uniform_location(gl, "u_atlas"),
-                linear_blend: program.get_uniform_location(gl, "u_linear_blend"),
-                output: crate::color_space::OutputEncodeUniform::get(&program, gl),
-                program,
+                programs: PerView::new(),
                 vao,
                 vbo,
                 _ebo: ebo,
@@ -184,16 +196,17 @@ impl TextRenderer {
                 self.glyph_capacity = capacity;
             }
 
-            let p = &self.program;
+            let text = self.programs.get_or_insert_with(ctx, || Program::new(gl, ctx.shader_version));
+            let p = &text.program;
             p.use_program(gl);
-            p.set_uniform_matrix4(gl, &self.view_projection, &(projection * view));
-            p.set_uniform_1i(gl, &self.atlas_loc, 0);
+            p.set_uniform_matrix4(gl, &text.view_projection, &(projection * view));
+            p.set_uniform_1i(gl, &text.atlas_loc, 0);
             // A hardware sRGB target blends in linear light; the shader-encoded
             // targets (desktop, web) blend the encoded values.
-            p.set_uniform_1i(gl, &self.linear_blend, !ctx.output_srgb_encode as i32);
+            p.set_uniform_1i(gl, &text.linear_blend, !ctx.output_srgb_encode as i32);
             // The fragment's alpha is its edge coverage: write it, whatever
             // the pass writes for opaque surfaces.
-            self.output.set(
+            text.output.set(
                 p,
                 gl,
                 ctx.output_srgb_encode,

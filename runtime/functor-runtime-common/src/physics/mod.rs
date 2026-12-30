@@ -36,6 +36,8 @@ mod forces_tests;
 #[cfg(test)]
 mod pose_tests;
 #[cfg(test)]
+mod reset_tests;
+#[cfg(test)]
 mod sweep_tests;
 #[cfg(test)]
 mod goldens;
@@ -47,7 +49,8 @@ pub use registry::*;
 pub use room::{publish_fused_room, wants_fused_room, RoomMeshes};
 pub use scene::*;
 pub use timeline::*;
-pub use trimesh::TriMeshData;
+pub use trimesh::{TriMeshData, TriMeshHit};
+pub(crate) use trimesh::raycast as raycast_shape;
 #[cfg(test)]
 pub(crate) use trimesh::builds as trimesh_builds;
 pub use world::*;

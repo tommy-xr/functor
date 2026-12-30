@@ -12,7 +12,7 @@
 //! mid-flight. Rapier's scratch `PhysicsPipeline` is deliberately skipped
 //! (recreated on restore; it holds no simulation-visible state).
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
 use rapier3d::control::{CharacterLength, KinematicCharacterController};
@@ -76,6 +76,18 @@ pub enum PhysicsCommand {
     /// cache is unchanged, so the next frame's unchanged declaration does not
     /// snap it back).
     Teleport { tag: String, position: [f32; 3] },
+    /// Put a dynamic body at a pose with exactly these velocities, dropping
+    /// forces and impulses queued before it (`Physics.reset`). One command,
+    /// so no step can run between the move and the velocities.
+    Reset {
+        tag: String,
+        position: [f32; 3],
+        /// Unit quaternion, `[x, y, z, w]`.
+        rotation: [f32; 4],
+        velocity: [f32; 3],
+        /// World-space axis × radians per second.
+        angular_velocity: [f32; 3],
+    },
     /// Walk a `Physics.character` by up to `translation` (metres) this step:
     /// collide and slide, climb slopes up to its limit, step up ledges and
     /// follow the ground down. Moves queued for one step chain.
@@ -96,6 +108,7 @@ impl PhysicsCommand {
             PhysicsCommand::SetVelocityY { tag, .. } => (tag, "setVelocityY"),
             PhysicsCommand::SetAngularVelocity { tag, .. } => (tag, "setAngularVelocity"),
             PhysicsCommand::Teleport { tag, .. } => (tag, "teleport"),
+            PhysicsCommand::Reset { tag, .. } => (tag, "reset"),
             PhysicsCommand::Move { tag, .. } => (tag, "move"),
             PhysicsCommand::Explode(_) => ("", "explode"),
         }
@@ -1326,9 +1339,8 @@ impl World {
             }
             // A locked body would turn forever at the written rate: locking
             // stops spin accumulating, it doesn't cancel spin present.
-            if matches!(command, PhysicsCommand::SetAngularVelocity { .. })
-                && self.bodies[rb_handle].locked_axes().intersects(LockedAxes::ROTATION_LOCKED)
-            {
+            let locked = self.bodies[rb_handle].locked_axes().intersects(LockedAxes::ROTATION_LOCKED);
+            if locked && matches!(command, PhysicsCommand::SetAngularVelocity { .. }) {
                 self.push_command_warning(format!(
                     "physics {kind} on upright body \"{tag}\" has no effect"
                 ));
@@ -1368,6 +1380,18 @@ impl World {
                 PhysicsCommand::Teleport { position, .. } => {
                     let rotation = *rb.rotation();
                     rb.set_position(Pose::from_parts(vec3(*position), rotation), true);
+                }
+                PhysicsCommand::Reset { position, rotation, velocity, angular_velocity, .. } => {
+                    rb.reset_forces(true);
+                    rb.set_position(rigid((*position, *rotation)), true);
+                    rb.set_linvel(vec3(*velocity), true);
+                    let spin = if locked { Vector::ZERO } else { vec3(*angular_velocity) };
+                    rb.set_angvel(spin, true);
+                    if spin != vec3(*angular_velocity) {
+                        self.push_command_warning(format!(
+                            "physics {kind} on upright body \"{tag}\" ignores its angularVelocity"
+                        ));
+                    }
                 }
                 PhysicsCommand::Move { .. } | PhysicsCommand::Explode(_) => {
                     unreachable!("handled above")
@@ -1642,6 +1666,41 @@ impl World {
             }
         }
         pairs
+    }
+
+    /// Every body declared, by tag.
+    pub fn declared_bodies(&self) -> impl Iterator<Item = &Body> {
+        self.declared.values()
+    }
+
+    /// Whether the solver has put `tag`'s body to sleep.
+    pub fn is_sleeping(&self, tag: &str) -> bool {
+        let body = self.tags.get(tag).and_then(|&rb| self.bodies.get(rb));
+        body.is_some_and(|body| body.is_dynamic() && body.is_sleeping())
+    }
+
+    /// Every pair of bodies the last step found in contact, or overlapping a
+    /// sensor, `(a, b, sensor)` with `a < b`, that has a body `asked` for. The
+    /// solver pairs bodies only when one of them is dynamic.
+    pub fn touching(&self, asked: impl Fn(&str) -> bool) -> BTreeSet<(&str, &str, bool)> {
+        let tags: HashMap<_, _> = self.tags.iter().map(|(tag, &body)| (body, tag.as_str())).collect();
+        let tag_of = |collider| tags.get(&self.colliders.get(collider)?.parent()?).copied();
+        let contacts = (self.narrow_phase.contact_pairs())
+            .filter(|pair| pair.has_any_active_contact())
+            .map(|pair| (pair.collider1, pair.collider2, false));
+        let overlaps = (self.narrow_phase.intersection_pairs())
+            .filter(|&(_, _, hit)| hit)
+            .map(|(c1, c2, _)| (c1, c2, true));
+        let live = contacts.chain(overlaps).filter_map(|(c1, c2, sensor)| Some((tag_of(c1)?, tag_of(c2)?, sensor)));
+        // A fused body has no collider of its own, so its pairs are kept apart.
+        // They outlive a body despawned since the step.
+        let kept = (self.fused_touching.iter().chain(&self.handoff))
+            .map(|(a, b, sensor)| (a.as_str(), b.as_str(), *sensor))
+            .filter(|(a, b, _)| self.declared.contains_key(*a) && self.declared.contains_key(*b));
+        live.chain(kept)
+            .filter(|(a, b, _)| asked(a) || asked(b))
+            .map(|(a, b, sensor)| if a <= b { (a, b, sensor) } else { (b, a, sensor) })
+            .collect()
     }
 
     /// The tag of the body `collider` belongs to, or belonged to if a

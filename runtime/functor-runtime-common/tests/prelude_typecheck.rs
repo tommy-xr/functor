@@ -313,6 +313,72 @@ fn vec3_arithmetic_rejects_unbranded_values_at_check_time() {
     );
 }
 
+/// `Color`'s accessors and arithmetic check in the pipeline spelling, and
+/// refuse a bare number, another brand, or swapped arguments.
+#[test]
+fn color_arithmetic_checks_and_stays_branded() {
+    let diags = check(
+        "let day = Color.rgb(1.0, 0.9, 0.8)\n\
+         let dusk = day |> Color.lerp(Color.rgb(0.1, 0.1, 0.3), 0.5) |> Color.scale(2.0)\n\
+         let luma: float = Color.r(dusk) + Color.g(dusk) + Color.b(dusk)\n\
+         let scene = Scene.cube() |> Scene.emissive(dusk)",
+    );
+    assert!(diags.is_empty(), "{diags:?}");
+    for bad in [
+        "let bad = Color.r(1.0)",
+        "let bad = Color.g(Vec3.make(1.0, 2.0, 3.0))",
+        "let bad = Color.scale(Color.rgb(1.0, 1.0, 1.0), 2.0)",
+        "let bad: float = Color.rgb(1.0, 1.0, 1.0) |> Color.scale(2.0)",
+    ] {
+        assert!(!check(bad).is_empty(), "should be refused: {bad}");
+    }
+}
+
+/// An engine function piped into an operator is under-applied there, which is
+/// not the mistake: the one error names the parentheses. `*` waits for `k`.
+#[test]
+fn piping_an_engine_function_into_an_operator_names_the_parentheses() {
+    for src in [
+        "let far = (v, w) => v |> Vec3.dot(w) > 0.5",
+        "let far = (v, k) => v |> Vec3.length * k",
+    ] {
+        let diags = check(src);
+        assert_eq!(diags.len(), 1, "{src}: {diags:?}");
+        assert!(diags[0].contains("put parentheses around the pipeline"), "{diags:?}");
+    }
+    // The waiting `*` still holds `k` to a float.
+    let diags = check("let far = (v, k) => v |> Vec3.length * k * true");
+    assert_eq!(diags.len(), 2, "{diags:?}");
+    assert!(diags.iter().any(|d| d.contains("`*` needs float operands, got bool")), "{diags:?}");
+}
+
+/// `-` works on the brands that subtract, and only those.
+#[test]
+fn angles_and_durations_negate_and_other_engine_values_do_not() {
+    let diags = check(
+        "let heading = 90deg\n\
+         let back: Angle.t = -heading\n\
+         let waits = [1s, 200ms] |> List.map((t) => -t)\n\
+         let draw = Scene.cube() |> Scene.rotateY(-(heading + 45deg))\n\
+         let turned = (model) => Scene.cube() |> Scene.rotateY(-model.yaw)\n\
+         let neg = (x) => -x\n\
+         let n: float = neg(2.0)",
+    );
+    assert!(diags.is_empty(), "{diags:?}");
+    for (value, ty) in [
+        ("Vec3.make(1.0, 2.0, 3.0)", "Vec3.t"),
+        ("Color.rgb(1.0, 1.0, 1.0)", "Color.t"),
+        ("Physics.tag(\"ball\")", "Physics.tag"),
+    ] {
+        let diags = check(&format!("let bad = -{value}"));
+        assert_eq!(diags.len(), 1, "{diags:?}");
+        assert!(
+            diags[0].contains(&format!("unary `-` needs a float operand, got {ty}")),
+            "{diags:?}"
+        );
+    }
+}
+
 // ------------------------------------------------------ unit-suffix literals
 
 /// The prelude's own `unit` declarations resolve under the engine bundle: a

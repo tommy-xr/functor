@@ -468,6 +468,13 @@ let grab = (s) =>
   `functor -d <dir> reads` lists every def's classes with the path to the
   built-in (`level : impure[file] — file: World.load → File.exists`).
   Nothing is annotated; the runtime's tracking decides reuse.
+- **Editors (VSCode, the sandbox) mark a call that reads host state with a
+  `!`** hint
+  (`Physics.position!(tag)`), directly or through the function it calls; hover
+  it for the class and the path. The `!` isn't source: don't type it. A call
+  is marked only when the function it runs is known, so some that read have no
+  mark (a function from a `match`, a parameter, or another call's result).
+  Building an `Effect.t` reads nothing.
 - **Each read class has a phase, and `functor build` enforces it.** File
   reads happen only at load (top-level values, `expect`s): a hook (`tick`,
   `draw`, `ui`, …) or anything it calls reading a file is an error — read it
@@ -660,10 +667,15 @@ expect (                                      // any expression works — a
   rest; exit 1 on any failure). Sibling-module expects load and run with
   the project.
 - A failed TOP-LEVEL comparison (`==`/`<`/`>`) is decomposed: the report
-  carries both sides' actual values (`left: 12, right: 12.5`).
+  carries both sides' actual values (`left: 12, right: 12.5`). Angles and
+  durations print as literals that build exactly that value (`90deg`, `0.2s`;
+  an angle no 32-bit degrees build prints radians, `0.01rad`), here and
+  wherever a value displays: `$"{a}"`, `Debug.log`, `/state`, live values.
+  Other engine values print `<Scene>`.
 - Pipe-then-compare needs parens (pipelines bind loosest):
   `expect (xs |> List.map(f)) == ys` — without them the `==` folds into
-  the pipe's argument.
+  the pipe's argument, which `check` reports by naming the parentheses. The
+  same goes for every operator after a pipeline, in or out of an `expect`.
 - Floats compare exactly; for computed floats prefer
   `Math.abs(a - b) < 0.001` over `==`.
 
@@ -857,8 +869,11 @@ let beat = Sub.every(0.5s, Tick)    // == Sub.every(Time.seconds(0.5), Tick)
 - **Adjacency is the rule**: the suffix must touch the digits. `90 deg` is
   still a number and a name; `16px2` is one suffix (`px2`), never a split.
 - **A prefix minus folds in**: `-90deg` is `Angle.degrees(-90.0)`, not a
-  negation of the branded value (unary minus on a brand is not declarable).
-  Binary subtraction is untouched.
+  negation of the branded value. Binary subtraction is untouched.
+- **`-x` on a branded value** works when its brand declares `-` (so on angles
+  and durations): it is `(x - x) - x`, never declared itself. A brand without
+  `-` is an error naming the operators it has. `(x) => -x` is a float function
+  unless an annotation or a use names the brand.
 - **Units are project-wide**, like constructors: a suffix declared in ANY
   module means the same thing in every module, and declaring one twice
   anywhere in the project is an error.
@@ -1165,6 +1180,14 @@ let message = (result: Result.t<float, string>) =>
   empty list (`List.set` is the total write: out of range is a no-op). So
   `xs |> List.maximum |> Option.defaultValue(0.0)` is the one-liner when you
   want a fallback.
+- **"What is near this?" is `Map.groupBy` by grid cell**, not a filter over
+  every object per object. Once per step group the objects by cell
+  (`things |> Map.groupBy((t) => cellKey(cellOf(t.x), cellOf(t.z)))`, cells a
+  bit wider than the search radius), then test only the 3x3 cells around each point,
+  reading each with `Map.getOr(key, [])`. Copy the tested code from
+  `Map.groupBy`'s docs. For a couple of dozen objects a plain filter is as fast.
+  `groupBy` is also how to combine duplicate keys: group, then `Map.map` over
+  each group.
 - **Recursion is capped (256 eval levels)** — see "Semantics rules" above. Deep
   iteration belongs in the iterative `List.*` builtins, which loop in the
   interpreter and consume no evaluation depth.
@@ -1223,7 +1246,7 @@ The generated modules:
 | `Light` | ambient / directional / point / spot lights and shadow casting |
 | `Fog` | linear, exponential, and height fog (`Fog.height` pools in valleys, total by `far`) |
 | `Skybox` | six-face cubemaps |
-| `Color` | `Color.rgb` — the ONE color type across 3D, lighting, fog, and UI |
+| `Color` | the ONE color type across 3D, lighting, fog, and UI: `rgb`, channel accessors, `scale` / `lerp` (never clamped) |
 | `Vec3` | branded 3D vectors and their arithmetic |
 | `Quat` | plain-data orientations over `Input.quaternion` (Functor Lang, bundled): `identity`, `axisAngle(axis, Angle.t)`, `multiply(a, b)` (applies `b` THEN `a`: `multiply(q, turn)` turns about the body's own axes, `multiply(turn, q)` about the world's), `conjugate`, `normalize`, `rotate(q, v)`, `angle`, `nlerp`/`slerp(target, t, from)` (subject-last like `Math.lerp`), `fromBasis`, and `toMappedPose(position, q)` for `Scene.atPose` / `Camera3D.fromPose` (+Z forward, +Y up). Right-handed: `axisAngle(+Y, 90deg)` turns +Z to +X; a positive turn about +X tips +Z DOWN. `Angle.t` is 32-bit, so angles round at ~1e-7 |
 | `Angle` | branded angles (`degrees` / `radians`; suffixes `deg` / `rad`; back out with `toRadians` / `toDegrees`) |
@@ -1375,6 +1398,18 @@ tap): textured instanced boxes of any size, tinted per instance.
 instanced node instead. `Scene.equals` compares instanced nodes structurally
 (template + every instance's channels).
 
+**Lines and rings in the world:** `Scene.line(thickness, from, to)`,
+`points |> Scene.polyline(thickness)`, `Scene.ring(thickness, radius)` (around the
+origin, flat in XZ) and `Scene.arc(thickness, radius, sweep)` (an `Angle`, from +Z
+towards +X). Eight-sided tubes in world units: they shrink with distance, and
+`Scene.scale` scales the thickness. They take transforms, `Scene.opacity` and the
+colour materials; they have no UVs, so the only texture that maps is
+`Scene.litWorldTexture`. Corners are mitred up to a 120° turn, ends flat; close a
+flat loop by starting and ending partway along a straight stretch. They cast shadows
+unless `Scene.castShadows(false)`. Too few points or a thickness of 0 draws
+nothing. Each call builds and uploads a mesh, so keep a fixed one in a top-level
+`let` or `Scene.memo`. `Plot.segments` suits thousands of separate segments.
+
 **Text in the world is `Scene.text(string)`** — a centred leaf in the XY plane
 reading from +Z, each line one unit tall, lines 1.25 apart; `\n` breaks lines.
 `Scene.textBlock(width, lines, string)` wraps to `width` (in line heights),
@@ -1525,7 +1560,8 @@ share one GPU upload and `Scene.animate` poses each with the data's own clip and
 joint names. Clips loop seamlessly (the last frame interpolates back to the
 first), and a key REPLACES the joint's rest rotation/translation, as glTF
 channels do. `Model.pose(anim, m)` skins on the CPU (positions as `Bytes`) for
-`expect` tests; `Model.inspect(m)` lists joints and clips. `texture:
+`expect` tests; `Model.inspect(m)` lists joints and clips.
+`Model.raycast(ray, m)` is where a ray, in the model's own space, first meets a static one. `texture:
 Option.Some(Asset.texture("skin.gif"))` samples a base color at the uvs (v = 0 is
 the image top, as in glTF); `Option.None` draws white. See `examples/skinned`.
 `Model.fromScene(scene)` merges primitives, solids, instanced copies and other
@@ -1611,6 +1647,9 @@ events (clicks, injected `ui_event`s, replays) against the last rendered view �
 keep the matching guard in `update`, since two clicks before the next frame both
 pass; `Ui.progress(fraction)` is a meter, the fraction clamped to
 `[0, 1]`.
+`Attr.attr("disabled", "")` does the same for a `webview` button, input, select or
+textarea, all that is inside one, and the ones in a `fieldset` that has it
+(except its first `legend`). A handler value also on an enabled element stays open.
 
 **Worked references:** `examples/hello` (models, camera, lights) ·
 `examples/counter` (Ui + update) · `examples/ui` (every widget) ·
@@ -1709,6 +1748,14 @@ frame return `Effect.batch([Physics.setVelocity(tag, v),
 Physics.setAngularVelocity(tag, w)])` — `w` is a world-space axis × rad/s,
 dynamic, non-upright bodies only. Spin is never declared, so it lasts until
 contacts, damping or another command change it.
+
+**Put a body back with `Physics.reset`**, not a teleport: `Physics.reset(tag,
+{ pose, velocity, angularVelocity })` writes a dynamic body's
+`Camera3D.mappedPose` and both velocities in one command, so no frame (live,
+replayed or rewound) shows it moved but still moving. It drops the forces and
+impulses queued for the body before it, leaves the declaration alone, and
+survives a hot reload while queued. `examples/physics` (B) drops its ball again
+this way.
 
 **Walking a level is `Physics.character`**, not a dynamic capsule:
 `Physics.character(tag, Physics.capsule(0.6, 0.3), { stepHeight: 0.35,

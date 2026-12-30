@@ -13,11 +13,12 @@ use std::time::{Duration, Instant};
 use serde::de::DeserializeOwned;
 
 use crate::debug_protocol::{
-    self, CaptureError, DebugRequest, InputCommand, LoadHost, ProjectAssetPaths, ProjectSources, STEP_ERROR_HEADER,
+    self, CaptureError, DebugRequest, InputCommand, LoadHost, ProjectAssetPaths, ProjectSources, FRAME_HEADER, STEP_ERROR_HEADER,
     RewindCommand, RuntimeState, TimeRequest,
 };
 use crate::frame_stream;
 use crate::function_profile::{self, ProfileCommand};
+use crate::{inspector, physics_summary, scene_summary, ui_controls};
 
 const MAX_HEADER_LINE_BYTES: u64 = 8 * 1024;
 const MAX_HEADER_LINES: usize = 64;
@@ -27,6 +28,8 @@ const RUNTIME_REPLY_TIMEOUT: Duration = Duration::from_secs(30);
 /// A capture is answered at the end of the next rendered frame; give up
 /// before the SDK client's 10 s timeout so the caller gets a reason, not a hang.
 const CAPTURE_REPLY_TIMEOUT: Duration = Duration::from_secs(8);
+/// How often a `/capture?frame=N` asks whether the picture shows N yet.
+const CAPTURE_RETRY: Duration = Duration::from_millis(5);
 /// A push is answered when its load lands, which off the frame thread can
 /// take a heavy decode's time.
 pub const LOAD_REPLY_TIMEOUT: Duration = Duration::from_secs(180);
@@ -117,6 +120,26 @@ fn recv<T>(rx: mpsc::Receiver<T>) -> Result<T, mpsc::RecvTimeoutError> {
     rx.recv_timeout(RUNTIME_REPLY_TIMEOUT)
 }
 
+/// Ask the game what a bounded read projects. A bad `query` is a 400 and asks
+/// nothing; `Err` is what the connection's handler returns, already answered.
+fn ask<Q, T>(
+    stream: &mut TcpStream,
+    cors_origin: Option<&str>,
+    tx: &mpsc::Sender<DebugRequest>,
+    query: Result<Q, String>,
+    request: impl FnOnce(&Q, mpsc::Sender<T>) -> DebugRequest,
+) -> Result<(Q, Result<T, mpsc::RecvTimeoutError>), Option<()>> {
+    let query = query.map_err(|error| {
+        respond_text(stream, cors_origin, 400, "Bad Request", &error);
+        Some(())
+    })?;
+    let (resp_tx, resp_rx) = mpsc::channel();
+    if tx.send(request(&query, resp_tx)).is_err() {
+        return Err(runtime_gone(stream, cors_origin));
+    }
+    Ok((query, recv(resp_rx)))
+}
+
 /// `None` means the frame-loop receiver is gone and the accept loop should end.
 fn handle(mut stream: TcpStream, tx: &mpsc::Sender<DebugRequest>) -> Option<()> {
     let _ = stream.set_read_timeout(Some(CLIENT_TIMEOUT));
@@ -201,50 +224,23 @@ fn handle(mut stream: TcpStream, tx: &mpsc::Sender<DebugRequest>) -> Option<()> 
                 respond_text(&mut stream, cors_origin, 400, "Bad Request", "bad body");
                 return Some(());
             }
-            let (resp_tx, resp_rx) = mpsc::channel();
-            if tx.send(DebugRequest::Capture(resp_tx)).is_err() {
-                return runtime_gone(&mut stream, cors_origin);
-            }
-            match resp_rx.recv_timeout(CAPTURE_REPLY_TIMEOUT) {
-                Ok(Ok(captured)) => {
-                    let failing = captured.step_error.map_or_else(String::new, |error| {
-                        header_line(STEP_ERROR_HEADER, &error.to_string())
-                    });
-                    respond_with(&mut stream, cors_origin, 200, "OK", "image/png", &failing, &captured.png)
+            let frame = match query_number(query, "frame") {
+                Ok(frame) => frame,
+                Err(error) => {
+                    respond_text(&mut stream, cors_origin, 400, "Bad Request", &error);
+                    return Some(());
                 }
-                Ok(Err(CaptureError::Unavailable(message))) => respond_text(
-                    &mut stream,
-                    cors_origin,
-                    503,
-                    "Service Unavailable",
-                    &message,
-                ),
-                Ok(Err(CaptureError::Failed(message))) => respond_text(
-                    &mut stream,
-                    cors_origin,
-                    500,
-                    "Internal Server Error",
-                    &message,
-                ),
-                Err(mpsc::RecvTimeoutError::Timeout) => respond_text(
-                    &mut stream,
-                    cors_origin,
-                    503,
-                    "Service Unavailable",
-                    &format!(
-                        "runtime rendered no frame to capture within {} s (is `GET /state`'s \
-                         frame still advancing?)",
-                        CAPTURE_REPLY_TIMEOUT.as_secs()
-                    ),
-                ),
-                Err(mpsc::RecvTimeoutError::Disconnected) => respond_text(
-                    &mut stream,
-                    cors_origin,
-                    500,
-                    "Internal Server Error",
-                    "capture failed",
-                ),
+            };
+            if frame.is_none() {
+                return capture(&mut stream, tx, frame, cors_origin);
             }
+            // The step it waits for may be yet to arrive, so it waits on its
+            // own thread and the accept loop stays free.
+            let tx = tx.clone();
+            let cors_origin = cors_origin.map(str::to_string);
+            let _ = std::thread::Builder::new()
+                .name("functor-debug-capture".to_string())
+                .spawn(move || capture(&mut stream, &tx, frame, cors_origin.as_deref()));
         }
         // A stream outlives its request, so it gets its own thread and the
         // accept loop stays free for `/input`, `/state` and the rest.
@@ -323,6 +319,51 @@ fn handle(mut stream: TcpStream, tx: &mpsc::Sender<DebugRequest>) -> Option<()> 
                     "mirror failed",
                 ),
             }
+        }
+        // Walked here, on this connection's thread, from the frame the mirror
+        // shares: it costs the render loop a pointer.
+        ("GET", "/scene/summary") => {
+            let query = scene_summary::SceneQuery::parse(query);
+            let (query, answer) = match ask(&mut stream, cors_origin, tx, query, |_, answer| DebugRequest::Mirror(answer)) {
+                Ok(asked) => asked,
+                Err(end) => return end,
+            };
+            match answer {
+                Ok(None) => respond_text(&mut stream, cors_origin, 503, "Service Unavailable", "no frame rendered yet"),
+                snapshot => respond_report(
+                    &mut stream,
+                    cors_origin,
+                    snapshot.map(|snapshot| snapshot.map(|snapshot| scene_summary::summarize(&snapshot, query))),
+                ),
+            }
+        }
+        ("GET", "/trace/summary") => {
+            let query = inspector::TraceQuery::parse(query);
+            let (query, answer) = match ask(&mut stream, cors_origin, tx, query, |_, answer| DebugRequest::Trace(answer)) {
+                Ok(asked) => asked,
+                Err(end) => return end,
+            };
+            match answer.map(|doc| inspector::summarize_trace(&doc, &query)) {
+                Ok(Err(error)) => respond_text(&mut stream, cors_origin, 500, "Internal Server Error", &error),
+                summary => respond_report(&mut stream, cors_origin, summary.map(Result::ok)),
+            }
+        }
+        ("GET", "/physics") => {
+            let query = physics_summary::PhysicsQuery::parse(query);
+            let request = |query: &physics_summary::PhysicsQuery, answer| DebugRequest::Physics(query.clone(), answer);
+            match ask(&mut stream, cors_origin, tx, query, request) {
+                Ok((_, answer)) => respond_report(&mut stream, cors_origin, answer),
+                Err(end) => return end,
+            }
+        }
+        ("GET", "/ui") => {
+            let query = ui_controls::UiQuery::parse(query);
+            let (query, answer) = match ask(&mut stream, cors_origin, tx, query, |_, answer| DebugRequest::Ui(answer)) {
+                Ok(asked) => asked,
+                Err(end) => return end,
+            };
+            let controls = answer.map(|trees| ui_controls::list(&trees, query));
+            respond_report(&mut stream, cors_origin, controls);
         }
         ("GET", "/scene") | ("GET", "/trace") => {
             let (resp_tx, resp_rx) = mpsc::channel();
@@ -1284,6 +1325,77 @@ fn upload_part(
     Ok(slot.take().map(|upload| upload.bytes))
 }
 
+/// Answer `POST /capture`, waiting for the picture of game `frame` or later
+/// when one is given. `None` as for [`handle`].
+fn capture(
+    stream: &mut TcpStream,
+    tx: &mpsc::Sender<DebugRequest>,
+    frame: Option<u64>,
+    cors_origin: Option<&str>,
+) -> Option<()> {
+    let until = Instant::now() + CAPTURE_REPLY_TIMEOUT;
+    let mut retried = None;
+    let answer = loop {
+        let (resp_tx, resp_rx) = mpsc::channel();
+        if tx.send(DebugRequest::Capture(frame, resp_tx)).is_err() {
+            return runtime_gone(stream, cors_origin);
+        }
+        match resp_rx.recv_timeout(until.saturating_duration_since(Instant::now())) {
+            // A capture naming no frame holds the accept loop: it never retries.
+            Ok(Err(error @ (CaptureError::NotYet(_) | CaptureError::Busy)))
+                if frame.is_some() && Instant::now() < until =>
+            {
+                retried = Some(error);
+                std::thread::sleep(CAPTURE_RETRY);
+            }
+            // The last ask ran out of time: why the one before it was refused.
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                break retried.map_or(Err(mpsc::RecvTimeoutError::Timeout), |error| Ok(Err(error)))
+            }
+            answer => break answer,
+        }
+    };
+    let (code, reason, message) = match answer {
+        Ok(Ok(captured)) => {
+            let mut headers = header_line(FRAME_HEADER, &captured.frame.to_string());
+            if let Some(error) = captured.step_error {
+                headers += &header_line(STEP_ERROR_HEADER, &error.to_string());
+            }
+            respond_with(stream, cors_origin, 200, "OK", "image/png", &headers, &captured.png);
+            return Some(());
+        }
+        Ok(Err(CaptureError::Unavailable(message))) => (503, "Service Unavailable", message),
+        Ok(Err(CaptureError::Failed(message))) => (500, "Internal Server Error", message),
+        Ok(Err(CaptureError::Busy)) => {
+            (503, "Service Unavailable", "another capture is still being taken".to_string())
+        }
+        Ok(Err(CaptureError::NotYet(shown))) => (
+            504,
+            "Gateway Timeout",
+            format!(
+                "no picture of game frame {} within {} s; the last one seen shows frame {shown}: \
+                 step or resume the clock to reach it (`GET /state`: frame, pending_steps, clock.paused)",
+                frame.unwrap_or_default(),
+                CAPTURE_REPLY_TIMEOUT.as_secs()
+            ),
+        ),
+        Err(mpsc::RecvTimeoutError::Timeout) => (
+            503,
+            "Service Unavailable",
+            format!(
+                "runtime rendered no frame to capture within {} s (is `GET /state`'s \
+                 frame still advancing?)",
+                CAPTURE_REPLY_TIMEOUT.as_secs()
+            ),
+        ),
+        Err(mpsc::RecvTimeoutError::Disconnected) => {
+            (500, "Internal Server Error", "capture failed".to_string())
+        }
+    };
+    respond_text(stream, cors_origin, code, reason, &message);
+    Some(())
+}
+
 /// `key=N` from a query (`None` when absent): `GET /frames`' `last`,
 /// `GET /input-log`'s `from`, `GET /state`'s `model`.
 fn query_number<T: std::str::FromStr>(query: &str, key: &str) -> Result<Option<T>, String> {
@@ -2031,8 +2143,8 @@ Content-Length: {}\r\n\r\n{body}",
             let (tx, rx) = mpsc::channel();
             let server = std::thread::spawn(move || handle(listener.accept().unwrap().0, &tx));
             match rx.recv().unwrap() {
-                DebugRequest::Capture(response) => {
-                    let captured = Captured { png: png.clone(), step_error: None };
+                DebugRequest::Capture(_, response) => {
+                    let captured = Captured { png: png.clone(), frame: 0, step_error: None };
                     response.send(Ok(captured)).unwrap_or_else(|_| panic!("the reply is wanted"))
                 }
                 _ => panic!("expected capture request"),
@@ -2055,7 +2167,7 @@ Content-Length: {}\r\n\r\n{body}",
         let client = connect(&listener, request.into());
         let (tx, rx) = mpsc::channel();
         let server = std::thread::spawn(move || handle(listener.accept().unwrap().0, &tx));
-        let DebugRequest::Capture(response) = rx.recv().unwrap() else {
+        let DebugRequest::Capture(None, response) = rx.recv().unwrap() else {
             panic!("expected capture request")
         };
         let step_error = Some(crate::step_errors::StepError {
@@ -2065,7 +2177,7 @@ Content-Length: {}\r\n\r\n{body}",
             frame: 4,
             count: 1,
         });
-        let _ = response.send(Ok(Captured { png: b"png".to_vec(), step_error }));
+        let _ = response.send(Ok(Captured { png: b"png".to_vec(), frame: 4, step_error }));
         server.join().unwrap();
         let response = client.join().unwrap();
         assert!(response.starts_with("HTTP/1.1 200 OK\r\n"), "{response}");
@@ -2073,7 +2185,120 @@ Content-Length: {}\r\n\r\n{body}",
             response.contains("\r\nx-functor-step-error: draw at game.fun:3:7: no ?door?  Evil: 1\r\n"),
             "{response}"
         );
+        assert!(response.contains("\r\nx-functor-frame: 4\r\n"), "{response}");
         assert!(response.ends_with("\r\n\r\npng"), "{response}");
+    }
+
+    /// `?frame=N` keeps asking until the picture shows N, and the accept loop
+    /// serves the step it waits for meanwhile.
+    #[test]
+    fn a_capture_waits_for_its_frame_while_other_requests_are_served() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let rx = spawn_listener(listener.try_clone().unwrap()).unwrap();
+        let send = |request: &str| connect(&listener, request.into());
+        let captured = send("POST /capture?frame=3 HTTP/1.1\r\nContent-Length: 0\r\n\r\n");
+        // Refused once each way before the step it waits for is even sent.
+        let mut refusals = vec![CaptureError::Busy, CaptureError::NotYet(2)];
+        let mut shown = 2;
+        let mut stepped = None;
+        loop {
+            match rx.recv_timeout(Duration::from_secs(5)).unwrap() {
+                DebugRequest::Capture(Some(3), response) if shown < 3 => {
+                    let refusal = refusals.pop().unwrap_or(CaptureError::NotYet(shown));
+                    let _ = response.send(Err(refusal));
+                    if !refusals.is_empty() {
+                        continue;
+                    }
+                    let step = r#"{"type":"advance","dts":0.016}"#;
+                    stepped.get_or_insert_with(|| {
+                        send(&format!(
+                            "POST /time HTTP/1.1\r\nContent-Length: {}\r\n\r\n{step}",
+                            step.len()
+                        ))
+                    });
+                }
+                DebugRequest::Capture(Some(3), response) => {
+                    let _ = response.send(Ok(Captured { png: b"png".to_vec(), frame: shown, step_error: None }));
+                    break;
+                }
+                DebugRequest::Time(_, response) => {
+                    shown += 1;
+                    response.send(Ok(())).unwrap();
+                }
+                _ => panic!("unexpected request"),
+            }
+        }
+        assert!(stepped.unwrap().join().unwrap().starts_with("HTTP/1.1 200"));
+        let captured = captured.join().unwrap();
+        assert!(captured.contains("\r\nx-functor-frame: 3\r\n"), "{captured}");
+    }
+
+    /// A scene summary answers from the frame the mirror shares, never asking
+    /// the render loop to serialize the scene. A bad query asks it nothing.
+    #[test]
+    fn summaries_are_bounded_and_the_whole_documents_stay() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let rx = spawn_listener(listener.try_clone().unwrap()).unwrap();
+        let get = |path: &str| connect(&listener, format!("GET {path} HTTP/1.1\r\n\r\n"));
+        let answer = |request: DebugRequest| match request {
+            DebugRequest::Mirror(response) => {
+                let scene = std::sync::Arc::new(crate::Frame::new(crate::Camera::default(), crate::Scene3D::cube()));
+                let _ = response.send(Some(debug_protocol::MirrorSnapshot { rendered_frames: 3, tts: 0.0, view: None, scene }));
+            }
+            DebugRequest::Scene(response) => response.send("WHOLE".into()).unwrap(),
+            DebugRequest::Trace(response) => response
+                .send(r#"{"paused":true,"frame":1,"tts":0.5,"invocations":[{"entry":"draw"}],"coverage":{}}"#.into())
+                .unwrap(),
+            DebugRequest::Physics(query, response) => {
+                response.send(physics_summary::of_game(&query)).unwrap();
+            }
+            DebugRequest::Ui(response) => {
+                let ui = crate::ui::View::Button { slot: 0, label: "Go".into() };
+                response.send(ui_controls::UiTrees { ui, open_ui: vec![true], ..Default::default() }).unwrap();
+            }
+            _ => panic!("unexpected request"),
+        };
+        for (path, expected) in [
+            ("/ui?kind=button", r#"[{"event":"ui_event","slot":0,"kind":"button","label":"Go","enabled":true}]"#),
+            ("/physics?tag=ball", r#"{"bodies":{"total":0,"truncated":false,"items":[]},"contacts":{"total":0,"#),
+            ("/physics?id=ball", "unknown key `id`"),
+            ("/ui?kinds=button", "unknown key `kinds`"),
+            ("/scene/summary?limit=1", "\"nodes\":{\"total\":1,\"truncated\":false,\"items\":[{\"path\":\"scene\""),
+            ("/scene/summary?limit=0", "HTTP/1.1 400"),
+            ("/scene/summary?depth=2", "unknown key `depth`"),
+            ("/scene", "WHOLE"),
+            ("/trace/summary?entry=tick", r#"{"paused":true,"frame":1,"tts":0.5,"invocations":{"total":0,"#),
+            ("/trace/summary?field=result", "unknown key `field`"),
+            ("/trace", r#""coverage""#),
+        ] {
+            let client = get(path);
+            let refused = expected.contains("400") || expected.contains("unknown");
+            if !refused {
+                answer(rx.recv().unwrap());
+            }
+            let response = client.join().unwrap();
+            assert!(response.contains(expected), "{path}: {response}");
+            assert_eq!(response.starts_with("HTTP/1.1 400"), refused, "{path}");
+        }
+    }
+
+    /// A frame that never comes answers within the bound, saying what is shown.
+    #[test]
+    fn a_capture_of_a_frame_that_never_comes_times_out() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let client = connect(
+            &listener,
+            "POST /capture?frame=9 HTTP/1.1\r\nContent-Length: 0\r\n\r\n".into(),
+        );
+        let rx = spawn_listener(listener).unwrap();
+        let started = Instant::now();
+        while let Ok(DebugRequest::Capture(_, response)) = rx.recv_timeout(Duration::from_secs(1)) {
+            let _ = response.send(Err(CaptureError::NotYet(2)));
+            assert!(started.elapsed() < CAPTURE_REPLY_TIMEOUT + Duration::from_secs(2), "still asking");
+        }
+        let response = client.join().unwrap();
+        assert!(response.starts_with("HTTP/1.1 504 "), "{response}");
+        assert!(response.contains("no picture of game frame 9 within 8 s; the last one seen shows frame 2"), "{response}");
     }
 
     /// A clock command the runtime cannot honor must be a LOUD 409, not a `200

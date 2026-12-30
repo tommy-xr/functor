@@ -356,7 +356,7 @@ const LIGHTING_GLSL_TEMPLATE: &str = r#"
         // kept separate so specular highlights stay the light's color, not
         // tinted by albedo (the caller multiplies only diffuse by albedo).
         void accumulateLights(vec3 n, highp vec3 worldPos, out vec3 diffuseLight, out vec3 specularLight) {
-            vec3 viewDir = normalize(viewPos - worldPos);
+            vec3 viewDir = normalize(functorEye(viewPos) - worldPos);
             diffuseLight = vec3(0.0);
             specularLight = vec3(0.0);
 

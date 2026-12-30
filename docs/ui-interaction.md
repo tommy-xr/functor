@@ -97,7 +97,8 @@ game's perspective this is fully Elm-controlled.
   whole session. A `"cursor":"visible"` project instead keeps absolute
   motion/buttons live for pointer-led gameplay; a primary click the previous UI
   pass wanted remains owned by the widget, while right/middle clicks and wheel
-  input remain game-owned over overlays on both native and web. Keyboard: when
+  input remain game-owned over overlays on both native and web. On the web a
+  tap has no previous pass to go by, so the widget and the game both hear it. Keyboard: when
   egui wants keyboard (a text field is focused), key events are suppressed from
   the game's `input` hook.
   The timeline's universal **Debug camera** adds one more shell-owned state

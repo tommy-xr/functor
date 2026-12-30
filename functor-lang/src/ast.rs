@@ -568,3 +568,13 @@ pub enum LogicalOp {
     And,
     Or,
 }
+
+impl LogicalOp {
+    /// The operator's source spelling, for diagnostics.
+    pub fn symbol(self) -> &'static str {
+        match self {
+            LogicalOp::And => "&&",
+            LogicalOp::Or => "||",
+        }
+    }
+}

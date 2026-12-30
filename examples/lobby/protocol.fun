@@ -7,15 +7,18 @@
 //                           connection delists the server)
 //   client     <-> master:  ListServers / Servers (discovery)
 //   client     <-> server:  Join / Welcome (the "game")
+//
+// A client's request carries its attempt number (retry.fun) and the reply
+// repeats it, so the client can tell a late reply from the one it waits for.
 
 type ServerInfo = { name: string, addr: string }
 
 type Wire =
   | Register(name: string, addr: string)
-  | ListServers
-  | Servers(servers: List<ServerInfo>)
-  | Join(who: string)
-  | Welcome(motd: string)
+  | ListServers(attempt: float)
+  | Servers(attempt: float, servers: List<ServerInfo>)
+  | Join(attempt: float, who: string)
+  | Welcome(attempt: float, motd: string)
 
 let masterBind = "127.0.0.1:9200"
 let masterUrl = "ws://127.0.0.1:9200/lobby"

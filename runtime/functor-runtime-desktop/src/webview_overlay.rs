@@ -76,6 +76,7 @@ use blitz_traits::events::{
 };
 use blitz_traits::shell::{ColorScheme, Viewport};
 use functor_runtime_common::ui::{PointerState, UiEvent, UiEventKind};
+use functor_runtime_common::webview::is_form_control;
 use glow::HasContext;
 use markup5ever::LocalName;
 
@@ -180,6 +181,11 @@ impl EventHandler for &mut EventCollector {
         _state: &mut EventState,
     ) {
         let doc = doc.inner();
+        // As in a browser, a click on a disabled control reaches nothing, not
+        // even the elements around it. Blitz still reports it here.
+        if matches!(event.data, DomEventData::Click(_)) && chain.iter().any(|&id| is_disabled(&doc, id)) {
+            return;
+        }
         let slot_on_chain = |attr: &str| {
             chain.iter().find_map(|&node_id| {
                 doc.get_node(node_id)?
@@ -647,7 +653,7 @@ impl WorkerState {
                 // latch) after the first character. Remember the focused
                 // element's handler slot — the stable identity across
                 // rebuilds — and re-focus the matching node below.
-                let focused_slot = self.doc.as_ref().and_then(focused_input_slot);
+                let focused = self.doc.as_ref().and_then(focused_input);
                 let viewport =
                     Viewport::new(self.view_w, self.view_h, scale, ColorScheme::Dark);
                 let mut doc = HtmlDocument::from_html(
@@ -687,8 +693,12 @@ impl WorkerState {
                 // its `data-fn-input` slot), caret at the end — the
                 // documented controlled-input semantics ("an update that
                 // transforms the text resets the cursor to the end"). A
-                // vanished slot (the input left the tree) just drops focus.
-                if let Some(id) = focused_slot.and_then(|slot| find_input_by_slot(&doc, slot)) {
+                // vanished slot (the input left the tree) or a disabled input
+                // just drops focus.
+                let refocus = focused
+                    .and_then(|(slot, nth)| inputs_with_slot(&doc, slot).get(nth).copied())
+                    .filter(|&id| !is_disabled(&doc, id));
+                if let Some(id) = refocus {
                     doc.set_focus_to(id);
                     let mut sink = EventCollector { events: Vec::new() };
                     let mut driver = EventDriver::new(&mut doc as &mut dyn Document, &mut sink);
@@ -977,39 +987,47 @@ fn focused_editable(doc: &BaseDocument) -> bool {
         .is_some_and(|el| el.text_input_data().is_some())
 }
 
-/// The `data-fn-input` slot of the focused element — the stable identity
-/// used to restore focus across document rebuilds. Walks up the parent
+/// The `data-fn-input` slot of the focused element, and which of the inputs
+/// sharing that slot it is — the stable identity used to restore focus across
+/// document rebuilds. Walks up the parent
 /// chain defensively: blitz focuses the pointer hit-test's node, which can
 /// be a descendant of the slot-stamped `<input>` rather than the element
 /// itself.
-fn focused_input_slot(doc: &BaseDocument) -> Option<u32> {
+fn focused_input(doc: &BaseDocument) -> Option<(u32, usize)> {
     let input = LocalName::from("data-fn-input");
     let mut current = doc.get_focussed_node_id();
     while let Some(id) = current {
         let node = doc.get_node(id)?;
         if let Some(slot) = node.attr(input.clone()).and_then(|v| v.parse::<u32>().ok()) {
-            return Some(slot);
+            return Some((slot, inputs_with_slot(doc, slot).iter().position(|&input| input == id)?));
         }
         current = node.parent;
     }
     None
 }
 
-/// Find the element carrying `data-fn-input="slot"` — the re-focus target
-/// after a rebuild ([`focused_input_slot`]'s inverse).
-fn find_input_by_slot(doc: &BaseDocument, slot: u32) -> Option<usize> {
+fn is_disabled(doc: &BaseDocument, node_id: usize) -> bool {
+    doc.get_node(node_id).and_then(|node| node.element_data()).is_some_and(|el| {
+        is_form_control(&el.name.local) && el.has_attr(LocalName::from("disabled"))
+    })
+}
+
+/// The elements carrying `data-fn-input="slot"`, in document order: more than
+/// one when they share an `Attr.onInput` value.
+fn inputs_with_slot(doc: &BaseDocument, slot: u32) -> Vec<usize> {
     let input = LocalName::from("data-fn-input");
+    let mut found = Vec::new();
     let mut stack = vec![doc.root_node().id];
     while let Some(id) = stack.pop() {
         let Some(node) = doc.get_node(id) else {
             continue;
         };
         if node.attr(input.clone()).and_then(|v| v.parse::<u32>().ok()) == Some(slot) {
-            return Some(id);
+            found.push(id);
         }
-        stack.extend(node.children.iter().copied());
+        stack.extend(node.children.iter().rev().copied());
     }
-    None
+    found
 }
 
 /// Whether `node_id` or any ancestor carries a webview handler attribute —
@@ -1202,6 +1220,92 @@ mod tests {
             .run_cycle(vec![input(None, hover(50.0, 15.0, false), vec![WebviewKey::Char('!')])])
             .expect("post-rebuild typing reports");
         assert_eq!(text_changes(&out), vec!["hi!"]);
+    }
+
+    /// What a browser does: a click on a disabled control, or on anything in
+    /// it, reaches nothing, not even the elements around it.
+    #[test]
+    fn a_disabled_control_takes_no_click_focus_or_typing() {
+        use functor_runtime_common::webview::HtmlNode;
+        let el = |tag: &str, top: Option<u32>, disabled: bool, slots: [Option<u32>; 2], children| {
+            let mut attrs = vec![];
+            if let Some(top) = top {
+                let style = format!("position:absolute;left:0;top:{top}px;width:200px;height:30px;padding:0");
+                attrs.push(("style".to_string(), style));
+            }
+            if disabled {
+                attrs.push(("disabled".to_string(), String::new()));
+            }
+            HtmlNode::Element { tag: tag.into(), attrs, click_slot: slots[0], input_slot: slots[1], children }
+        };
+        let page = |locked: bool| {
+            let inside = el("div", Some(0), false, [Some(2), None], vec![]);
+            el("div", Some(0), false, [Some(0), None], vec![
+                el("button", Some(0), locked, [Some(1), None], vec![]),
+                el("button", Some(40), locked, [None; 2], vec![inside]),
+                el("input", Some(80), locked, [None, Some(3)], vec![]),
+                el("fieldset", None, locked, [None; 2], vec![
+                    el("button", Some(120), false, [Some(4), None], vec![]),
+                    el("div", Some(160), false, [Some(5), None], vec![]),
+                    el("input", Some(200), false, [None, Some(6)], vec![]),
+                ]),
+            ])
+            .to_blitz_html()
+        };
+        // The slots clicked at each row, then for typing at each input whether
+        // the webview takes the keys, and the slots edited.
+        let click_all = |state: &mut WorkerState, html: &str| {
+            state.run_cycle(vec![input(Some(html), PointerState::default(), vec![])]);
+            let mut clicked = vec![];
+            let slots = |out: Option<&WorkerOutput>| -> Vec<u32> {
+                out.map_or(vec![], |out| out.events.iter().map(|event| event.slot).collect())
+            };
+            let mut typed = vec![];
+            for y in [15.0, 55.0, 135.0, 175.0, 95.0, 215.0] {
+                let edges = [true, false].map(|down| input(None, hover(50.0, y, down), vec![]));
+                clicked.push(slots(state.run_cycle(edges.into()).as_ref()));
+                if y == 95.0 || y == 215.0 {
+                    let key = input(None, hover(50.0, y, false), vec![WebviewKey::Char('h')]);
+                    let edited = slots(state.run_cycle(vec![key]).as_ref());
+                    typed.push((state.doc.as_ref().is_some_and(focused_editable), edited));
+                }
+            }
+            (clicked, typed)
+        };
+        let mut state = WorkerState::new();
+        let (clicked, typed) = click_all(&mut state, &page(false));
+        assert_eq!((clicked, typed), (
+            vec![vec![1], vec![2], vec![4], vec![5], vec![0], vec![0]],
+            vec![(true, vec![3]), (true, vec![6])],
+        ));
+        // The field was focused: disabling it takes the keyboard away.
+        let out = state.run_cycle(vec![input(Some(&page(true)), PointerState::default(), vec![])]).unwrap();
+        assert!(!out.wants_keyboard);
+        let (clicked, typed) = click_all(&mut state, &page(true));
+        assert_eq!((clicked, typed), (
+            vec![vec![], vec![], vec![], vec![5], vec![], vec![]],
+            vec![(false, vec![]), (false, vec![])],
+        ));
+    }
+
+    /// Two inputs with one `Attr.onInput` value: focus stays on the one it was
+    /// on, or goes when that one is disabled.
+    #[test]
+    fn focus_stays_with_its_own_input_when_two_share_a_slot() {
+        let page = |off: [&str; 2]| {
+            let [a, b] = off.map(|off| format!("<input value=\"\" data-fn-input=\"0\" {off}>"));
+            format!("<style>html,body{{margin:0}}input{{display:block;width:200px;height:30px;padding:0;border:0}}</style>{a}{b}")
+        };
+        for (y, on, off) in [(15.0, ["", "disabled"], ["disabled", ""]), (45.0, ["disabled", ""], ["", "disabled"])] {
+            let mut state = WorkerState::new();
+            let show = |state: &mut WorkerState, html: String| {
+                state.run_cycle(vec![input(Some(&html), PointerState::default(), vec![])]).unwrap().wants_keyboard
+            };
+            show(&mut state, page(["", ""]));
+            state.run_cycle([true, false].map(|down| input(None, hover(50.0, y, down), vec![])).into());
+            assert!(show(&mut state, page(on)), "the other one is disabled");
+            assert!(!show(&mut state, page(off)), "its own is disabled");
+        }
     }
 
     #[test]

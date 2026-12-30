@@ -26,6 +26,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { chromium, expect } from "@playwright/test";
 import {
+  RELEASE_HINT,
   clock,
   difference,
   FUNCTOR,
@@ -490,7 +491,7 @@ async function versions(page, app, url) {
   await page.waitForTimeout(150);
   await page.keyboard.down("ArrowUp");
   await page.waitForTimeout(200);
-  await expect(view.getByRole("status")).toHaveText(/Esc to release/);
+  await expect(view.getByRole("status")).toHaveText(RELEASE_HINT);
   await shot(page, "versions-playing-1440");
   await page.keyboard.press("Meta+Escape");
   await controls.getByRole("button", { name: "Pause both" }).click();

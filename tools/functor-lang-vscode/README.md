@@ -6,6 +6,11 @@ Language support for `.fun` source files and `.funi` interface files
 - **Syntax highlighting** — TextMate grammar (`syntaxes/functor-lang.tmLanguage.json`).
 - **Diagnostics** — parse/lower errors as you type, via the `functor-lang-lsp` language
   server (`tools/functor-lang-lsp` in this repo) speaking LSP over stdio.
+- **Host reads** — a `!` hint after each call that reads project files, live
+  physics or UI slots, directly or through the function it calls
+  (`Physics.position!(tag)`); hover it for the class and the path to the read.
+  It can miss a read reached through a function the analysis can't name.
+  `editor.inlayHints.enabled` turns it off with the other hints.
 - **Live preview** — the **"Functor: Open Live Preview"** command (docs/functor-lang.md D4)
   serves the active file's project with `functor run wasm` in a webview panel
   beside the editor, and hot-reloads it from the **live buffer** (unsaved

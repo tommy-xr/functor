@@ -220,12 +220,14 @@ New and already-queued mutations on a closing id reject without runtime I/O.
 | Tool | What it does |
 | --- | --- |
 | `get_state` | `frame`, `tts`, `pending_steps`, `model_revision`, `pending_net`, viewports, sampled `input`, and the model — the structured JSON view (the default read; `model_debug` is the Debug text). `invariant` (`{frame, recorded, message, gif?}`) is the latest settled failure of the game's `invariant` and the frame it was observed in; it paused the clock (`clock.paused_by: "invariant"`) unless the clock was already pinned. A desktop game with a window (`hidden` counts) writes a GIF of the steps up to it, and `gif` is its path once written. See [`/state`](debug-runtime.md) for when it is kept, cleared or dropped. |
-| `get_scene` | The camera, scene graph, and lights `draw` produced. Pure data, so it works headlessly. |
-| `get_trace` | The paused inspector trace: every entry point's binder and variable values for the last real frame. Pause first. |
+| `get_scene` | The camera, scene graph, and lights `draw` produced. Pure data, so it works headlessly. `summary: true`, or `kinds` or `limit`, answers node counts and a bounded list of nodes instead ([shape](debug-runtime.md#bounded-reads-protocol-v71)). |
+| `get_ui` | The controls the game shows, in its `ui` and its `webview`: kind, label, whether each is enabled, and the `event` and `slot` that use it with `send_input` ([shape](debug-runtime.md#get-ui-protocol-v72)). Works headlessly. `kinds` and `limit` narrow it. |
+| `get_physics` | The physics bodies by the game's tags — kind, pose, velocity, asleep, grounded — and the pairs touching now, one of each dynamic ([shape](debug-runtime.md#get-physics-protocol-v73)). `tags` and `limit` narrow both. |
+| `get_trace` | The paused inspector trace: every entry point's binder and variable values for the last real frame. Pause first. `summary: true`, or `entries`, `fields` or `limit`, answers a bounded list of the calls instead. |
 | `get_frames` | The last `last` frames' stage times (µs) and counters (`GET /frames`), plus p50/p99/max per stage. |
 | `get_spikes` | Frames over the spike threshold, each naming the stage that dominated, with up to 4 frames either side (`GET /spikes`). |
 | `profile_functions` | Time per `.fun` function over the next `frames` (default 120), the most time in the function alone first (`POST /profile`). Not while paused. |
-| `capture_frame` | A PNG of the next rendered frame, returned as an MCP image block, plus the error as text while the game is failing. |
+| `capture_frame` | A PNG of the next rendered frame, returned as an MCP image block, then text `{frame, label?}`: the game frame shown and your name for it. `frame` waits for that game frame or later (the `frame` `step` returned; fails after 8 seconds without it; calls on a session run one at a time, so `step` first); `label` is kept to letters, digits, `.`, `_` and `-`, at most 64. Plus the error as text while the game is failing. |
 | `capture_failure` | How the game's `invariant` failed, for a runtime that wrote no `invariant.gif` (a Quest, an older one) or to include `ui` and `webview` overlays: writes `invariant-<frame>.gif`, the last 120 recorded steps (two seconds at 60 Hz) up to the failure, held and outlined in red, and `invariant-<frame>.png`, the failing frame at full size. Returns `{gif, png, frame, message}` with absolute paths, and the PNG as an image block; `step_error` names the first frame shown in which the game was failing, whose picture may be stale. `dir` defaults to one under the system temp directory. It redraws the recording through `POST /seek`, so nothing is simulated or branched, and leaves the session paused on the frame it showed, without any input sent since that frame. A failure no recorded step holds (`recorded: false`: input while paused, or a failing `init`) is refused before anything changes; `capture_frame` shows it while it is on screen. |
 | `wire_log` | Every packet the coordinator routed for a session group, as data: `{seq, frame, at_ms, from, to, conn, kind, size, payload_text}`, with `since` / `limit` / `link` / `direction` filters. Group sessions only. |
 
@@ -429,7 +431,8 @@ in [the code-runner note](mcp-unsafe-sdk-code.md).
 
 - **`hidden`** (default) creates a real GL context in a window that is never
   shown and never takes focus. Rendering happens, so **`capture_frame` returns
-  pixels**. Needs a display/GPU.
+  pixels**. Needs a display/GPU. Audio is silent, but one-shots count as played and
+  `Effect.playThen` completes on time.
 - **`headless`** creates no GL context at all — no display, no GPU, ideal for CI
   or a remote box. `get_state`, `get_scene`, `send_input`, and `step` all work
   (the game's `draw` is pure data), but there is nothing to read back:

@@ -1,4 +1,14 @@
 //! RGB colors shared by rendering, lighting, fog, and UI APIs.
+//!
+//! Combinators take the color LAST, like `Vec3`'s:
+//!
+//! ```
+//! let dusk = day |> Color.lerp(night, 0.5) |> Color.scale(0.8)
+//! ```
+//!
+//! Channels are never clamped, so a glow keeps its brightness through
+//! `Color.scale` and `Color.lerp`. They are 32-bit floats; `scale` and `lerp`
+//! refuse a result outside that range.
 
 /// An opaque RGB color.
 ///
@@ -7,3 +17,25 @@ type t = host
 
 /// Construct a color from red, green, and blue channels.
 let rgb : (float, float, float) => t
+
+/// The red channel.
+///
+/// Channels are stored as 32-bit floats, so a value that is not exactly
+/// representable comes back rounded. Compare with a tolerance, not `==`.
+let r : (t) => float
+
+/// The green channel. Rounded to 32-bit like `Color.r`.
+let g : (t) => float
+
+/// The blue channel. Rounded to 32-bit like `Color.r`.
+let b : (t) => float
+
+/// Multiply every channel by a number: `glow |> Color.scale(0.5)` is half as
+/// bright, and `Color.scale(3.0)` takes an emissive color past `1`.
+let scale : (float, t) => t
+
+/// Blend two colors. `Color.lerp(target, t, from)` moves `from` toward
+/// `target` by fraction `t`, so `day |> Color.lerp(night, 0.5)` is halfway.
+/// `t` is NOT clamped: values outside `0..1` extrapolate, and can take a
+/// channel below `0`.
+let lerp : (t, float, t) => t

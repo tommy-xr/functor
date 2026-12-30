@@ -20,6 +20,7 @@ use functor_lang::project::SourceMap;
 use functor_lang::value::Value;
 use functor_lang::{Session, Span};
 
+use crate::bounded_read::{bounded_text, DetailBudget, Page, PageBuilder, ReadQuery};
 use crate::functor_lang_prelude::FunctorHost;
 use crate::functor_lang_producer::{JournalEntry, Provenance};
 
@@ -420,6 +421,143 @@ fn runnable_json(runnable: &[usize], sources: &[InspectorSource]) -> serde_json:
     serde_json::json!(per_file)
 }
 
+/// `GET /trace/summary`: which entry points the paused frame ran and what
+/// each returned.
+#[derive(Clone, Debug, PartialEq, serde::Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct TraceSummary {
+    /// `false` while the game runs, when there are no invocations.
+    pub paused: bool,
+    /// As the whole trace numbers it: from 0, so one less than `/state`'s
+    /// once a step has run.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub frame: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub tts: Option<f64>,
+    /// In the order they ran, `draw` last.
+    pub invocations: Page<TraceInvocationSummary>,
+}
+
+#[derive(Clone, Debug, PartialEq, serde::Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct TraceInvocationSummary {
+    pub entry: String,
+    /// Which of the frame's `count` calls of `entry` this is, from 0.
+    pub index: u64,
+    pub count: u64,
+    /// What caused the call. It, names and previews are cut at 200 characters,
+    /// with `…`.
+    pub provenance: String,
+    pub result_preview: String,
+    /// The returned value as structure, with `fields=result`; `{"$truncated":
+    /// why}` in place of one over 64 KiB, or past the page's 256 KiB of detail
+    /// or the whole trace's budget.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub result: Option<serde_json::Value>,
+    /// The values its binders and variables had, with `fields=bindings`: at most
+    /// 64 KiB. Also `truncated` when the recorder stopped at its own cap, and
+    /// then `total` and the counts are of what it recorded.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub bindings: Option<Page<TraceBindingSummary>>,
+}
+
+#[derive(Clone, Debug, PartialEq, serde::Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct TraceBindingSummary {
+    pub name: String,
+    pub file: String,
+    pub start: u64,
+    pub site: String,
+    /// Times this site was reached; `preview` is the last value.
+    pub count: u64,
+    pub preview: String,
+}
+
+/// `limit=`, `entry=tick,update`, `fields=result,bindings`.
+pub struct TraceQuery {
+    entries: Option<Vec<String>>,
+    fields: Vec<String>,
+    limit: usize,
+}
+
+impl TraceQuery {
+    pub fn parse(query: &str) -> Result<Self, String> {
+        let query = ReadQuery::parse(query, &["entry", "fields"])?;
+        Ok(TraceQuery {
+            entries: query.names("entry", &[])?,
+            fields: query.names("fields", &["result", "bindings"])?.unwrap_or_default(),
+            limit: query.limit()?,
+        })
+    }
+
+    fn wants(&self, field: &str) -> bool {
+        self.fields.iter().any(|wanted| wanted == field)
+    }
+}
+
+/// Project a whole trace document as `query` asks.
+pub fn summarize_trace(doc: &str, query: &TraceQuery) -> Result<TraceSummary, String> {
+    let limit = query.limit;
+    let doc: serde_json::Value = serde_json::from_str(doc).map_err(|error| format!("trace: {error}"))?;
+    // Names are the game's, and a message can be a whole HTTP body.
+    let text = |value: &serde_json::Value| bounded_text(value.as_str().unwrap_or_default());
+    let number = |value: &serde_json::Value| value.as_u64().unwrap_or_default();
+    let calls: Vec<_> = doc["invocations"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|call| {
+            query.entries.as_ref().is_none_or(|entries| entries.iter().any(|entry| call["entry"] == entry.as_str()))
+        })
+        .collect();
+    let mut invocations = PageBuilder::new(limit);
+    for call in &calls {
+        invocations.push_with(|| TraceInvocationSummary {
+            entry: text(&call["entry"]),
+            index: number(&call["index"]),
+            count: number(&call["count"]),
+            provenance: text(&call["provenance"]),
+            result_preview: text(&call["result_preview"]),
+            result: None,
+            bindings: None,
+        });
+    }
+    let mut invocations = invocations.finish();
+    let mut detail = DetailBudget::new();
+    // The page is the first of `calls`, so they line up.
+    for (item, call) in invocations.items.iter_mut().zip(&calls) {
+        if query.wants("result") {
+            item.result = Some(detail.field(call["result_json"].clone()));
+        }
+        if query.wants("bindings") {
+            let mut bindings = detail.page(limit, |bindings| {
+                for binding in call["bindings"].as_array().into_iter().flatten() {
+                    bindings.push_with(|| TraceBindingSummary {
+                        name: text(&binding["name"]),
+                        file: text(&binding["file"]),
+                        start: number(&binding["start"]),
+                        site: text(&binding["site"]),
+                        count: number(&binding["count"]),
+                        preview: text(&binding["preview"]),
+                    });
+                }
+            });
+            bindings.truncated |= call["truncated"] == true;
+            item.bindings = Some(bindings);
+        }
+    }
+    Ok(TraceSummary {
+        paused: doc["paused"] == true,
+        frame: doc["frame"].as_u64(),
+        tts: doc["tts"].as_f64(),
+        invocations,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -450,6 +588,70 @@ mod tests {
         let model = session.global("init").expect("init");
         let sources = inspector_sources(&project.sources);
         (session, model, sources)
+    }
+
+    #[test]
+    fn a_trace_summary_is_the_calls_asked_for_and_says_what_it_leaves_out() {
+        let bindings: Vec<_> = (0..5)
+            .map(|i| serde_json::json!({
+                "name": format!("b{i}"), "file": "game.fun", "start": i, "end": i + 1, "value": "LONG",
+                "preview": "p", "kind": "primitive", "site": "binder", "count": 1,
+            }))
+            .collect();
+        let call = |entry: &str, index: u64| {
+            serde_json::json!({
+                "entry": entry, "index": index, "count": 3, "provenance": "tick dt=0.1", "result": "LONG",
+                "result_preview": "{ n: 1 }", "result_json": { "n": 1 }, "bindings": bindings,
+            })
+        };
+        let doc = serde_json::json!({
+            "paused": true, "frame": 4, "tts": 0.5, "coverage": { "game.fun": [] },
+            "invocations": [call("input", 0), call("tick", 0), call("tick", 1), call("tick", 2), call("draw", 0)],
+        })
+        .to_string();
+
+        let summarize_trace = |doc: &str, query| super::summarize_trace(doc, &TraceQuery::parse(query)?);
+        let summary = summarize_trace(&doc, "").unwrap();
+        assert_eq!((summary.paused, summary.frame, summary.invocations.total), (true, Some(4), 5));
+        let json = serde_json::to_string(&summary).unwrap();
+        assert!(!json.contains("LONG") && !json.contains("bindings") && !json.contains("coverage"), "{json}");
+
+        let ticks = summarize_trace(&doc, "entry=tick&limit=2&fields=result,bindings").unwrap().invocations;
+        assert_eq!((ticks.total, ticks.truncated, ticks.items.len()), (3, true, 2));
+        assert_eq!(ticks.items[1].index, 1);
+        assert_eq!(ticks.items[0].result, Some(serde_json::json!({ "n": 1 })));
+        let inner = ticks.items[0].bindings.as_ref().unwrap();
+        assert_eq!((inner.total, inner.truncated, inner.items[1].name.as_str()), (5, true, "b1"));
+
+        // Detail too large to carry never costs the page its calls.
+        let mut huge: serde_json::Value = serde_json::from_str(&doc).unwrap();
+        huge["invocations"][0]["result_json"] = "x".repeat(crate::bounded_read::MAX_PAGE_BYTES).into();
+        huge["invocations"][0]["bindings"] = (0..1000).map(|_| serde_json::json!({ "preview": "y".repeat(500) })).collect();
+        huge["invocations"][1]["truncated"] = true.into();
+        let calls = summarize_trace(&huge.to_string(), "fields=result,bindings&limit=1000").unwrap().invocations;
+        assert_eq!((calls.items.len(), calls.truncated), (5, false));
+        assert_eq!(calls.items[0].result, Some(serde_json::json!({ "$truncated": "over 64 KiB" })));
+        let bindings = |call: usize| calls.items[call].bindings.as_ref().unwrap();
+        assert_eq!((bindings(0).total, bindings(0).truncated), (1000, true));
+        assert!(bindings(0).items[0].preview.ends_with("y…"));
+        assert_eq!((bindings(1).total, bindings(1).truncated), (5, true), "the recorder's own cap shows");
+
+        // Nor do a huge message, or many results that each fit.
+        for call in huge["invocations"].as_array_mut().unwrap() {
+            call["entry"] = "e".repeat(300 * 1024).into();
+            call["provenance"] = "z".repeat(300 * 1024).into();
+            call["result_preview"] = "p".repeat(300 * 1024).into();
+            call["result_json"] = "x".repeat(60 * 1024).into();
+        }
+        let calls = summarize_trace(&huge.to_string(), "fields=result").unwrap().invocations;
+        assert_eq!((calls.items.len(), calls.truncated), (5, false));
+        assert!(calls.items[0].provenance.ends_with("z…") && calls.items[0].result_preview.ends_with("p…"));
+        assert!(calls.items[3].result.as_ref().unwrap().is_string());
+        assert_eq!(calls.items[4].result, Some(serde_json::json!({ "$truncated": "page detail budget" })));
+
+        assert!(summarize_trace(&doc, "fields=values").unwrap_err().contains("result, bindings"));
+        let running = summarize_trace(r#"{"paused":false,"sources":[],"invocations":[]}"#, "").unwrap();
+        assert_eq!((running.paused, running.frame, running.invocations.total), (false, None, 0));
     }
 
     #[test]
