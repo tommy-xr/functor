@@ -11935,7 +11935,7 @@ Vec3.make(x, y, z)"
                    |> Scene.particles({clock}, {motion}, chips)"
             )
         };
-        let particle = eval("let main = () => Instance.at(Vec3.make(0.0, 2.0, 0.0)) |> Particle.thrown(Vec3.make(1.0, 0.0, 0.0), 0deg, 3.0, 5.0) |> Particle.landsAt(0.0)");
+        let particle = eval("let main = () => Instance.at(Vec3.make(0.0, 2.0, 0.0)) |> Particle.thrown(Vec3.make(1.0, 0.0, 0.0), Angle.degrees(0.0), 3.0, 5.0) |> Particle.landsAt(0.0)");
         let info = value_to_json(&particle);
         assert_eq!((info["born"].as_f64(), info["vx"].as_f64()), (Some(3.0), Some(1.0)));
         assert_eq!(info["floor"], 0.0);
