@@ -32,11 +32,14 @@ export const GAME_FUN = path.join(PROJECT_DIR, "game.fun");
 const VSCODE_VERSION = process.env.FUNCTOR_VSCODE_VERSION || "stable";
 
 export const test = base.extend({
-  // The VS Code window as a Playwright Page, workspace = examples/inspector,
+  // The folder VS Code opens; `test.use({ projectDir })` picks another.
+  projectDir: [PROJECT_DIR, { option: true }],
+
+  // The VS Code window as a Playwright Page, workspace = projectDir,
   // with the trace-inject seam armed (FUNCTOR_LANG_TEST_HOOKS + a trace file
   // whose per-file sha256 matches the on-disk game.fun so the LSP hash gate
   // passes).
-  workbox: async ({}, use, testInfo) => {
+  workbox: async ({ projectDir }, use, testInfo) => {
     const vscodePath = await downloadAndUnzipVSCode(VSCODE_VERSION);
     const tmp = mkdtempSync(path.join(os.tmpdir(), "functor-vscode-e2e-"));
 
@@ -68,7 +71,7 @@ export const test = base.extend({
         `--extensionDevelopmentPath=${EXT_DIR}`,
         `--extensions-dir=${path.join(tmp, "extensions")}`,
         `--user-data-dir=${path.join(tmp, "user-data")}`,
-        PROJECT_DIR,
+        projectDir,
       ],
       env: {
         ...process.env,
