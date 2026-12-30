@@ -2104,7 +2104,9 @@ ignored on a non-passthrough frame (`GET /state.xr.depth`).
 whatever that depth finds (`examples/scene-grid`); without `Xr.scene(true)` it
 draws nothing. `frame |> Frame.withRoomOcclusion` makes real surfaces in that
 depth hide the scene behind them over a composited feed (a hand in front of a
-virtual part). `frame |> Frame.withFusedRoom(cell, color)` draws the same grid
+virtual part). `frame |> Frame.withCloseUp(0.01, held)` draws `held` again for
+just the slice nearer than the camera's near plane, so what is held to the eye
+isn't cut open. `frame |> Frame.withFusedRoom(cell, color)` draws the same grid
 on a mesh the runtime fuses from that depth over time (8 cm voxels; it keeps
 surfaces out of view and forgets moved furniture in a second or two;
 `GET /state.xr.mesh`). `Physics.fusedRoom(tag)` (a body for the `physics`
