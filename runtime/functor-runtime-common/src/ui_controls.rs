@@ -211,10 +211,11 @@ fn text_of(node: &HtmlNode) -> String {
     raw_text(node).split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// What a textarea holds: elements in it are their own markup.
+/// What a textarea holds: its contents as HTML, which it shows with the
+/// escapes undone (`<b>A &amp; B</b>` as `<b>A & B</b>`).
 fn typed_text(node: &HtmlNode) -> String {
-    let children = node.shown_children().iter();
-    children.map(|child| if let HtmlNode::Text(text) = child { text.clone() } else { child.to_html() }).collect()
+    let html: String = node.shown_children().iter().map(HtmlNode::to_html).collect();
+    html.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&amp;", "&")
 }
 
 fn raw_text(node: &HtmlNode) -> String {
@@ -282,8 +283,8 @@ mod tests {
             // A void element's children are dropped, so nobody can press this.
             el("img", &[], [Some(3), None], vec![el("button", &[], [Some(9), None], vec![])]),
             el("textarea", &[("title", "notes")], [Some(8), Some(4)], vec![
-                HtmlNode::Text("a  b".into()),
-                el("b", &[], [Some(9), None], vec![]),
+                HtmlNode::Text("a  &lt; b".into()),
+                el("b", &[], [Some(9), None], vec![HtmlNode::Text("A & B".into())]),
             ]),
             // Only a form element is disabled by the attribute, its own or a
             // fieldset's.
@@ -307,7 +308,7 @@ mod tests {
             { "event": "webview_event", "slot": 2, "kind": "text_input", "label": "name", "enabled": true, "text": "a" },
             { "event": "webview_event", "slot": 3, "kind": "button", "enabled": true },
             { "event": "webview_event", "slot": 8, "kind": "button", "label": "notes", "enabled": true },
-            { "event": "webview_event", "slot": 4, "kind": "text_input", "label": "notes", "enabled": true, "text": "a  b<b data-fn-click=\"9\"></b>" },
+            { "event": "webview_event", "slot": 4, "kind": "text_input", "label": "notes", "enabled": true, "text": "a  &lt; b<b data-fn-click=\"9\">A & B</b>" },
             { "event": "webview_event", "slot": 5, "kind": "button", "label": "Reset", "enabled": true },
             { "event": "webview_event", "slot": 10, "kind": "button", "enabled": true },
             { "event": "webview_event", "slot": 6, "kind": "button", "enabled": false },
