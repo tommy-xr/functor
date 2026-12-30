@@ -1504,7 +1504,9 @@ desktop runtime's --headless/--debug-port path"
             };
             // Files the device lacks are asked of this host, if any (before
             // the load reads them).
-            device_files.begin(host.session);
+            if device_files.begin(host.session) {
+                audio.player.evict_all();
+            }
             // The load job evaluates off the frame: the loading screen draws
             // until it lands, and the request is answered then.
             let (done, landed) = mpsc::channel();
@@ -2094,6 +2096,8 @@ pub fn android_main(app: AndroidApp) {
     let mut session_focused = false;
     // The next snapshot's pulses predate a session stop.
     let mut haptics_stale = false;
+    // Frames went by unrendered: the next snapshot's one-shots are old.
+    let mut one_shots_stale = false;
     // The first valid center-eye pose becomes the tracking origin for the
     // authored `Frame.camera`. It survives source reload and session doze so
     // model-driven locomotion and physical room-scale motion remain additive.
@@ -2372,6 +2376,7 @@ pub fn android_main(app: AndroidApp) {
         let tracking_valid = view_state.contains(xr::ViewStateFlags::POSITION_VALID)
             && view_state.contains(xr::ViewStateFlags::ORIENTATION_VALID);
         if !tracking_valid {
+            one_shots_stale = true;
             debug.input.xr = None;
             if let Some(client) = &debug.link {
                 debug.voice.pause(client, Instant::now());
@@ -2535,6 +2540,7 @@ pub fn android_main(app: AndroidApp) {
         }
 
         if !xr_frame_state.should_render {
+            one_shots_stale = true;
             if let Some(pages) = &mut web_pages {
                 pages.pause(true);
             }
@@ -2675,6 +2681,10 @@ pub fn android_main(app: AndroidApp) {
                 live && session_focused && xr_actions.pulse(&session, pulse)
             });
             one_shots = std::mem::take(&mut fresh.audio_commands);
+            // Arrivals during a gap in tracking queue theirs: no burst.
+            if std::mem::take(&mut one_shots_stale) {
+                audio.player.resumed(std::mem::take(&mut one_shots));
+            }
             let foveation = fresh.settings.as_ref().and_then(|settings| settings.xr.foveation);
             if foveation_available && foveation != applied_foveation {
                 apply_foveation(&instance, &session, &eyes, shared.as_ref(), foveation);
@@ -2848,13 +2858,7 @@ images cannot be posed"
             snapshot.audio_scene.as_ref(),
         );
         let eye_camera = |view: &xr::View| {
-            let camera = tracking_reference
-                .map(|reference| {
-                    frame
-                        .camera
-                        .compose_tracked_view(reference, tracking_pose_from_view(view))
-                })
-                .unwrap_or_else(|| frame.camera.clone());
+            let camera = frame.camera.at_head(tracking_reference, Some(tracking_pose_from_view(view)));
             let projection = camera.projection_matrix_from_fov_angles(
                 view.fov.angle_left,
                 view.fov.angle_right,

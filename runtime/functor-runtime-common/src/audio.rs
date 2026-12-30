@@ -415,7 +415,11 @@ pub fn reconcile(live: &HashMap<String, AudioSource>, desired: &AudioScene) -> V
     for src in wanted {
         match live.get(&src.key) {
             None => updates.push(SceneUpdate::Spawn(src.clone())),
-            Some(current) if current.sound != src.sound => {
+            // Gaining or losing a position is another mixdown: a new voice.
+            Some(current)
+                if current.sound != src.sound
+                    || current.position.is_some() != src.position.is_some() =>
+            {
                 updates.push(SceneUpdate::Stop(src.key.clone()));
                 updates.push(SceneUpdate::Spawn(src.clone()));
             }
@@ -610,6 +614,16 @@ mod tests {
                 SceneUpdate::Stop("fountain".into()),
                 SceneUpdate::Spawn(swapped),
             ]
+        );
+    }
+
+    #[test]
+    fn reconcile_restarts_a_voice_that_gains_a_position() {
+        let bed = AudioSource::ambient("wind".into(), "wind.wav".into());
+        let placed = AudioSource { position: Some([1.0, 0.0, 0.0]), ..bed.clone() };
+        assert_eq!(
+            reconcile(&live_of(&[bed]), &AudioScene::new(vec![placed.clone()])),
+            vec![SceneUpdate::Stop("wind".into()), SceneUpdate::Spawn(placed)]
         );
     }
 

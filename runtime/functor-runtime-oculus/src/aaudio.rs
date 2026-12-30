@@ -60,8 +60,16 @@ impl Stream {
         unsafe { ffi::AAudioStream_getChannelCount(self.raw) }.max(1) as usize
     }
 
+    /// Reading and writing are in 16-bit samples: any other stream's buffer
+    /// would be overrun.
+    fn is_16_bit(&self) -> bool {
+        // SAFETY: an open stream.
+        unsafe { ffi::AAudioStream_getFormat(self.raw) == ffi::AAUDIO_FORMAT_PCM_I16 as i32 }
+    }
+
     /// Reads what is waiting into `buffer` without blocking: the frames read.
     pub fn read(&mut self, buffer: &mut [i16]) -> Result<usize, String> {
+        assert!(self.is_16_bit());
         let frames = (buffer.len() / self.channels()) as i32;
         // SAFETY: `buffer` holds `frames` of the stream's channels.
         let read =
@@ -73,6 +81,7 @@ impl Stream {
     /// Writes what the stream has room for from `samples` without
     /// blocking: the frames written.
     pub fn write(&mut self, samples: &[i16]) -> Result<usize, String> {
+        assert!(self.is_16_bit());
         let frames = (samples.len() / self.channels()) as i32;
         // SAFETY: `samples` holds `frames` of the stream's channels.
         let wrote =

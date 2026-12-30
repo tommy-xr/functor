@@ -38,6 +38,8 @@ const QUEUE: usize = 1024;
 const RETRY: Duration = Duration::from_secs(1);
 /// Sample rates a file may claim: a tiny one would resample to gigabytes.
 const RATES: std::ops::RangeInclusive<u32> = 4_000..=384_000;
+/// The longest sound, decoded: 5 minutes of stereo at [`RATE`] is 115 MB.
+const MAX_SECONDS: usize = 300;
 /// Read errors in a row that end a damaged file.
 const MAX_ERRORS: u32 = 3;
 
@@ -112,6 +114,13 @@ impl Sound {
             if *spec.get_or_insert(*decoded.spec()) != *decoded.spec() {
                 return Err("its sample rate or channels change midway".to_string());
             }
+            let rate = decoded.spec().rate;
+            if !RATES.contains(&rate) {
+                return Err(format!("its sample rate is {rate} Hz"));
+            }
+            if samples.len() / decoded.spec().channels.count() > MAX_SECONDS * rate as usize {
+                return Err(format!("it is longer than {MAX_SECONDS} s"));
+            }
             let buffer = buffer.get_or_insert_with(|| {
                 symphonia::core::audio::SampleBuffer::<f32>::new(
                     decoded.capacity() as u64,
@@ -130,9 +139,6 @@ impl Sound {
         let frames = samples.len() / channels.max(1);
         if frames == 0 {
             return Err("no audio".to_string());
-        }
-        if !RATES.contains(&rate) {
-            return Err(format!("its sample rate is {rate} Hz"));
         }
         let kept = channels.min(2);
         // A NaN from a float WAV would reach the output.
@@ -458,6 +464,14 @@ impl Player {
         }
     }
 
+    /// Forget every sound: another project may use the same paths.
+    pub fn evict_all(&mut self) {
+        let paths: Vec<String> = self.sounds.keys().cloned().collect();
+        for path in paths {
+            self.evict_asset(&path);
+        }
+    }
+
     fn play(&mut self, command: AudioCommand) {
         let AudioCommand::PlayOneShot { token, sound, gain, position } = &command;
         if !self.output {
@@ -495,16 +509,11 @@ impl Player {
             match update {
                 // Not yet decoded, it is asked for again next frame.
                 SceneUpdate::Spawn(source) => self.spawn(source),
-                SceneUpdate::Update(source) => match self.voices.get_mut(&source.key) {
-                    Some(voice) if voice.source.position.is_some() == source.position.is_some() => {
-                        voice.source = source
+                SceneUpdate::Update(source) => {
+                    if let Some(voice) = self.voices.get_mut(&source.key) {
+                        voice.source = source;
                     }
-                    // Gaining or losing a position changes the mixdown.
-                    _ => {
-                        self.stop(&source.key);
-                        self.spawn(source);
-                    }
-                },
+                }
                 SceneUpdate::Stop(key) => self.stop(&key),
             }
         }
@@ -903,6 +912,13 @@ mod tests {
         settle(&mut player, Some(&scene));
         let out = render(&mut mixer, 1000);
         assert!(near(out[999][0], 0.2), "{:?}", out[999]);
+    }
+
+    #[test]
+    fn a_sound_past_the_limit_is_refused() {
+        let long = |seconds| Sound::decode("a.wav", wav(&vec![0.1; seconds * 4_000], 1, 4_000));
+        assert!(long(MAX_SECONDS).is_ok());
+        assert_eq!(long(MAX_SECONDS + 5).unwrap_err(), "it is longer than 300 s");
     }
 
     #[test]

@@ -101,6 +101,16 @@ mod tests {
         assert!(wasm[0].contains("`wasm` cannot perform it (2 uses)"), "{wasm:?}");
     }
 
+    #[test]
+    fn a_headset_plays_every_sound() {
+        let sound = "let a = Effect.play(\"a.wav\")\n\
+            let b = Effect.playAt(\"a.wav\", Vec3.make(0.0, 0.0, 0.0))\n\
+            let c = Effect.playThen(\"a.wav\", 1.0)\n\
+            let d = AudioScene.create([])";
+        assert_eq!(messages(sound, Environment::Vr), Vec::<String>::new());
+        assert_eq!(messages(sound, Environment::Wasm).len(), 1, "playThen's message");
+    }
+
     /// A sibling counts only through what the entry uses: `Helper`'s
     /// `Sub.listen` is reached, `server.fun`'s is not.
     #[test]
