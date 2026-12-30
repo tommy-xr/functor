@@ -696,21 +696,27 @@ fn publish_project(
     let project = linked_project(&entry, documents);
     let errors = project.as_ref().map(|p| p.check()).unwrap_or_default();
     // No source map on failure. Use the loader's own membership rules.
-    let files = match &project {
-        Ok(_) => Vec::new(),
-        Err(_) => functor_lang::project::project_files(&entry).unwrap_or_else(|_| vec![entry.clone()]),
-    };
+    let mut files = std::collections::HashSet::new();
+    if project.is_err() {
+        for path in functor_lang::project::project_files(&entry).unwrap_or_else(|_| vec![entry.clone()]) {
+            files.insert(path.canonicalize().unwrap_or(path));
+        }
+    }
     let mut published = false;
     for (uri, text) in documents {
         let Some(path) = uri_to_path(uri) else { continue };
+        // A nested manifest can give a sibling its own, different entry.
+        if uri != changed && !discover_entry(&path).is_some_and(|other| same_path(&entry, &other)) {
+            continue;
+        }
         let diagnostics = match &project {
             Ok(p) => p.sources.file_by_path(&path).map(|file| file_diagnostics(file, &errors)),
-            Err(err) => files.iter().any(|file| same_path(file, &path))
+            Err(err) => files.contains(&path.canonicalize().unwrap_or_else(|_| path.clone()))
                 .then(|| load_diagnostics(err, &path, text)),
         };
         // A deleted sibling may still be open with an old project error.
         let diagnostics = diagnostics.or_else(|| {
-            (path.parent() == entry.parent() && !path.exists())
+            (!path.exists() && path.parent().zip(entry.parent()).is_some_and(|(a, b)| same_path(a, b)))
                 .then(|| standalone_diagnostics(&path, text))
         });
         if let Some(diagnostics) = diagnostics {
@@ -1806,12 +1812,14 @@ mod inspector_server_tests {
             change(&game, 3, "open Utils\nlet a = b"),
             json!({"method": "textDocument/didClose", "params": {"textDocument": {"uri": utils}}}),
         ]);
-        let history = |uri: &str| messages.iter()
-            .filter(|m| m["method"] == "textDocument/publishDiagnostics" && m["params"]["uri"] == uri)
-            .map(|m| &m["params"]["diagnostics"])
-            .collect::<Vec<_>>();
-        let entry = history(&game);
-        let sibling = history(&utils);
+        fn history<'a>(messages: &'a [Value], uri: &str) -> Vec<&'a Value> {
+            messages.iter()
+                .filter(|m| m["method"] == "textDocument/publishDiagnostics" && m["params"]["uri"] == uri)
+                .map(|m| &m["params"]["diagnostics"])
+                .collect()
+        }
+        let entry = history(&messages, &game);
+        let sibling = history(&messages, &utils);
         assert_eq!(entry[0], &json!([]));
         assert_eq!(entry[1][0]["code"], "parse.unexpected-token");
         assert_eq!(entry[1][0]["range"], span_to_range("", functor_lang::Span::new(0, 0)));
@@ -1828,6 +1836,23 @@ mod inspector_server_tests {
         assert_eq!(entry[6][0]["code"], "parse.unexpected-token");
         assert_eq!(entry[7], &json!([])); // close restored the valid on-disk sibling
         assert_eq!(sibling[6], &json!([]));
+        // A sibling type change invalidates the untouched entry, then clears it.
+        let messages = drive(vec![
+            open(&game, "open Utils\nlet a: float = b"),
+            open(&utils, "let b = true"),
+            change(&utils, 2, "let b = 2.0"),
+        ]);
+        let errors = history(&messages, &game);
+        assert_eq!(errors[1][0]["code"], "check.type-mismatch");
+        assert_eq!(errors[2], &json!([]));
+
+        std::fs::remove_file(dir.join("utils.fun")).unwrap();
+        let docs = HashMap::from([(game.clone(), "let a = 1.0".into()), (utils.clone(), "let b = 1.0".into())]);
+        let mut output = Vec::new();
+        publish_project(&mut output, &game, &docs);
+        let mut input = output.as_slice();
+        let mut updates = std::iter::from_fn(|| read_message(&mut input));
+        assert!(updates.any(|m| m["params"]["uri"] == utils && m["params"]["diagnostics"] == json!([])));
         std::fs::remove_dir_all(dir).unwrap();
     }
 
