@@ -54,6 +54,7 @@ pub mod asset;
 pub mod audio;
 mod camera;
 pub mod cells;
+pub mod close_up;
 pub mod color_space;
 pub mod composite;
 pub mod data_watch;
