@@ -185,7 +185,11 @@ test("stepAll advances every client by the same dt, concurrently", async () => {
 test("capture warns when the game is failing, and still returns the picture", async (t) => {
   const warn = t.mock.method(console, "warn", () => {});
   let failing = false;
-  const server = createServer((_req, res) => {
+  const urls: (string | undefined)[] = [];
+  let shown: string | undefined;
+  const server = createServer((req, res) => {
+    urls.push(req.url);
+    if (shown) res.setHeader("X-Functor-Frame", shown);
     if (failing) res.setHeader("X-Functor-Step-Error", "draw at game.fun:3:7: no field");
     res.end("png");
   }).listen(0, "127.0.0.1");
@@ -200,6 +204,19 @@ test("capture warns when the game is failing, and still returns the picture", as
   assert.equal((await client.capture()).toString(), "png");
   assert.deepEqual(warn.mock.calls.map((call) => call.arguments), [
     ["/capture: the game is failing: draw at game.fun:3:7: no field"],
+  ]);
+  failing = false;
+  await assert.rejects(client.capture({ frame: 4 }), /needs debug protocol v70/);
+  shown = "3";
+  await assert.rejects(client.capture({ frame: 4 }), /did not wait for frame 4/);
+  shown = "5";
+  await client.capture({ frame: 4 });
+  assert.deepEqual(urls, [
+    "/capture",
+    "/capture",
+    "/capture?frame=4",
+    "/capture?frame=4",
+    "/capture?frame=4",
   ]);
 });
 

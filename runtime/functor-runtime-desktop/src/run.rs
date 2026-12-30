@@ -1410,7 +1410,7 @@ fn leaves_picture(req: &debug_server::DebugRequest) -> bool {
     use debug_server::DebugRequest::*;
     matches!(
         req,
-        Capture(_)
+        Capture(..)
             | Stream(..)
             | State(..)
             | Scene(_)
@@ -1560,13 +1560,13 @@ fn service_debug_request(
     reload: &mut ReloadIndicator,
     // `/state.invariant.gif`.
     failure_recorder: &FailureRecorder,
-    capture: &dyn Fn() -> Result<debug_server::Captured, debug_server::CaptureError>,
+    capture: &dyn Fn(Option<u64>) -> Result<debug_server::Captured, debug_server::CaptureError>,
     mut overlay: Option<OverlayPointer>,
 ) -> bool {
     let mut sampled_input_changed = false;
     match req {
-        debug_server::DebugRequest::Capture(resp) => {
-            let _ = resp.send(capture());
+        debug_server::DebugRequest::Capture(frame, resp) => {
+            let _ = resp.send(capture(frame));
         }
         // The windowed loop answers this itself, so only headless gets here.
         debug_server::DebugRequest::Stream(_, resp) => {
@@ -2293,7 +2293,7 @@ fn run_headless(
                     &telemetry,
                     &mut reload,
                     &failure_recorder,
-                    &|| {
+                    &|_| {
                         Err(debug_server::CaptureError::Unavailable(
                             "capture is unavailable in --headless mode".to_string(),
                         ))
@@ -5036,8 +5036,11 @@ Escape again to quit"
                                 let _ = resp.send(refused.map(|()| "ok".to_string()));
                                 continue;
                             }
-                            debug_server::DebugRequest::Capture(resp) if visitor_drawn => {
-                                woken = Some(debug_server::DebugRequest::Capture(resp));
+                            debug_server::DebugRequest::Capture(wanted, resp)
+                                if visitor_drawn
+                                    && wanted.is_none_or(|wanted| snapshot.state_frame() >= wanted) =>
+                            {
+                                woken = Some(debug_server::DebugRequest::Capture(wanted, resp));
                                 without_visitor = true;
                                 picture_request = true;
                                 break;
@@ -5061,7 +5064,13 @@ Escape again to quit"
                             }
                             req => req,
                         };
-                        let seeks = matches!(req, debug_server::DebugRequest::Seek(..));
+                        let renumbers = matches!(
+                            req,
+                            debug_server::DebugRequest::Seek(..)
+                                | debug_server::DebugRequest::Rewind(..)
+                                | debug_server::DebugRequest::LoadProject(..)
+                                | debug_server::DebugRequest::Reset(_)
+                        );
                         let fixed_sample = clock.is_fixed_time() && input_script.is_none();
                         let state_input = if fixed_sample {
                             fixed_input_snapshot.clone()
@@ -5118,7 +5127,11 @@ Escape again to quit"
                             &mut reload,
                             &failure_recorder,
                             // GL readback on the render thread (a real Failed on error).
-                            &|| {
+                            &|wanted| {
+                                let shown = snapshot.state_frame();
+                                if wanted.is_some_and(|wanted| shown < wanted) {
+                                    return Err(debug_server::CaptureError::NotYet(shown));
+                                }
                                 functor_runtime_common::frame_capture::encode_bound_framebuffer_png(
                                     &gl,
                                     fb_width as u32,
@@ -5126,6 +5139,7 @@ Escape again to quit"
                                 )
                                     .map(|png| debug_server::Captured {
                                         png,
+                                        frame: shown,
                                         step_error: snapshot.step_error.clone(),
                                     })
                                     .map_err(debug_server::CaptureError::Failed)
@@ -5162,8 +5176,8 @@ Escape again to quit"
                             );
                         }
                         // Like `/camera`: a `/capture` that follows reads the
-                        // frame sought, not this one.
-                        if seeks {
+                        // frame moved to, not this one.
+                        if renumbers {
                             break;
                         }
                     }

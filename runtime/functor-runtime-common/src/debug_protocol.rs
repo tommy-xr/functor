@@ -339,7 +339,11 @@ pub const DEBUG_PROTOCOL_SERVICE: &str = "functor debug runtime";
 ///
 /// 69 adds `POST /profile` ([`crate::function_profile`]): time per `.fun`
 /// function over the next frames. A pre-v69 runtime answers 404.
-pub const DEBUG_PROTOCOL_VERSION: u32 = 69;
+///
+/// 70: `POST /capture?frame=N` waits for the picture of game frame N or later,
+/// and every capture names the frame it shows ([`FRAME_HEADER`]). An earlier
+/// runtime ignores `frame` and omits the header.
+pub const DEBUG_PROTOCOL_VERSION: u32 = 70;
 
 /// The well-known localhost port `functor develop` serves this protocol on
 /// when no explicit `--debug-port` is given, so an agent can attach to a
@@ -388,7 +392,7 @@ pub const DEBUG_ROUTES: &[DebugRoute] = &[
     DebugRoute {
         method: "POST",
         path: "/capture",
-        description: "PNG (image/png) of the next rendered frame",
+        description: "PNG (image/png) of the next rendered frame; ?frame=N waits for one showing game frame N or later, numbered as /state's frame (504 after 8 s without it). X-Functor-Frame names the frame shown. 503 without a framebuffer (--headless)",
     },
     DebugRoute {
         method: "GET",
@@ -1586,6 +1590,9 @@ pub struct DisplayRefreshRateCommand {
 /// `POST /capture`'s picture.
 pub struct Captured {
     pub png: Vec<u8>,
+    /// The game frame drawn, as `/state` numbers `frame`. Answered as
+    /// [`FRAME_HEADER`].
+    pub frame: u64,
     /// The game was failing in the frame drawn, so the picture may be stale
     /// and carry an error card. Answered as [`STEP_ERROR_HEADER`].
     pub step_error: Option<crate::step_errors::StepError>,
@@ -1595,12 +1602,21 @@ pub struct Captured {
 /// drawn under; absent when the game is healthy.
 pub const STEP_ERROR_HEADER: &str = "x-functor-step-error";
 
+/// The `POST /capture` response header naming the game frame in the picture.
+pub const FRAME_HEADER: &str = "x-functor-frame";
+
 /// Why `POST /capture` could not return pixels.
 pub enum CaptureError {
     /// No framebuffer is available, such as in desktop headless mode (HTTP 503).
     Unavailable(String),
     /// Readback or PNG encoding failed (HTTP 500).
     Failed(String),
+    /// The picture still shows this earlier frame, not yet the one asked for;
+    /// the transport asks again until its deadline (HTTP 504).
+    NotYet(u64),
+    /// Another capture is being taken (HTTP 503); for a capture naming a
+    /// frame the transport asks again until its deadline.
+    Busy,
 }
 
 /// A whole-project push: `(path, source)` pairs with the entry first.
@@ -1998,7 +2014,9 @@ pub fn validate_project_asset_path(path: &str) -> Result<(), String> {
 
 /// Request delivered from a runtime's transport thread to its frame loop.
 pub enum DebugRequest {
-    Capture(Sender<Result<Captured, CaptureError>>),
+    /// Answer [`CaptureError::NotYet`] while the picture shows a game frame
+    /// before the one given.
+    Capture(Option<u64>, Sender<Result<Captured, CaptureError>>),
     /// `GET /stream`: the render loop's frame tap, which reads back a frame
     /// whenever a client requests one. `Err` (503) without a framebuffer.
     Stream(
