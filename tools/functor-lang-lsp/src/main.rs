@@ -1109,8 +1109,11 @@ fn inlay_hints(uri: &str, documents: &HashMap<String, String>, range: &Value) ->
     let start = position_to_offset(&file.src, &range["start"]).map(|o| file.base + o);
     let end = position_to_offset(&file.src, &range["end"]).map(|o| file.base + o);
     let in_range = |offset: usize| match (start, end) {
-        // LSP ranges are half-open — `end` is exclusive.
-        (Some(s), Some(e)) => s <= offset && offset < e,
+        // LSP ranges are half-open — `end` is exclusive, except at the end of
+        // the file, which no later range holds (`p |> File.bytes‸`).
+        (Some(s), Some(e)) => {
+            s <= offset && (offset < e || (offset == e && e == file.base + file.src.len()))
+        }
         _ => true,
     };
     let shown = |offset: usize| owns(file, offset) && in_range(offset);
@@ -1841,7 +1844,8 @@ mod inspector_server_tests {
                     let ground = () => Physics.position(\"é\").y\n\
                     let tick = (m, dt, tts) => m + ground()\n\
                     let ui = (m) => Ui.button(\"go\", m)\n\
-                    let fx = (m) => (m, Effect.play(Asset.sound(\"a.wav\")))\n";
+                    let fx = (m) => (m, Effect.play(Asset.sound(\"a.wav\")))\n\
+                    let last = (p) => p |> File.exists";
         std::fs::write(dir.join("game.fun"), game).unwrap();
         let uri = format!("file://{}", dir.join("game.fun").display());
 
@@ -1862,6 +1866,8 @@ mod inspector_server_tests {
                 (1, "35 reads physics (the live physics world): Physics.position"),
                 (2, "37 reads physics (the live physics world): ground → Physics.position"),
                 (3, "25 reads ui (UI handler slots): Ui.button"),
+                // With no line after it.
+                (5, "34 reads file (project files): File.exists"),
             ]
             .map(|(line, rest)| format!("{}:{rest}", line + first))
         };
