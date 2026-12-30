@@ -30,7 +30,7 @@ import {
 } from "@codemirror/view";
 import type { DecorationSet, Tooltip, ViewUpdate } from "@codemirror/view";
 import { RangeSet, StateEffect, StateField } from "@codemirror/state";
-import type { EditorState, Extension, Range, Text } from "@codemirror/state";
+import type { EditorState, Extension, Range, Text, Transaction } from "@codemirror/state";
 import type { CompletionContext } from "@codemirror/autocomplete";
 import { functorLangLanguage } from "./functor-lang.js";
 import { fileName as pathFileName } from "./protocol.js";
@@ -371,7 +371,7 @@ const hoverSourceAt = (view: EditorView, pos: number, atCaret = false): Tooltip 
   // wasm offsets can lag the live buffer by a keystroke.
   const len = view.state.doc.length;
   // A mark can have no type to show: in an `expect`, or while the code is broken.
-  const range = info ?? { from: pos, to: pos };
+  const range = info ?? { from: pos, to: mark?.pos ?? pos };
   const from = live ? live.nameStart : Math.max(0, Math.min(range.from | 0, len));
   const to = live ? live.nameEnd : Math.max(from, Math.min(range.to | 0, len));
   return {
@@ -405,8 +405,14 @@ const hoverSourceAt = (view: EditorView, pos: number, atCaret = false): Tooltip 
   };
 };
 
-// An edit can change what the tooltip says, so it closes.
-const hoverTypes = hoverTooltip((view, pos) => hoverSourceAt(view, pos), { hideOnChange: true });
+// An edit, or the analysis that follows it, can change what a tooltip says: it
+// closes.
+const outdatesHover = (tr: Transaction) =>
+  tr.docChanged || tr.effects.some((e) => e.is(refreshDecorations) || e.is(clearDecorations));
+
+const hoverTypes = hoverTooltip((view, pos) => hoverSourceAt(view, pos), {
+  hideOn: outdatesHover,
+});
 
 // --- Keyboard hover (Vim `gh`) -------------------------------------------------
 // The same tooltip, summoned at the caret instead of the pointer. It clears on
@@ -416,7 +422,7 @@ const setCursorHover = StateEffect.define<Tooltip | null>();
 const cursorHover = StateField.define<Tooltip | null>({
   create: () => null,
   update(value, tr) {
-    if (value && (tr.docChanged || tr.selection)) value = null;
+    if (value && (outdatesHover(tr) || tr.selection)) value = null;
     for (const effect of tr.effects) if (effect.is(setCursorHover)) value = effect.value;
     return value;
   },
@@ -626,7 +632,18 @@ const decorationField = StateField.define<DecorationSet>({
     let decos = value;
     // Keep decorations glued to their text between refreshes (no jitter under a
     // keystroke storm) — they only re-derive when the lint pass refreshes.
-    if (tr.docChanged) decos = decos.map(tr.changes);
+    // A `!` goes when its name is edited: it was about the old one.
+    if (tr.docChanged) {
+      const line = (at: number) => tr.startState.doc.lineAt(at);
+      const name = (at: number) =>
+        at - line(at).text.slice(0, at - line(at).from).match(/[\w.]*$/)![0].length;
+      decos = decos
+        .update({
+          filter: (at, _to, deco) =>
+            !deco.spec.widget?.tooltip || !tr.changes.touchesRange(name(at), at),
+        })
+        .map(tr.changes);
+    }
     for (const effect of tr.effects) {
       if (effect.is(refreshDecorations)) {
         const built = buildDecorations(tr.state);

@@ -2929,11 +2929,24 @@ expect height() == 0.0
   await page.keyboard.type("let = \n");
   await tip.waitFor({ state: "detached", timeout: 3000 }).catch(() => {});
   check("an edit closes an open tooltip", open !== "" && (await tip.count()) === 0);
-  await page.locator(".cm-lintRange-error").first().waitFor({ timeout: 15000 }).catch(() => {});
+  const error = page.locator(".cm-lintRange-error, .cm-lintPoint-error").first();
+  const failed = await error.waitFor({ timeout: 15000 }).then(() => true, () => false);
   const kept = await marked();
-  check("the marks survive broken code", kept === ALL, kept);
+  check("the marks survive broken code", failed && kept === ALL, kept);
   const broken = await hover(marks.nth(1));
   check("and still show the path", broken.includes(path), JSON.stringify(broken));
+  await line("let later").click();
+  await page.keyboard.press("End");
+  await page.keyboard.type("\nlet foo = ");
+  await line("let tick").locator("span", { hasText: /^height$/ }).dblclick();
+  await page.keyboard.type("pure");
+  const left = await marked();
+  check(
+    "a mark goes when its name is edited, or typed after",
+    left === "Physics.position!,Physics.transformed!,Physics.position!,height!" &&
+      (await marks.count()) === 4,
+    left
+  );
   await page.close();
 }
 
