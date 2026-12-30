@@ -502,9 +502,8 @@ fn bench_shapes() {
 /// A line through `count` points that all move every frame, drawn `mode`'s way.
 fn line_workload(count: u32, mode: &str) -> String {
     let scene = match mode {
-        "points" => "Scene.group([]) |> Scene.translate(List.fold((a, b) => Vec3.add(a, b), Vec3.make(0.0, 0.0, 0.0), path))",
-        "scene" => "Scene.polyline(0.1, path) |> Scene.emissive(paint)",
-        "plot" => "Plot.polyline(0.1, paint, path)",
+        "points" => "Scene.group([]) |> Scene.emissive(paint)",
+        "line" => "Scene.polyline(0.1, path) |> Scene.emissive(paint)",
         _ => unreachable!(),
     };
     format!(
@@ -521,22 +520,20 @@ let draw = (m: float, tts: float) =>
     )
 }
 
-/// The line table: a polyline rebuilt every frame, beside `Plot.polyline`
-/// (instanced boxes, built in the interpreter) and the points alone.
+/// The line table: a polyline rebuilt every frame, beside making its points.
 fn bench_lines() {
     println!("frame_bench: headless per-frame cost under the engine prelude (no GL)");
     println!("workload: one line whose points all move every frame");
-    println!("  points = making the points, adding them up, no line");
-    println!("  scene  = Scene.polyline");
-    println!("  plot   = Plot.polyline");
-    println!("NOTE: CPU only; the upload (1536 B/segment for scene) is not seen.");
+    println!("  points = making the points, no line");
+    println!("  line   = and Scene.polyline through them");
+    println!("NOTE: CPU only; the upload (1536 B/segment) is not seen.");
     println!();
     println!(
         "{:>7} {:>7} {:>15} {:>15} {:>13} {:>12}",
         "points", "mode", "us/frame(min)", "us/frame(med)", "allocs/frame", "bytes/frame"
     );
     for count in [2, 20, 200, 1000] {
-        for mode in ["points", "scene", "plot"] {
+        for mode in ["points", "line"] {
             let m = bench_source(&line_workload(count, mode));
             println!(
                 "{:>7} {:>7} {:>15.1} {:>15.1} {:>13} {:>12}",
