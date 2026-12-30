@@ -1670,7 +1670,11 @@ can't have that name — rename it"
             let segments: Vec<&str> = name.split('.').collect();
             let Some((key, consumed)) = self.resolve_module_prefix(&segments) else {
                 // `Shape.Circle` names a type, not a module, as in an expression.
-                let of_type = self.ctor_types.get(segments[1]).map(String::as_str) == Some(segments[0]);
+                let names = |types: &HashSet<String>, ctors: &HashMap<String, usize>| {
+                    types.contains(segments[0]) && ctors.contains_key(segments[1])
+                };
+                let of_type = names(&self.types, &self.ctors)
+                    || self.inline_exports().is_some_and(|own| names(&own.types, &own.ctors));
                 return Err(LowerError {
                     code: if of_type { Code::ParseForm } else { Code::NameUnknownModule },
                     message: format!("unknown module `{}` in pattern `{name}`", segments[0]),

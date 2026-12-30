@@ -37,7 +37,8 @@ pub fn execute(
         None => None,
     };
     let entry = project.entry_path(working_directory)?;
-    let sources = read_project_files(&entry)?;
+    let sources = read_project_files(&entry)
+        .map_err(|e| CodedError::new(functor_lang::Code::LoadUnreadable, e.to_string()))?;
     let game = Game::load(sources.clone(), project.entry_role()).map_err(|message| {
         // It fails with only text; loading the same files again finds the
         // code and position.

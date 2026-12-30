@@ -121,8 +121,9 @@ pub fn run_one(path: &Path) -> Result<BenchResult, String> {
         functor_lang::Session::load(&project.module, &mut host).map_err(|f| render_error(&project, &f.error))?;
     if session.global("main").is_none() {
         return Err(format!(
-            "{}: no zero-arg `let main` to benchmark (see functor-lang/benches/README.md)",
-            path.display()
+            "{}: error[{}]: no zero-arg `let main` to benchmark (see functor-lang/benches/README.md)",
+            path.display(),
+            Code::EntryContract
         ));
     }
     // One real evaluation up front: surfaces a runtime error (or an arity

@@ -1725,7 +1725,7 @@ project root, not from {}/",
             // Same constraint as `run wasm`: the bundle carries the project
             // directory, so the entry must live inside it.
             if entry_escapes_project(&self.entry) {
-                return Err(Error::other(format!(
+                return Err(CodedError::new(Code::EntryContract, format!(
                     "functor-lang on wasm ships the project directory, so `entry` must be a \
 relative path inside it (got {})",
                     self.entry

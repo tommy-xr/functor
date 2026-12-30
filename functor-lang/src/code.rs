@@ -63,7 +63,7 @@ codes! {
     JobFunction = "check.job-function", "`Job.run` given something other than a top-level function";
     ForallCount = "check.forall-count", "a `forall` case count that is out of range, or that can't apply";
 
-    ReadPhase = "read.wrong-phase", "files, physics or UI read where that isn't allowed, such as a file in `tick`";
+    ReadPhase = "read.wrong-phase", "files, physics, UI or launch args read where that isn't allowed, such as a file in `tick`";
 
     EntryContract = "entry.contract", "an entry point that is missing or has the wrong shape, such as an Effect in `init`, or that `functor.json` declares wrongly";
     RunError = "run.error", "a run-time error evaluating the top-level values";

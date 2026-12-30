@@ -3546,7 +3546,10 @@ is {other}"
                 free_vars_of(lhs, &mut vars);
                 free_vars_of(rhs, &mut vars);
                 if !vars.is_empty() {
+                    // Two types that differ, as below, whatever unifying says.
+                    let before = self.diags.len();
                     self.unify(lhs, rhs, node_span, &format!("`{sym}` operands"));
+                    self.diags[before..].iter_mut().for_each(|diag| diag.code = Code::NotComparable);
                     // Whether the settled type is an OPAQUE engine value is
                     // not knowable yet, so that verdict alone is deferred
                     // (inference is not — equality answers `bool` either way).

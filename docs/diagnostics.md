@@ -48,7 +48,7 @@ This table is tested against it (`UPDATE_GOLDENS=1 cargo test -p functor-lang
 | `check.invalid-unit` | a `unit` whose target isn't a function or constructor name, or an operator on a type it can't attach to |
 | `check.job-function` | `Job.run` given something other than a top-level function |
 | `check.forall-count` | a `forall` case count that is out of range, or that can't apply |
-| `read.wrong-phase` | files, physics or UI read where that isn't allowed, such as a file in `tick` |
+| `read.wrong-phase` | files, physics, UI or launch args read where that isn't allowed, such as a file in `tick` |
 | `entry.contract` | an entry point that is missing or has the wrong shape, such as an Effect in `init`, or that `functor.json` declares wrongly |
 | `run.error` | a run-time error evaluating the top-level values |
 | `expect.failed` | an `expect` that is false |
