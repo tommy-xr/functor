@@ -2858,10 +2858,12 @@ row 0 has {cols} heights, row {r} has {}",
         "Scene.group",
         "Scene.group([scene, …])",
         |scenes: Vec<FunctorLangScene>| {
-            FunctorLangScene(group(
-                scenes.into_iter().map(|s| s.0).collect(),
-                Matrix4::from_scale(1.0),
-            ))
+            // Shared: what holds the group copies a pointer, not its children.
+            let children = SceneObject::Group(scenes.into_iter().map(|s| s.0).collect());
+            FunctorLangScene(Scene3D {
+                obj: SceneObject::Shared(std::sync::Arc::new(children)),
+                xform: Matrix4::from_scale(1.0),
+            })
         },
     );
     reg.fn2(
@@ -10084,6 +10086,25 @@ world units",
         assert_eq!(&back, scene);
     }
 
+    /// A scene built once is in every frame by reference: neither the group
+    /// around it nor `Frame.with…` copies its children.
+    #[test]
+    fn a_group_is_shared_with_the_frames_it_is_in() {
+        let frame = frame_of(
+            "let world = Scene.group([Scene.cube(), Scene.sphere()])\n\
+             let main = () =>\n\
+             Frame.create(Camera3D.lookAt(Vec3.make(0.0, 0.0, -5.0), Vec3.make(0.0, 0.0, 0.0)), Scene.group([world, world]))\n\
+               |> Frame.withClearColor(Color.rgb(0.0, 0.0, 0.0))",
+        );
+        let SceneObject::Group(children) = frame.scene.obj.resolved() else {
+            panic!("expected group");
+        };
+        let [SceneObject::Shared(a), SceneObject::Shared(b)] = [&children[0].obj, &children[1].obj] else {
+            panic!("expected the shared world twice");
+        };
+        assert!(std::sync::Arc::ptr_eq(a, b));
+    }
+
     // The hello-cubes shape: a List.map-built group of colored cubes.
     #[test]
     fn mapped_group_builds_n_children() {
@@ -10094,7 +10115,7 @@ world units",
                Camera3D.lookAt(Vec3.make(0.0, 0.0, -5.0), Vec3.make(0.0, 0.0, 0.0)),\n\
                Scene.group([0.0, 1.0, 2.0] |> List.map(cubeAt)))",
         );
-        let SceneObject::Group(children) = &frame.scene.obj else {
+        let SceneObject::Group(children) = frame.scene.obj.resolved() else {
             panic!("expected group");
         };
         assert_eq!(children.len(), 3);
@@ -12014,7 +12035,7 @@ let animatedInline = (n) => inline(n) |> Scene.animate(Anim.clip(\"run\", 1.0))
             let SceneObject::Group(outer) = &scene_of(scene).unwrap().obj else {
                 panic!("expected the translate group")
             };
-            let SceneObject::Group(inner) = &outer[0].obj else {
+            let SceneObject::Group(inner) = outer[0].obj.resolved() else {
                 panic!("expected the group")
             };
             match &inner[0].obj {
@@ -15808,7 +15829,7 @@ size: Vec3.make(1.0, 1.0, 1.0), force: Vec3.make(0.0, 0.0, 0.0), turbulence: 0.0
                Camera3D.lookAt(Vec3.make(0.0, 0.0, -1.0), Vec3.make(0.0, 0.0, 0.0)),\n\
                Scene.group([Solid.toScene(part), Solid.toScene(part)]))",
         );
-        let SceneObject::Group(children) = &frame.scene.obj else {
+        let SceneObject::Group(children) = frame.scene.obj.resolved() else {
             panic!("expected a group, got {:?}", frame.scene.obj);
         };
         let meshes: Vec<_> = children
