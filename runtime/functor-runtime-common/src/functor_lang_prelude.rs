@@ -2859,11 +2859,8 @@ row 0 has {cols} heights, row {r} has {}",
         "Scene.group([scene, …])",
         |scenes: Vec<FunctorLangScene>| {
             // Shared: what holds the group copies a pointer, not its children.
-            let children = SceneObject::Group(scenes.into_iter().map(|s| s.0).collect());
-            FunctorLangScene(Scene3D {
-                obj: SceneObject::Shared(std::sync::Arc::new(children)),
-                xform: Matrix4::from_scale(1.0),
-            })
+            let children = scenes.into_iter().map(|s| s.0).collect();
+            FunctorLangScene(shared_scene(group(children, Matrix4::from_scale(1.0))))
         },
     );
     reg.fn2(
@@ -6205,7 +6202,7 @@ fn scene_memo(key: Rc<str>, deps: Value, builder: Value) -> Result<HostReturn, S
                 ));
             };
             // Cache it shared, so wrapping it each frame copies a pointer.
-            Ok(Value::HostData(Rc::new(FunctorLangScene(shared_scene(&built.0)))))
+            Ok(Value::HostData(Rc::new(FunctorLangScene(memo_scene(built.0.clone())))))
         },
     )
 }
@@ -6397,14 +6394,19 @@ deps cannot capture, so the cached {noun} would freeze — {fix}"
 }
 
 /// `scene` with its object behind one `SceneObject::Shared`.
-fn shared_scene(scene: &Scene3D) -> Scene3D {
-    let obj = match &scene.obj {
-        shared @ SceneObject::Shared(_) => shared.clone(),
-        obj => SceneObject::Shared(std::sync::Arc::new(obj.clone())),
-    };
+fn shared_scene(scene: Scene3D) -> Scene3D {
     Scene3D {
-        obj,
+        obj: SceneObject::Shared(std::sync::Arc::new(scene.obj)),
         xform: scene.xform,
+    }
+}
+
+/// What `Scene.memo` returns: a `Shared` around a `Shared`, which tells it from
+/// a group's single one (see [`RetainedPass`](crate::render_target::RetainedPass)).
+fn memo_scene(scene: Scene3D) -> Scene3D {
+    match scene.obj {
+        SceneObject::Shared(_) => shared_scene(scene),
+        _ => shared_scene(shared_scene(scene)),
     }
 }
 
@@ -10090,19 +10092,45 @@ world units",
     /// around it nor `Frame.with…` copies its children.
     #[test]
     fn a_group_is_shared_with_the_frames_it_is_in() {
-        let frame = frame_of(
+        let main = eval(
             "let world = Scene.group([Scene.cube(), Scene.sphere()])\n\
-             let main = () =>\n\
-             Frame.create(Camera3D.lookAt(Vec3.make(0.0, 0.0, -5.0), Vec3.make(0.0, 0.0, 0.0)), Scene.group([world, world]))\n\
-               |> Frame.withClearColor(Color.rgb(0.0, 0.0, 0.0))",
+             let camera = Camera3D.lookAt(Vec3.make(0.0, 0.0, -5.0), Vec3.make(0.0, 0.0, 0.0))\n\
+             let main = () => [\n\
+               Frame.create(camera, world),\n\
+               Frame.create(camera, world) |> Frame.withClearColor(Color.rgb(0.0, 0.0, 0.0)),\n\
+               Frame.create(camera, Scene.group([world]))]",
         );
-        let SceneObject::Group(children) = frame.scene.obj.resolved() else {
+        let Value::List(frames) = &main else {
+            panic!("expected frames");
+        };
+        let scenes: Vec<_> = frames.iter().map(|f| &frame_value(f).unwrap().scene).collect();
+        let SceneObject::Group(outer) = scenes[2].obj.resolved() else {
             panic!("expected group");
         };
-        let [SceneObject::Shared(a), SceneObject::Shared(b)] = [&children[0].obj, &children[1].obj] else {
-            panic!("expected the shared world twice");
+        let [SceneObject::Shared(a), SceneObject::Shared(b), SceneObject::Shared(c)] =
+            [&scenes[0].obj, &scenes[1].obj, &outer[0].obj]
+        else {
+            panic!("expected the shared world three times");
         };
-        assert!(std::sync::Arc::ptr_eq(a, b));
+        assert!(std::sync::Arc::ptr_eq(a, b) && std::sync::Arc::ptr_eq(a, c));
+    }
+
+    /// Only a memo's pane waits its turn to render again. A group rebuilt every
+    /// frame, like an animated feed's, renders every frame.
+    #[test]
+    fn a_target_pass_is_retained_for_a_memo_not_a_group() {
+        use crate::render_target::RetainedPass;
+        let retained = |scene: &str| {
+            let frame = frame_of(&format!(
+                "let build = (n) => Scene.group([Scene.cube()])\n\
+                 let cube = (n) => Scene.cube()\n\
+                 let main = () => Frame.create(Camera3D.lookAt(Vec3.make(0.0, 0.0, -5.0), Vec3.make(0.0, 0.0, 0.0)), {scene})"
+            ));
+            RetainedPass::of(&frame, Some((0, crate::DebugRenderMode::Default))).is_some()
+        };
+        assert!(retained("Scene.memo(\"a\", 1.0, build)"));
+        assert!(retained("Scene.memo(\"b\", 1.0, cube)"));
+        assert!(!retained("Scene.group([Scene.cube()])"));
     }
 
     // The hello-cubes shape: a List.map-built group of colored cubes.

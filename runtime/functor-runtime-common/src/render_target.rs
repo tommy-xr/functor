@@ -72,7 +72,7 @@ pub struct RenderTargetBuffers {
 }
 
 /// A target pass whose image can be reused: its scene is one `Scene.memo`
-/// value (compared by identity, so free), and nothing it draws changes unless
+/// value (a `Shared` around a `Shared`, compared by identity, so free), and nothing it draws changes unless
 /// the frame does. A frame naming the same scene value, with the same
 /// camera, lights and the rest, while the asset cache's progress stands
 /// still, would draw the same pixels: the pass is skipped and the target keeps
@@ -92,7 +92,7 @@ pub type PassStamp = (u64, crate::DebugRenderMode);
 impl RetainedPass {
     /// The pass `frame` draws, when it may be reused; `None` when it can't —
     /// an asset is still loading (`stamp` is `None`), its scene isn't one
-    /// shared value, or it draws something that changes on its own: a model
+    /// memo, or it draws something that changes on its own: a model
     /// (its clip plays on the game clock), terrain, another target's texture,
     /// 2D sprite layers, or the passthrough stand-in room.
     pub fn of(frame: &Frame, stamp: Option<PassStamp>) -> Option<RetainedPass> {
@@ -100,6 +100,9 @@ impl RetainedPass {
         let SceneObject::Shared(scene) = &frame.scene.obj else {
             return None;
         };
+        if !matches!(**scene, SceneObject::Shared(_)) {
+            return None;
+        }
         if !frame.sprite_layers.is_empty()
             || frame.passthrough
             || frame.stand_in_room.is_some()
@@ -357,9 +360,11 @@ mod tests {
 
     const M: crate::DebugRenderMode = crate::DebugRenderMode::Default;
 
-    fn shared(scene: Scene3D) -> Scene3D {
+    /// `scene` as `Scene.memo` returns it.
+    fn memo(scene: Scene3D) -> Scene3D {
+        let shared = SceneObject::Shared(std::sync::Arc::new(scene.obj));
         Scene3D {
-            obj: SceneObject::Shared(std::sync::Arc::new(scene.obj)),
+            obj: SceneObject::Shared(std::sync::Arc::new(shared)),
             xform: scene.xform,
         }
     }
@@ -370,18 +375,18 @@ mod tests {
 
     #[test]
     fn an_unchanged_memoized_pass_is_reused() {
-        let frame = pane(shared(Scene3D::cube()));
-        let retained = RetainedPass::of(&frame, Some((1, M))).expect("a shared scene is retained");
+        let frame = pane(memo(Scene3D::cube()));
+        let retained = RetainedPass::of(&frame, Some((1, M))).expect("a memo is retained");
         assert!(retained.matches(&frame.clone(), Some((1, M))));
     }
 
     #[test]
     fn a_new_scene_value_camera_or_asset_renders_again() {
-        let frame = pane(shared(Scene3D::cube()));
+        let frame = pane(memo(Scene3D::cube()));
         let retained = RetainedPass::of(&frame, Some((1, M))).unwrap();
         // Equal but rebuilt: a different value, so it renders (identity is the
         // free comparison; an equal rebuild is rare and only costs a render).
-        assert!(!retained.matches(&pane(shared(Scene3D::cube())), Some((1, M))));
+        assert!(!retained.matches(&pane(memo(Scene3D::cube())), Some((1, M))));
         let mut moved = frame.clone();
         moved.camera.eye = [0.0, 0.0, 5.0];
         assert!(!retained.matches(&moved, Some((1, M))));
@@ -394,7 +399,7 @@ mod tests {
     }
 
     #[test]
-    fn only_a_self_contained_shared_scene_is_retained() {
+    fn only_a_self_contained_memo_is_retained() {
         assert!(RetainedPass::of(&pane(Scene3D::cube()), Some((0, M))).is_none());
         let screen = Scene3D {
             obj: SceneObject::Material(
@@ -405,7 +410,7 @@ mod tests {
             ),
             xform: cgmath::Matrix4::from_scale(1.0),
         };
-        assert!(RetainedPass::of(&pane(shared(screen)), Some((0, M))).is_none());
+        assert!(RetainedPass::of(&pane(memo(screen)), Some((0, M))).is_none());
     }
 
     #[test]
