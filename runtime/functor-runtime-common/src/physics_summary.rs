@@ -230,8 +230,10 @@ mod tests {
         assert_eq!((bodies.total, bodies.truncated, bodies.items.len()), (150, true, 100));
         assert_eq!(bodies.items[99].tag, "b099");
         let long = "x".repeat(300);
-        let odd = world(vec![ball(&format!("{long},1"), 0.0), ball(&format!("{long},2"), 5.0)]);
+        let odd = world(vec![ball(&format!("{long},1"), 0.0), ball(&format!("{long},2"), 0.9)]);
         let found = summary(&odd, &format!("tag={long}%2C2")).bodies;
-        assert_eq!((found.total, found.items[0].tag.as_str()), (1, format!("{long},2").as_str()));
+        let (first, second) = (format!("{long},1"), format!("{long},2"));
+        assert_eq!((found.total, &found.items[0].tag), (1, &second));
+        assert_eq!(pairs(&summary(&odd, "")), [(first.as_str(), second.as_str())]);
     }
 }
