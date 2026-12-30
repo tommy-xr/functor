@@ -2742,6 +2742,41 @@ fn register_scene(reg: &mut crate::host_registry::Registry) {
         FunctorLangScene(Scene3D::billboard())
     });
     reg.fn0("Scene.plane", "Scene.plane()", || FunctorLangScene(Scene3D::plane()));
+    // World-space guides: one mesh each, or an empty group with nothing to draw.
+    fn guide(mesh: Option<crate::scene3d::MeshData>) -> FunctorLangScene {
+        FunctorLangScene(match mesh {
+            Some(mesh) => Scene3D {
+                obj: SceneObject::Geometry(crate::scene3d::Shape::Mesh { mesh: std::sync::Arc::new(mesh) }),
+                xform: Matrix4::from_scale(1.0),
+            },
+            None => group(vec![], Matrix4::from_scale(1.0)),
+        })
+    }
+    fn tube(thickness: f64, points: &[FunctorLangVec3]) -> FunctorLangScene {
+        let points: Vec<[f32; 3]> = points.iter().map(|point| point.0.into()).collect();
+        guide(crate::geometry::tube::polyline(thickness, &points))
+    }
+    reg.fn3(
+        "Scene.line",
+        "Scene.line(thickness, from, to)",
+        |thickness: f64, from: FunctorLangVec3, to: FunctorLangVec3| tube(thickness, &[from, to]),
+    );
+    reg.fn2(
+        "Scene.polyline",
+        "Scene.polyline(thickness, [point, …])",
+        |thickness: f64, points: Vec<FunctorLangVec3>| tube(thickness, &points),
+    );
+    reg.fn2("Scene.ring", "Scene.ring(thickness, radius)", |thickness: f64, radius: f64| {
+        guide(crate::geometry::tube::arc(thickness, radius, std::f64::consts::TAU))
+    });
+    reg.fn3(
+        "Scene.arc",
+        "Scene.arc(thickness, radius, sweep)",
+        |thickness: f64, radius: f64, sweep: FunctorLangAngle| {
+            let sweep: cgmath::Rad<f32> = sweep.0.into();
+            guide(crate::geometry::tube::arc(thickness, radius, sweep.0 as f64))
+        },
+    );
     // Text in the scene, set in the Inter MSDF atlas (`text_layout`).
     reg.fn1("Scene.text", "Scene.text(string)", |text: String| {
         FunctorLangScene(Scene3D::text(text, crate::scene3d::text_layout::TextLayout::LABEL))
@@ -11467,6 +11502,71 @@ Vec3.make(x, y, z)"
         assert!(json.contains("\"Blend\""), "json: {json}");
         let back: Scene3D = serde_json::from_str(&json).expect("deserialize");
         assert_eq!(serde_json::to_string(&back).unwrap(), json);
+    }
+
+    // --- Scene.line, polyline, ring, arc ---
+
+    /// Each is one mesh leaf that takes the usual modifiers, and what can't be
+    /// drawn is an empty scene, never an error.
+    #[test]
+    fn scene_guides_are_meshes_or_nothing() {
+        fn leaves(scene: &Scene3D, found: &mut Vec<usize>) {
+            match scene.obj.resolved() {
+                SceneObject::Geometry(crate::scene3d::Shape::Mesh { mesh }) => found.push(mesh.positions.len()),
+                SceneObject::Group(items) | SceneObject::Material(_, items) | SceneObject::Opacity(_, items)
+                | SceneObject::CastShadows(_, items) => items.iter().for_each(|item| leaves(item, found)),
+                other => panic!("unexpected {other:?}"),
+            }
+        }
+        let vertices = |source: &str| {
+            let value = eval(&format!(
+                "let p = (x, z) => Vec3.make(x, 0.0, z)\nlet main = () => {source}"
+            ));
+            let mut found = vec![];
+            leaves(&scene_of(&value).expect("a Scene"), &mut found);
+            found
+        };
+        assert_eq!(vertices("Scene.line(0.1, p(0.0, 0.0), p(1.0, 0.0))"), [16]);
+        assert_eq!(vertices("[p(0.0, 0.0), p(1.0, 0.0), p(1.0, 1.0)] |> Scene.polyline(0.1)"), [24]);
+        assert_eq!(vertices("Scene.ring(0.1, 2.0)"), vertices("Scene.arc(0.1, 2.0, Angle.degrees(-360.0))"));
+        assert_eq!(vertices("Scene.arc(0.1, 2.0, Angle.degrees(90.0))"), [17 * 8]);
+        // Modified, it is the cube's scene with another leaf.
+        let modified = |leaf: &str| {
+            let value = eval(&format!(
+                "let main = () => {leaf} |> Scene.lit(Color.rgb(1.0, 0.0, 0.0)) |> Scene.scale(2.0) \
+                    |> Scene.translate(Vec3.make(1.0, 2.0, 3.0)) |> Scene.castShadows(false) |> Scene.opacity(0.5)"
+            ));
+            serde_json::to_value(scene_of(&value).expect("a Scene")).unwrap()
+        };
+        fn swap_mesh(json: &mut serde_json::Value) {
+            match json {
+                serde_json::Value::Object(map) if map.contains_key("Mesh") => *json = "Cube".into(),
+                serde_json::Value::Object(map) => map.values_mut().for_each(swap_mesh),
+                serde_json::Value::Array(items) => items.iter_mut().for_each(swap_mesh),
+                _ => {}
+            }
+        }
+        let mut ring = modified("Scene.ring(0.1, 2.0)");
+        swap_mesh(&mut ring);
+        assert_eq!(ring, modified("Scene.cube()"));
+        for nothing in [
+            "Scene.polyline(0.1, [])",
+            "Scene.polyline(0.1, [p(1.0, 0.0)])",
+            "Scene.line(0.1, p(1.0, 0.0), p(1.0, 0.0))",
+            "Scene.line(0.0, p(0.0, 0.0), p(1.0, 0.0))",
+            "Scene.ring(0.1, -1.0)",
+            "Scene.arc(0.1, 2.0, Angle.degrees(0.0)) |> Scene.opacity(0.5)",
+        ] {
+            assert_eq!(vertices(nothing), [0usize; 0], "{nothing}");
+        }
+        for (source, why) in [
+            ("Scene.arc(0.1, 2.0, 90.0)", "Angle"),
+            ("Scene.ring(0.0 / 0.0, 2.0)", "expected a finite number"),
+            ("Scene.line(0.1, Vec3.make(0.0, 0.0, 0.0), Vec3.make(1.0 / 0.0, 0.0, 0.0))", "expected a finite number"),
+        ] {
+            let err = eval_with_prelude_unchecked(&format!("let main = () => {source}")).err().unwrap();
+            assert!(err.contains(why), "{source}: {err}");
+        }
     }
 
     // --- Scene.text ---

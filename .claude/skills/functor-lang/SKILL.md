@@ -1391,6 +1391,18 @@ tap): textured instanced boxes of any size, tinted per instance.
 instanced node instead. `Scene.equals` compares instanced nodes structurally
 (template + every instance's channels).
 
+**Lines and rings in the world:** `Scene.line(thickness, from, to)`,
+`points |> Scene.polyline(thickness)`, `Scene.ring(thickness, radius)` (around the
+origin, flat in XZ) and `Scene.arc(thickness, radius, sweep)` (an `Angle`, from +Z
+towards +X). Eight-sided tubes in world units: they shrink with distance, and
+`Scene.scale` scales the thickness. They take transforms, `Scene.opacity` and the
+colour materials; they have no UVs, so the only texture that maps is
+`Scene.litWorldTexture`. Corners are mitred up to a 120° turn, ends flat; close a
+flat loop by starting and ending partway along a straight stretch. They cast shadows
+unless `Scene.castShadows(false)`. Too few points or a thickness of 0 draws
+nothing. Each call builds and uploads a mesh, so keep a fixed one in a top-level
+`let` or `Scene.memo`. `Plot.segments` suits thousands of separate segments.
+
 **Text in the world is `Scene.text(string)`** — a centred leaf in the XY plane
 reading from +Z, each line one unit tall, lines 1.25 apart; `\n` breaks lines.
 `Scene.textBlock(width, lines, string)` wraps to `width` (in line heights),
