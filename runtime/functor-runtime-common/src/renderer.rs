@@ -1029,7 +1029,10 @@ fn shadow_pass(
 ) -> Option<ShadowUniforms> {
     // Whatever this pass draws replaces the cached main-pass map.
     scene_context.main_shadow.set(None);
-    lights
+    // The light's view has no other eye.
+    let other_eye = scene_context.other_eye();
+    scene_context.set_other_eye(None);
+    let shadow = lights
         .iter()
         .enumerate()
         .find_map(|(i, l)| shadow::light_space_matrix(l).map(|m| (i, m)))
@@ -1050,7 +1053,9 @@ fn shadow_pass(
                 light_space_matrix,
                 light_index: light_index as i32,
             }
-        })
+        });
+    scene_context.set_other_eye(other_eye);
+    shadow
 }
 
 /// The framebuffer currently bound — captured before an offscreen section and
@@ -1182,6 +1187,14 @@ fn forward_pass(
     // needs the shader epilogue's sRGB encode.
     output_srgb_encode: bool,
 ) {
+    let other_eye = scene_context.other_eye();
+    let shader_version = match other_eye {
+        Some(other_eye) => {
+            scene_context.bind_other_eye(gl, &other_eye);
+            crate::multiview::SHADER_VERSION
+        }
+        None => shader_version,
+    };
     let default_lod_projection = lod_camera.projection_matrix(aspect);
     let mut terrain_frusta = [Matrix4::from_scale(1.0); 2];
     let supplied_frusta = lod_view_projections.unwrap_or(&[]);
@@ -1248,6 +1261,7 @@ fn forward_pass(
             .unwrap_or_else(|| default_lod_projection.y.y.abs()),
         viewport_height: lod_viewport_height.unwrap_or(viewport_height),
         lod_fog: fog.filter(|_| skybox.is_none()),
+        both_eyes: other_eye.is_some(),
         pass_serial: crate::next_pass_serial(),
         fog_cull_distance,
         shadow_casters: false,

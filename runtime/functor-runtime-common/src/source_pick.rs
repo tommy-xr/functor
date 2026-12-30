@@ -296,7 +296,7 @@ fn scene_value(value: &Value) -> Option<&Scene3D> {
     }
 }
 
-fn children(obj: &SceneObject) -> &[Scene3D] {
+pub(crate) fn children(obj: &SceneObject) -> &[Scene3D] {
     match obj {
         SceneObject::Shared(inner) => children(inner),
         SceneObject::Group(items)

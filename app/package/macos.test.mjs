@@ -18,6 +18,7 @@ test("Functor.app from a stub binary", { skip: process.platform !== "darwin" }, 
     assert.deepEqual(readdirSync(join(contents, "MacOS")), ["functor"]);
     assert.equal(readlinkSync(join(contents, "Helpers/functor")), "../MacOS/functor");
     assert.ok(existsSync(join(contents, "Resources/Functor.icns")));
+    assert.ok(existsSync(join(contents, "Resources/THIRD-PARTY-NOTICES.md")));
     const plist = execFileSync("plutil", ["-convert", "json", "-o", "-", join(contents, "Info.plist")]);
     const info = JSON.parse(plist);
     assert.equal(info.CFBundleExecutable, "functor");

@@ -10,6 +10,9 @@ The first test (`inspector-inlay.spec.mjs`) proves the paused-scene inspector's
 core integration end to end: a wire-contract trace delivered to the extension
 makes **live-value inlay hints** appear in the editor for a `.fun` file.
 
+`read-marks.spec.mjs` checks the `!` on calls that read host state, over the
+`reads/` project.
+
 ## How it works
 
 1. `baseTest.mjs` launches VS Code as an Electron app with

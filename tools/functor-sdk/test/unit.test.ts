@@ -185,7 +185,11 @@ test("stepAll advances every client by the same dt, concurrently", async () => {
 test("capture warns when the game is failing, and still returns the picture", async (t) => {
   const warn = t.mock.method(console, "warn", () => {});
   let failing = false;
-  const server = createServer((_req, res) => {
+  const urls: (string | undefined)[] = [];
+  let shown: string | undefined;
+  const server = createServer((req, res) => {
+    urls.push(req.url);
+    if (shown) res.setHeader("X-Functor-Frame", shown);
     if (failing) res.setHeader("X-Functor-Step-Error", "draw at game.fun:3:7: no field");
     res.end("png");
   }).listen(0, "127.0.0.1");
@@ -201,6 +205,58 @@ test("capture warns when the game is failing, and still returns the picture", as
   assert.deepEqual(warn.mock.calls.map((call) => call.arguments), [
     ["/capture: the game is failing: draw at game.fun:3:7: no field"],
   ]);
+  failing = false;
+  await assert.rejects(client.capture({ frame: 4 }), /needs debug protocol v70/);
+  shown = "3";
+  await assert.rejects(client.capture({ frame: 4 }), /did not wait for frame 4/);
+  shown = "5";
+  await client.capture({ frame: 4 });
+  assert.deepEqual(urls, [
+    "/capture",
+    "/capture",
+    "/capture?frame=4",
+    "/capture?frame=4",
+    "/capture?frame=4",
+  ]);
+});
+
+test("summaries ask for the projection given", async () => {
+  const paths: string[] = [];
+  const page = { total: 0, truncated: false, items: [] };
+  const http = {
+    getJson: async (path: string) => {
+      paths.push(path);
+      return { nodes: page, invocations: page };
+    },
+  };
+  const client = new FunctorClient(http as unknown as HttpClient);
+  assert.equal((await client.sceneSummary()).nodes.total, 0);
+  await client.sceneSummary({ kinds: ["cube", "model"], limit: 5 });
+  await client.traceSummary({ entries: ["a&b"], fields: [] });
+  await client.ui({ kinds: ["button"] });
+  await client.physics({ tags: ["tile,3", "ball"], limit: 2 });
+  await client.scene();
+  assert.deepEqual(paths, [
+    "/scene/summary",
+    "/scene/summary?kind=cube,model&limit=5",
+    "/trace/summary?entry=a%26b",
+    "/ui?kind=button",
+    "/physics?tag=tile%2C3,ball&limit=2",
+    "/scene",
+  ]);
+});
+
+test("a control ui() lists is one input() takes", async () => {
+  const button = { event: "webview_event", slot: 3, kind: "button", enabled: true };
+  const sent: unknown[] = [];
+  const http = {
+    getJson: async () => ({ controls: { total: 1, truncated: false, items: [button] } }),
+    postText: async (_path: string, body: unknown) => sent.push(body),
+  };
+  const client = new FunctorClient(http as unknown as HttpClient);
+  const { event, slot } = (await client.ui()).controls.items[0]!;
+  await client.input({ type: event, slot, kind: "Clicked" });
+  assert.deepEqual(sent, [{ type: "webview_event", slot: 3, kind: "Clicked" }]);
 });
 
 test("isKeyDown maps bare digit input to serialized Num key names", async () => {

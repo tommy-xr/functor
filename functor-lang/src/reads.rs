@@ -15,6 +15,9 @@ use crate::span::Span;
 use crate::types::{ExprTypes, Type};
 use crate::CheckError;
 
+mod calls;
+pub use calls::{reading_calls, ReadingCall};
+
 /// A registered read class. A `.funi` header naming anything else is a parse
 /// error, so a typo can't declare a class nothing enforces.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -235,7 +238,7 @@ impl<'m> Context<'m> {
         }
     }
 
-    /// Each def's sets, spread to a fixed point (sets only grow).
+    /// Each def's sets.
     fn solve(&self) -> Inferred {
         let mut edges: Vec<((String, Set), Vec<Use<'m>>)> = Vec::new();
         for def in &self.module.defs {
@@ -268,6 +271,12 @@ impl<'m> Context<'m> {
                 }
             }
         }
+        self.spread(edges)
+    }
+
+    /// The classes of each set in `edges`: its built-ins', plus those of the
+    /// sets it uses, to a fixed point.
+    fn spread(&self, edges: Vec<((String, Set), Vec<Use<'m>>)>) -> Inferred {
         let mut inferred = Inferred::default();
         for (key, uses) in &edges {
             let reads = inferred.sets.entry(key.clone()).or_default();
@@ -934,17 +943,18 @@ fn memo_calls(module: &Module) -> Vec<(String, &[Expr])> {
     calls_to(module, &["Scene.memo", "Physics.memo"])
 }
 
+/// Every expression the module's code hangs from: def values and `expect`s.
+fn roots(module: &Module) -> impl Iterator<Item = &Expr> {
+    let expects = module.expects.iter().flat_map(|expect| {
+        std::iter::once(&expect.expr).chain(expect.binders.iter().map(|b| &b.source))
+    });
+    module.defs.iter().map(|def| &def.value).chain(expects)
+}
+
 /// Every call of a built-in in `paths`, with its arguments.
 fn calls_to<'m>(module: &'m Module, paths: &[&str]) -> Vec<(String, &'m [Expr])> {
     let mut calls = Vec::new();
-    let mut work: Vec<&Expr> = module
-        .defs
-        .iter()
-        .map(|def| &def.value)
-        .chain(module.expects.iter().flat_map(|expect| {
-            std::iter::once(&expect.expr).chain(expect.binders.iter().map(|b| &b.source))
-        }))
-        .collect();
+    let mut work: Vec<&Expr> = roots(module).collect();
     while let Some(expr) = work.pop() {
         if let ExprKind::Call { callee, args } = &expr.kind {
             if let ExprKind::External(path) = &callee.kind {

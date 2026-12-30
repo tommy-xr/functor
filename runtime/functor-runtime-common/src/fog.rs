@@ -184,7 +184,8 @@ pub const FOG_GLSL: &str = r#"
             if (fogEnabled == 0) {
                 return 1.0;
             }
-            highp float dist = distance(worldPosition, fogCameraPos);
+            highp vec3 cameraPos = functorEye(fogCameraPos);
+            highp float dist = distance(worldPosition, cameraPos);
             if (fogMode == 1) {
                 return exp(-fogDensity * dist);
             }
@@ -197,9 +198,9 @@ pub const FOG_GLSL: &str = r#"
             // dist * (1 - exp(-x)) / x, with x the falloff times the ray's
             // rise. Both factors stay finite (the first capped at e^80);
             // near-level rays take the series 1 - x/2.
-            highp float lowest = min(worldPosition.y, fogCameraPos.y) - fogBaseY;
+            highp float lowest = min(worldPosition.y, cameraPos.y) - fogBaseY;
             highp float densest = fogDensity * exp(min(-fogFalloff * lowest, 80.0));
-            highp float x = fogFalloff * abs(worldPosition.y - fogCameraPos.y);
+            highp float x = fogFalloff * abs(worldPosition.y - cameraPos.y);
             highp float shape = x > 1e-3 ? (1.0 - exp(-x)) / x : 1.0 - 0.5 * x;
             return ramp * exp(-densest * dist * shape);
         }
@@ -210,7 +211,7 @@ pub const FOG_GLSL: &str = r#"
             if (fogSky == 0) {
                 return fogColor;
             }
-            return skyGradient(fogColor, fogSkyZenith, worldPosition - fogCameraPos);
+            return skyGradient(fogColor, fogSkyZenith, worldPosition - functorEye(fogCameraPos));
         }
 
         vec3 applyFog(vec3 color, highp vec3 worldPosition) {

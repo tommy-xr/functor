@@ -92,6 +92,7 @@ function minimalGlb() {
 // CORS-visible too.
 function startAssetServer() {
   const glb = minimalGlb();
+  let answerLate;
   const server = http.createServer((req, res) => {
     res.setHeader("Access-Control-Allow-Origin", "*");
     if (req.url === "/model.glb") {
@@ -101,8 +102,18 @@ function startAssetServer() {
       res.writeHead(200, { "Content-Type": "text/html" });
       res.end("<html><body>totally not a model</body></html>");
     } else {
-      res.writeHead(404, { "Content-Type": "text/plain" });
-      res.end("not found");
+      const notFound = () => {
+        res.writeHead(404, { "Content-Type": "text/plain" });
+        res.end("not found");
+      };
+      // The game draws /gone.glb in place of /late.glb, whose answer waits for
+      // that: it has left the scene, for a few frames.
+      if (req.url === "/late.glb") {
+        answerLate = notFound;
+        return;
+      }
+      notFound();
+      if (req.url === "/gone.glb") setTimeout(() => answerLate?.(), 250);
     }
   });
   return new Promise((resolve) => {
@@ -148,8 +159,8 @@ function startBundleServer(dir) {
 // A temp Functor Lang project whose draw loads a good URL, a 404 URL, and (when the
 // case provides one) a soft-404 URL, built into a self-contained wasm bundle.
 // Each asset fetches once (the asset handle is cached), so the browser makes
-// exactly one request per URL.
-function buildBundle(goodUrl, badUrl, softUrl) {
+// exactly one request per URL. `lateUrl` is drawn for the first frames only.
+function buildBundle(goodUrl, badUrl, softUrl, lateUrl) {
   const dir = mkdtempSync(join(tmpdir(), "functor-remote-e2e-"));
   writeFileSync(
     join(dir, "functor.json"),
@@ -157,6 +168,9 @@ function buildBundle(goodUrl, badUrl, softUrl) {
   );
   const soft = softUrl
     ? `\n      Scene.model(Asset.model("${softUrl}")) |> Scene.translate(Vec3.make(0.0 - 3.0, 0.0, 0.0)),`
+    : "";
+  const late = lateUrl
+    ? `\n      Scene.model(if model.frame < 30.0 then Asset.model("${lateUrl}") else Asset.model("${new URL("/gone.glb", lateUrl)}")),`
     : "";
   writeFileSync(
     join(dir, "game.fun"),
@@ -170,7 +184,7 @@ let draw = (model, tts) =>
     Camera3D.lookAt(Vec3.make(0.0, 2.0, 0.0 - 6.0), Vec3.make(0.0, 0.0, 0.0)),
     Scene.group([
       Scene.model(Asset.model("${goodUrl}")),
-      Scene.model(Asset.model("${badUrl}")) |> Scene.translate(Vec3.make(3.0, 0.0, 0.0)),${soft}
+      Scene.model(Asset.model("${badUrl}")) |> Scene.translate(Vec3.make(3.0, 0.0, 0.0)),${soft}${late}
     ]))
 `,
   );
@@ -184,8 +198,8 @@ let draw = (model, tts) =>
   return { dir, webDir: join(dir, "dist", "web") };
 }
 
-async function runCase({ goodUrl, badUrl, softUrl, label }) {
-  const { dir, webDir } = buildBundle(goodUrl, badUrl, softUrl);
+async function runCase({ goodUrl, badUrl, softUrl, lateUrl, label }) {
+  const { dir, webDir } = buildBundle(goodUrl, badUrl, softUrl, lateUrl);
   const { server: bundleServer, port: bundlePort } = await startBundleServer(webDir);
   const base = `http://127.0.0.1:${bundlePort}`;
   const browser = await chromium.launch({
@@ -277,6 +291,20 @@ async function runCase({ goodUrl, badUrl, softUrl, label }) {
       }
     }
 
+    // A download outliving its place in the scene still settles (a loading
+    // screen waits for it): its failure is reported like any other.
+    for (let i = 0; lateUrl && !assetError(lateUrl); i++) {
+      if (i < 80) {
+        await sleep(250);
+        continue;
+      }
+      throw new Error(
+        `[${label}] no console.error for ${lateUrl}, which failed after the game stopped drawing it. Log tail: ${log
+          .slice(-8)
+          .join(" | ")}`,
+      );
+    }
+
     // Nothing may have thrown uncaught in the page — a wasm panic surfaces as
     // a pageerror, and a dead frame loop would otherwise pass the checks below
     // silently.
@@ -307,7 +335,7 @@ async function runCase({ goodUrl, badUrl, softUrl, label }) {
     console.log(
       `PASS  ${label} — good ${good.status} (${goodUrl}), bad ${bad.status} (${badUrl})${
         softUrl ? ", soft-404 rejected by magic guard" : ""
-      }, console errors present, overlay hidden`,
+      }${lateUrl ? ", undrawn download settled" : ""}, console errors present, overlay hidden`,
     );
   } finally {
     await browser.close();
@@ -328,6 +356,7 @@ async function main() {
       goodUrl: `${origin}/model.glb`,
       badUrl: `${origin}/missing.glb`,
       softUrl: `${origin}/soft404.glb`,
+      lateUrl: `${origin}/late.glb`,
     });
   } catch (e) {
     failures++;

@@ -608,14 +608,14 @@ let tracerNode = (s) =>
     |> Scene.rotateY(Angle.radians(Math.atan2(d.x, d.z)))
     |> Scene.translate(v3(mid))
     // Scene materials have no alpha, so a tracer fades toward black instead.
-    |> Scene.emissive(Color.rgb(0.55 * f, 0.95 * f, 1.0 * f))
+    |> Scene.emissive(Color.rgb(0.55, 0.95, 1.0) |> Color.scale(f))
 
 let sparkNode = (s) =>
   let f = Math.clamp01(s.t) in
   let r = if s.scored then 0.10 + 0.30 * (1.0 - f) else 0.05 + 0.14 * (1.0 - f) in
-  let tint = if s.scored then Color.rgb(2.6 * f, 1.5 * f, 0.4 * f)
-             else Color.rgb(1.5 * f, 1.4 * f, 1.2 * f) in
-  Scene.sphere() |> Scene.scale(r) |> Scene.translate(v3(s.p)) |> Scene.emissive(tint)
+  let hue = if s.scored then Color.rgb(2.6, 1.5, 0.4) else Color.rgb(1.5, 1.4, 1.2) in
+  Scene.sphere() |> Scene.scale(r) |> Scene.translate(v3(s.p))
+    |> Scene.emissive(hue |> Color.scale(f))
 
 // The weapon viewmodel, in camera-local space, then rotated and translated
 // onto the camera by hand. Local -X is screen-right (Ry maps local +X to
@@ -673,11 +673,11 @@ let muzzleFlashNode = (m) =>
     // Kept small: the flash sits ~0.6 units from the near plane, where a
     // half-metre sphere covers half the screen.
     Scene.sphere() |> Scene.scale(0.010 + 0.032 * f)
-      |> Scene.emissive(Color.rgb(1.8 * f, 1.3 * f, 0.5 * f)),
+      |> Scene.emissive(Color.rgb(1.8, 1.3, 0.5) |> Color.scale(f)),
     Scene.cylinder() |> Scene.scaleXYZ(0.007 + 0.014 * f, 0.13 * f, 0.007 + 0.014 * f)
       |> Scene.rotateX(Angle.degrees(90.0))
       |> Scene.translate(Vec3.make(0.0, 0.0, 0.065 * f))
-      |> Scene.emissive(Color.rgb(1.6 * f, 1.1 * f, 0.4 * f)),
+      |> Scene.emissive(Color.rgb(1.6, 1.1, 0.4) |> Color.scale(f)),
   ])
     |> Scene.rotateX(Angle.radians(0.0 - aimPitch(m)))
     |> Scene.rotateY(Angle.radians(aimYaw(m)))

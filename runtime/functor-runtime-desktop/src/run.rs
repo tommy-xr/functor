@@ -1003,9 +1003,16 @@ pub struct Args {
     /// never captures the cursor, so a run doesn't steal input from the user.
     /// A hidden window keeps a valid GL context and framebuffer, so rendering,
     /// --capture-frame, and the debug server's /capture all work unchanged.
+    /// Audio is silent without `--audio`, though `Effect.playThen` still
+    /// completes on time.
     /// Implied by --capture-frame. (With --headless there is no window at all.)
     #[arg(long, conflicts_with = "headless")]
     hidden: bool,
+
+    /// Play sound in a `--hidden` run, for one somebody watches (the desktop
+    /// app streams its game view from one).
+    #[arg(long, conflicts_with = "headless")]
+    audio: bool,
 
     /// Pointer policy selected by the project's `functor.json`.
     #[arg(long, value_enum, default_value_t = CursorPolicyArg::Captured)]
@@ -1403,12 +1410,14 @@ fn leaves_picture(req: &debug_server::DebugRequest) -> bool {
     use debug_server::DebugRequest::*;
     matches!(
         req,
-        Capture(_)
+        Capture(..)
             | Stream(..)
             | State(..)
             | Scene(_)
             | Mirror(_)
             | Trace(_)
+            | Ui(_)
+            | Physics(..)
             | Frames(..)
             | Spikes(_)
             | InputLog(..)
@@ -1503,7 +1512,7 @@ fn apply_camera_command(
 fn service_debug_request(
     req: debug_server::DebugRequest,
     sim: &mut SimDriver,
-    frame: &Frame,
+    frame: &std::sync::Arc<Frame>,
     frame_count: &mut u64,
     // `/state.rendered_frames`: buffer swaps so far (0 in headless).
     rendered_frames: u64,
@@ -1553,13 +1562,13 @@ fn service_debug_request(
     reload: &mut ReloadIndicator,
     // `/state.invariant.gif`.
     failure_recorder: &FailureRecorder,
-    capture: &dyn Fn() -> Result<debug_server::Captured, debug_server::CaptureError>,
+    capture: &dyn Fn(Option<u64>) -> Result<debug_server::Captured, debug_server::CaptureError>,
     mut overlay: Option<OverlayPointer>,
 ) -> bool {
     let mut sampled_input_changed = false;
     match req {
-        debug_server::DebugRequest::Capture(resp) => {
-            let _ = resp.send(capture());
+        debug_server::DebugRequest::Capture(frame, resp) => {
+            let _ = resp.send(capture(frame));
         }
         // The windowed loop answers this itself, so only headless gets here.
         debug_server::DebugRequest::Stream(_, resp) => {
@@ -1669,7 +1678,7 @@ fn service_debug_request(
             });
         }
         debug_server::DebugRequest::Scene(resp) => {
-            let json = serde_json::to_string_pretty(frame)
+            let json = serde_json::to_string_pretty(&**frame)
                 .unwrap_or_else(|e| format!("{{\"error\":{:?}}}", e.to_string()));
             let _ = resp.send(json);
         }
@@ -1679,9 +1688,15 @@ fn service_debug_request(
                 rendered_frames,
                 tts,
                 view: Some(frame.camera.clone()),
-                scene: std::sync::Arc::new(frame.clone()),
+                scene: frame.clone(),
             }));
         }
+        debug_server::DebugRequest::Physics(query, resp) => sim.post(move |_| {
+            let _ = resp.send(functor_runtime_common::physics_summary::of_game(&query));
+        }),
+        debug_server::DebugRequest::Ui(resp) => sim.post(move |g| {
+            let _ = resp.send(functor_runtime_common::ui_controls::UiTrees::of(g));
+        }),
         debug_server::DebugRequest::Trace(resp) => {
             // The paused-inspector trace (visual-debugger PR2). Paused-ness is a
             // clock property: while paused the last real frame's journal is
@@ -2286,7 +2301,7 @@ fn run_headless(
                     &telemetry,
                     &mut reload,
                     &failure_recorder,
-                    &|| {
+                    &|_| {
                         Err(debug_server::CaptureError::Unavailable(
                             "capture is unavailable in --headless mode".to_string(),
                         ))
@@ -2865,13 +2880,17 @@ Escape releases while captured"
         // capture) runs record the fixed clip instead of real hardware.
         let mut mic = mic::DesktopMic::new(args.hidden || args.capture_frame.is_some());
 
-        // Audio device, owned by the host (survives hot reload). `None` when no
-        // device is available — audio commands are then drained and dropped.
+        // Audio device, owned by the host (survives hot reload); a hidden run
+        // without `--audio` plays silently, opening none. `None` when no device is available — audio commands are then drained and dropped.
         // `playThen` completions come back over this channel and are reported to
         // the game before the next tick (like net results). The player is `mut`
         // so the listener can be updated from each frame's camera.
         let (audio_tx, audio_rx) = std::sync::mpsc::channel::<u64>();
-        let mut audio_player = audio::AudioPlayer::new(audio_tx, asset_cache.clone());
+        let mut audio_player = audio::AudioPlayer::new(
+            hidden && !args.audio,
+            audio_tx,
+            asset_cache.clone(),
+        );
 
         // Xreal head tracking: a background thread owns the TCP stream +
         // sensor fusion; the loop reads the latest orientation each frame and
@@ -5025,8 +5044,11 @@ Escape again to quit"
                                 let _ = resp.send(refused.map(|()| "ok".to_string()));
                                 continue;
                             }
-                            debug_server::DebugRequest::Capture(resp) if visitor_drawn => {
-                                woken = Some(debug_server::DebugRequest::Capture(resp));
+                            debug_server::DebugRequest::Capture(wanted, resp)
+                                if visitor_drawn
+                                    && wanted.is_none_or(|wanted| snapshot.state_frame() >= wanted) =>
+                            {
+                                woken = Some(debug_server::DebugRequest::Capture(wanted, resp));
                                 without_visitor = true;
                                 picture_request = true;
                                 break;
@@ -5050,7 +5072,13 @@ Escape again to quit"
                             }
                             req => req,
                         };
-                        let seeks = matches!(req, debug_server::DebugRequest::Seek(..));
+                        let renumbers = matches!(
+                            req,
+                            debug_server::DebugRequest::Seek(..)
+                                | debug_server::DebugRequest::Rewind(..)
+                                | debug_server::DebugRequest::LoadProject(..)
+                                | debug_server::DebugRequest::Reset(_)
+                        );
                         let fixed_sample = clock.is_fixed_time() && input_script.is_none();
                         let state_input = if fixed_sample {
                             fixed_input_snapshot.clone()
@@ -5107,7 +5135,11 @@ Escape again to quit"
                             &mut reload,
                             &failure_recorder,
                             // GL readback on the render thread (a real Failed on error).
-                            &|| {
+                            &|wanted| {
+                                let shown = snapshot.state_frame();
+                                if wanted.is_some_and(|wanted| shown < wanted) {
+                                    return Err(debug_server::CaptureError::NotYet(shown));
+                                }
                                 functor_runtime_common::frame_capture::encode_bound_framebuffer_png(
                                     &gl,
                                     fb_width as u32,
@@ -5115,6 +5147,7 @@ Escape again to quit"
                                 )
                                     .map(|png| debug_server::Captured {
                                         png,
+                                        frame: shown,
                                         step_error: snapshot.step_error.clone(),
                                     })
                                     .map_err(debug_server::CaptureError::Failed)
@@ -5151,8 +5184,8 @@ Escape again to quit"
                             );
                         }
                         // Like `/camera`: a `/capture` that follows reads the
-                        // frame sought, not this one.
-                        if seeks {
+                        // frame moved to, not this one.
+                        if renumbers {
                             break;
                         }
                     }
