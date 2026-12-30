@@ -14,6 +14,10 @@ They come from `functor-lang/src/code.rs`, and every error type requires one.
 This table is tested against it (`UPDATE_GOLDENS=1 cargo test -p functor-lang
 --test codes` rewrites it).
 
+The programs in `functor-lang/tests/must_reject/<code>/` and, with the engine,
+`cli/tests/must_reject/<code>/` must each be rejected with that code. Every
+`parse.`, `name.` and `check.` code has one.
+
 <!-- codes: generated -->
 | Code | Means |
 | --- | --- |

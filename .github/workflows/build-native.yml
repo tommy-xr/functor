@@ -141,7 +141,7 @@ jobs:
       # test; no GPU: its one launched game runs headless), and a play-test
       # failure's replay command; and each kind of error's `--json` code.
       - name: Test MCP over HTTP, play-test replays and diagnostic codes
-        run: cargo test -p functor-cli --test mcp_http --test default_app --test play_replay --test diagnostics
+        run: cargo test -p functor-cli --test mcp_http --test default_app --test play_replay --test diagnostics --test must_reject
 
       # `POST /pick` with a controller, also headless.
       - name: Test controller picks
