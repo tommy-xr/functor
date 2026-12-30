@@ -18103,6 +18103,33 @@ colorSpace: Texture.Srgb, pixels: Bytes.fromU8([200.0, 100.0, 50.0]) })\n\
         }\n\
         let room = Model.static(roomData)\n";
 
+    /// `Model.raycast` meets a merged scene's nearest face from either side,
+    /// with its normal toward the ray; past it, or along nothing, it misses.
+    #[test]
+    fn model_raycast_meets_what_is_drawn() {
+        let value = eval_with_prelude(
+            "let v = Vec3.make\n\
+             let sign = Model.fromScene(Scene.group([\n\
+               Scene.cube() |> Scene.scaleXYZ(4.0, 2.0, 0.1) |> Scene.translate(v(0.0, 0.0, -3.0)) |> Scene.color(Color.rgb(1.0, 0.0, 0.0)),\n\
+               Scene.quad() |> Scene.translate(v(0.0, 5.0, -3.0)) |> Scene.color(Color.rgb(1.0, 0.0, 0.0)) ]))\n\
+             let hit = (o, d) => Model.raycast({ origin: o, direction: d }, sign)\n\
+               |> Option.map((h) => [Vec3.x(h.point), Vec3.y(h.point), Vec3.z(h.point), Vec3.z(h.normal), h.distance])\n\
+             let main = () => [hit(v(1.0, 0.5, 0.0), v(0.0, 0.0, -2.0)), hit(v(0.0, 5.0, 0.0), v(0.0, 0.0, -1.0)),\n\
+               hit(v(0.0, 5.0, -6.0), v(0.0, 0.0, 1.0)), hit(v(0.0, 3.0, 0.0), v(0.0, 0.0, -1.0)), hit(v(0.0, 0.0, 0.0), v(0.0, 0.0, 0.0))]\n",
+        )
+        .unwrap_or_else(|e| panic!("raycast: {e}"));
+        let json = value_to_json(&value);
+        for (i, want) in [[1.0, 0.5, -2.95, 1.0, 2.95], [0.0, 5.0, -3.0, 1.0, 3.0], [0.0, 5.0, -3.0, -1.0, 3.0]].iter().enumerate() {
+            let got: Vec<f64> = json[i]["args"][0].as_array().unwrap_or_else(|| panic!("hit {i}: {json}")).iter().map(|v| v.as_f64().unwrap()).collect();
+            assert!(got.iter().zip(want).all(|(a, b)| (a - b).abs() < 1e-5), "hit {i}: {got:?}");
+        }
+        assert_eq!((&json[3]["$ctor"], &json[4]["$ctor"]), (&"Option.None".into(), &"Option.None".into()));
+        let skinned = eval_with_prelude("let arm = Model.rig([{ name: \"a\", parent: Option.None, at: Vec3.make(0.0, 0.0, 0.0), scene: Scene.cube() |> Scene.color(Color.rgb(1.0, 1.0, 1.0)) }])\n\
+            let main = Model.raycast({ origin: Vec3.make(0.0, 0.0, 9.0), direction: Vec3.make(0.0, 0.0, -1.0) }, arm)\n")
+            .err().unwrap();
+        assert!(skinned.contains("Model.raycast: a skinned model"), "{skinned}");
+    }
+
     /// A static model draws through `Scene.modelOf`, has no rig, and rides
     /// `GET /scene` inline (its pixel texture too) and back.
     #[test]

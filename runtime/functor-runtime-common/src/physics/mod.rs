@@ -47,7 +47,7 @@ pub use registry::*;
 pub use room::{publish_fused_room, wants_fused_room, RoomMeshes};
 pub use scene::*;
 pub use timeline::*;
-pub use trimesh::TriMeshData;
+pub use trimesh::{TriMeshData, TriMeshHit};
 #[cfg(test)]
 pub(crate) use trimesh::builds as trimesh_builds;
 pub use world::*;

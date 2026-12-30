@@ -23,6 +23,16 @@ pub struct TriMeshData {
     compiled: OnceLock<SharedShape>,
 }
 
+/// Where a ray meets a mesh, in the mesh's space.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TriMeshHit {
+    pub point: [f32; 3],
+    /// The face's unit normal, on the side the ray comes from.
+    pub normal: [f32; 3],
+    /// Along the ray, whatever its direction's length.
+    pub distance: f32,
+}
+
 impl TriMeshData {
     /// Validate and keep the non-degenerate triangles. Errors name the field.
     pub fn new(positions: Vec<[f32; 3]>, triangles: Vec<[u32; 3]>) -> Result<TriMeshData, String> {
@@ -70,6 +80,23 @@ impl TriMeshData {
         let n = self.source.len() as u32;
         let kept = if kept >= n { kept - n } else { kept };
         self.source.get(kept as usize).copied()
+    }
+
+    /// The first triangle a ray meets, from either side. `None` for a zero or
+    /// non-finite direction.
+    pub fn raycast(&self, origin: [f32; 3], direction: [f32; 3]) -> Option<TriMeshHit> {
+        let direction = Vector::from(direction);
+        let length = direction.length();
+        if !(length > 0.0 && length.is_finite()) {
+            return None;
+        }
+        let ray = Ray::new(Vector::from(origin), direction / length);
+        let hit = self.shape().cast_local_ray_and_get_normal(&ray, f32::MAX, true)?;
+        Some(TriMeshHit {
+            point: ray.point_at(hit.time_of_impact).into(),
+            normal: hit.normal.into(),
+            distance: hit.time_of_impact,
+        })
     }
 
     /// The compiled shape, built on first use.

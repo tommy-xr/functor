@@ -1526,7 +1526,8 @@ share one GPU upload and `Scene.animate` poses each with the data's own clip and
 joint names. Clips loop seamlessly (the last frame interpolates back to the
 first), and a key REPLACES the joint's rest rotation/translation, as glTF
 channels do. `Model.pose(anim, m)` skins on the CPU (positions as `Bytes`) for
-`expect` tests; `Model.inspect(m)` lists joints and clips. `texture:
+`expect` tests; `Model.inspect(m)` lists joints and clips.
+`Model.raycast(ray, m)` is where a ray first meets a static model, as drawn. `texture:
 Option.Some(Asset.texture("skin.gif"))` samples a base color at the uvs (v = 0 is
 the image top, as in glTF); `Option.None` draws white. See `examples/skinned`.
 `Model.fromScene(scene)` merges primitives, solids, instanced copies and other

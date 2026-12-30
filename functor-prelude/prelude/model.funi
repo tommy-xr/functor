@@ -205,3 +205,18 @@ let rig : (List<rigJoint>) => t
 let pose : (Anim.t, t) => Bytes.t
 /// The model's counts, joint names and clips.
 let inspect : (t) => info
+/// Where a ray first meets a model: the point, the surface's unit normal on the
+/// ray's side, and the distance from the ray's origin, all in the model's space.
+type hit = { point: Vec3.t, normal: Vec3.t, distance: float }
+/// The first of a static model's triangles along a ray, met from either side,
+/// or `Option.None`: what a shot or a pointer meets, exactly as drawn, with no
+/// physics body. For a model drawn moved or turned, take the ray into the
+/// model's space first. A skinned model is an error.
+///
+/// The first call builds a search tree over the triangles, so call it once
+/// while loading if a hitch would show; later ones cost microseconds.
+///
+/// ```
+/// let mark = Model.raycast({ origin: eye, direction: aim }, sign) |> Option.map((h) => h.point)
+/// ```
+let raycast : (Camera3D.ray, t) => Option.t<hit>
