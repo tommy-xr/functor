@@ -61,13 +61,7 @@ impl CodedError {
         std::io::Error::other(CodedError {
             code: error.code,
             message: format!("{context}{}", error.render()),
-            at: Some(Place {
-                file: error.path.display().to_string(),
-                line: error.line,
-                col: error.col,
-                end_line: error.end_line,
-                end_col: error.end_col,
-            }),
+            at: Some(Place::of(&error)),
         })
     }
 
@@ -90,6 +84,26 @@ pub struct Place {
     col: usize,
     end_line: usize,
     end_col: usize,
+}
+
+impl Place {
+    fn of(error: &ProjectError) -> Place {
+        Place {
+            file: error.path.display().to_string(),
+            line: error.line,
+            col: error.col,
+            end_line: error.end_line,
+            end_col: error.end_col,
+        }
+    }
+}
+
+/// Another place that explains a diagnostic, and what happened there.
+#[derive(Clone, Debug, Serialize)]
+pub struct Related {
+    #[serde(flatten)]
+    at: Place,
+    message: String,
 }
 
 impl std::fmt::Display for CodedError {
@@ -176,6 +190,8 @@ pub enum Event {
         message: String,
         #[serde(skip_serializing_if = "Option::is_none")]
         source_line: Option<String>,
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        related: Vec<Related>,
     },
     /// The wasm dev server bound and is serving.
     #[cfg(feature = "web")]
@@ -347,7 +363,16 @@ impl Event {
             end_col: Some(error.end_col),
             message: error.message,
             source_line,
+            related: Vec::new(),
         }
+    }
+
+    /// This diagnostic, with `cause`'s place among its related ones.
+    pub fn caused_by(mut self, cause: &ProjectError) -> Event {
+        if let Event::Diagnostic { related, .. } = &mut self {
+            related.push(Related { at: Place::of(cause), message: cause.message.clone() });
+        }
+        self
     }
 
     /// The event for the error that ends a command.

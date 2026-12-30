@@ -41,6 +41,9 @@ pub struct ExpectCase {
     /// `None` when the expect held; otherwise the error at it, saying why (a
     /// rendered comparison, or a located runtime error).
     pub failure: Option<ProjectError>,
+    /// The run-time error that stopped it, where it happened: often in a
+    /// function it calls, such as a broken contract's clause.
+    pub cause: Option<ProjectError>,
 }
 
 /// Every expect in the project, in source order.
@@ -149,12 +152,19 @@ pub fn run_expects_in(project: &functor_lang::project::Project) -> Result<Expect
             };
             let failure =
                 failure.map(|(code, message)| project.sources.error(code, report.span, message));
+            let cause = match &report.outcome {
+                functor_lang::ExpectOutcome::Error(error) => {
+                    Some(project.sources.error(Code::RunError, error.span, error.message.clone()))
+                }
+                _ => None,
+            };
             ExpectCase {
                 file: file.path.clone(),
                 line,
                 col,
                 source_line: nth_line(&file.src, line),
                 failure,
+                cause,
             }
         })
         .collect();
