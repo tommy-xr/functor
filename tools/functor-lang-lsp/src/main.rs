@@ -615,20 +615,29 @@ fn publish_diagnostics(
     text: &str,
     documents: &HashMap<String, String>,
 ) {
-    if let Some(path) = uri_to_path(uri) {
-        if publish_project(writer, uri, documents) {
-            return;
-        }
-        write_diagnostics(writer, uri, standalone_diagnostics(&path, text));
-        return;
+    if !publish_project(writer, uri, documents) {
+        write_diagnostics(writer, uri, standalone_diagnostics(uri_to_path(uri).as_deref(), text));
     }
+}
 
-    // Untitled buffers have no filesystem project.
+fn standalone_diagnostics(path: Option<&Path>, text: &str) -> Vec<Value> {
+    if let Some(path) = path {
+        if let Ok(project) = functor_lang::project::load_single_file_with_bundled_modules(
+            path, text, &functor_prelude::bundled_modules(),
+        ) {
+            return file_diagnostics(project.sources.file_by_path(path).unwrap(), &project.check());
+        }
+    }
+    // Untitled buffers and standalone modules whose names collide with the file stem.
     let diagnostic = |code: functor_lang::Code, message: &str, span: functor_lang::Span| {
         diagnostic(span_to_range(text, span), code, message)
     };
-    let parsed = functor_lang::parse(text);
-    let diagnostics = match parsed {
+    let parsed = if path.and_then(Path::extension).is_some_and(|e| e == "funi") {
+        functor_lang::parse_interface(text)
+    } else {
+        functor_lang::parse(text)
+    };
+    match parsed {
         Err(err) => vec![diagnostic(err.code, &err.message, err.span)],
         Ok(program) => match functor_lang::lower(program) {
             Err(err) => vec![diagnostic(err.code, &err.message, err.span)],
@@ -637,8 +646,7 @@ fn publish_diagnostics(
                 .map(|err| diagnostic(err.code, &err.message, err.span))
                 .collect(),
         },
-    };
-    write_diagnostics(writer, uri, diagnostics);
+    }
 }
 
 fn diagnostic(range: Value, code: functor_lang::Code, message: &str) -> Value {
@@ -649,15 +657,6 @@ fn diagnostic(range: Value, code: functor_lang::Code, message: &str) -> Value {
         "source": "functor-lang",
         "message": message,
     })
-}
-
-fn standalone_diagnostics(path: &Path, text: &str) -> Vec<Value> {
-    match functor_lang::project::load_single_file_with_bundled_modules(
-        path, text, &functor_prelude::bundled_modules(),
-    ) {
-        Ok(project) => file_diagnostics(project.sources.file_by_path(path).unwrap(), &project.check()),
-        Err(err) => load_diagnostics(&err, path, text),
-    }
 }
 
 fn file_diagnostics(file: &functor_lang::project::SourceFile, errors: &[functor_lang::CheckError]) -> Vec<Value> {
@@ -717,7 +716,7 @@ fn publish_project(
         // A deleted sibling may still be open with an old project error.
         let diagnostics = diagnostics.or_else(|| {
             (!path.exists() && path.parent().zip(entry.parent()).is_some_and(|(a, b)| same_path(a, b)))
-                .then(|| standalone_diagnostics(&path, text))
+                .then(|| standalone_diagnostics(Some(&path), text))
         });
         if let Some(diagnostics) = diagnostics {
             write_diagnostics(writer, uri, diagnostics);
@@ -1603,6 +1602,12 @@ mod tests {
     }
 
     #[test]
+    fn standalone_module_can_share_the_file_stem() {
+        let errors = standalone_diagnostics(Some(Path::new("widget.fun")), "module Widget { let x = 1.0 }");
+        assert!(errors.is_empty(), "{errors:?}");
+    }
+
+    #[test]
     fn interface_diagnostics_use_interface_parser() {
         let mut output = Vec::new();
         publish_diagnostics(
@@ -1847,12 +1852,36 @@ mod inspector_server_tests {
         assert_eq!(errors[2], &json!([]));
 
         std::fs::remove_file(dir.join("utils.fun")).unwrap();
+        // Even through a directory alias, the deleted buffer must get a fresh result.
+        #[cfg(unix)]
+        let utils = {
+            std::os::unix::fs::symlink(&dir, dir.join("alias")).unwrap();
+            path_to_uri(&dir.join("alias/utils.fun"))
+        };
         let docs = HashMap::from([(game.clone(), "let a = 1.0".into()), (utils.clone(), "let b = 1.0".into())]);
         let mut output = Vec::new();
         publish_project(&mut output, &game, &docs);
         let mut input = output.as_slice();
         let mut updates = std::iter::from_fn(|| read_message(&mut input));
         assert!(updates.any(|m| m["params"]["uri"] == utils && m["params"]["diagnostics"] == json!([])));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn outer_refresh_leaves_nested_project_alone() {
+        let dir = std::env::temp_dir().join(format!("lsp-nested-{}", std::process::id()));
+        let src = dir.join("src");
+        std::fs::create_dir_all(src.join("other")).unwrap();
+        std::fs::write(dir.join("functor.json"), r#"{"entry":"src/game.fun"}"#).unwrap();
+        std::fs::write(src.join("functor.json"), r#"{"entry":"other/main.fun"}"#).unwrap();
+        std::fs::write(src.join("other/main.fun"), "let x = 1.0").unwrap();
+        std::fs::write(src.join("game.fun"), "let a = 1.0").unwrap();
+        let nested = path_to_uri(&src.join("game.fun"));
+        let outer = path_to_uri(&dir.join("scratch.fun"));
+        let messages = drive(vec![open(&nested, "let a = 1.0"), open(&outer, "let b = 1.0")]);
+        let updates = messages.iter().filter(|m| m["method"] == "textDocument/publishDiagnostics")
+            .map(|m| m["params"]["uri"].as_str().unwrap()).collect::<Vec<_>>();
+        assert_eq!(updates, [nested.as_str(), outer.as_str()]);
         std::fs::remove_dir_all(dir).unwrap();
     }
 
