@@ -458,6 +458,24 @@ pub(super) fn register(reg: &mut crate::host_registry::Registry) {
             ])
         },
     );
+    reg.fn2(
+        "Model.raycast",
+        "Model.raycast({ origin, direction }, model)",
+        |ray: super::solid::Ray, model: FunctorLangModel| {
+            if !model.0.is_static() {
+                return Err("Model.raycast: a skinned model's triangles move with its pose; pass a static one".to_string());
+            }
+            let double = |v: [f32; 3]| v.map(f64::from);
+            let hit = model.0.raycast(ray.origin.map(|c| c as f32), ray.direction);
+            Ok(crate::input::option_value(hit.map(|hit| {
+                crate::input::record([
+                    ("point", super::solid::vec3_value(double(hit.point))),
+                    ("normal", super::solid::vec3_value(double(hit.normal))),
+                    ("distance", Value::Number(hit.distance as f64)),
+                ])
+            })))
+        },
+    );
     reg.fn1(
         "Scene.modelOf",
         "Scene.modelOf(model)",

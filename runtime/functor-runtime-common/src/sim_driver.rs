@@ -612,7 +612,7 @@ fn snapshot(game: &mut dyn Game, req: FrameRequest, drain_preloads: bool) -> Sim
         ui: if req.ui { game.ui() } else { View::Empty },
         webview_html: req
             .webview
-            .then(|| game.webview().map(|node| node.to_html()))
+            .then(|| game.webview().map(|node| node.to_blitz_html()))
             .flatten(),
         audio_commands: parse_drain(&game.audio_drain_commands(), "audio"),
         haptics: crate::haptics::take(),

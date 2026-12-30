@@ -631,6 +631,122 @@ fn squaring_one_unsolved_operand_is_not_ambiguous() {
     );
 }
 
+/// A brand that declares `-` can be negated, and keeps its brand.
+const SUB: &str = "unit px (-) = (a, b) => Px(unwrap(a) - unwrap(b))\n";
+const LESS: &str = "unit px (<) = (a, b) => unwrap(a) < unwrap(b)\n";
+
+#[test]
+fn a_brand_that_subtracts_negates() {
+    let src = format!(
+        "{PX}{SUB}let gap = 3px\n\
+         let flip = (p: Px) => -p\n\
+         let main = () => (-gap, -flip(gap), -(1px + gap), 5px - -gap, [gap] |> List.map((p) => -p))\n"
+    );
+    assert!(check_src(&src).is_empty(), "{:?}", check_src(&src));
+    assert_eq!(main_result(&src), "(Px(-3), Px(3), Px(-4), Px(8), [Px(-3)])");
+    let diags = check_src(&format!("{PX}{SUB}let gap = 3px\nlet bad: float = -gap\n"));
+    assert!(diags.iter().any(|d| d.contains("expected float, got Px")), "{diags:?}");
+}
+
+/// An operand nothing else pins down is a float, as without units, so
+/// `(x) => -x` needs no annotation; a result or a use that names the brand
+/// decides it.
+#[test]
+fn an_unannotated_negation_is_a_float_unless_something_says_otherwise() {
+    let clean = |src: &str| {
+        let diags = check_src(&format!("{PX}{SUB}{src}\n"));
+        assert!(diags.is_empty(), "{src}: {diags:?}");
+    };
+    clean("let neg = (x) => -x\nlet n: float = neg(2.0)");
+    clean("let f = (x, y) => -x - y\nlet n: float = f(2.0, 1.0)");
+    clean("let neg = (x): Px => -x\nlet n = neg(2px)");
+    clean("let left = (x) => -x + 1px\nlet n = left(2px)");
+    // Beside a binary node that is itself undecided, in either order.
+    for body in [
+        "-(x + y)",
+        "-(x * y)",
+        "(x - y) * -x",
+        "if x < y then -x else y",
+        "if x < y then -y else 0.0 - x",
+        "let d = x - y in -d",
+    ] {
+        clean(&format!("{LESS}let f = (x, y) => {body}\nlet n: float = f(2.0, 1.0)"));
+    }
+    clean("let f = (x, y) => (x + y, -x)\nlet n: (float, float) = f(2.0, 1.0)");
+    // The brand reaches an operand through any chain of `+`, `-` and unary `-`.
+    for (body, shown) in [
+        ("-(-x) - y", "1"),
+        ("-(x + y)", "-3"),
+        ("-x + y", "-1"),
+        ("-x + -y", "-3"),
+        ("(-x + y) - (y - x)", "0"),
+        ("let d = -y * 2.0 in x + y", "3"),
+        ("let s = x + y in let d = -y * 2.0 in d + s", "1"),
+        ("-(x * 2.0) + (x + y)", "-1"),
+    ] {
+        let src = format!("{PX}{SUB}let f = (x, y): Px => {body}\nlet main = () => f(2px, 1px)\n");
+        assert!(check_src(&src).is_empty(), "{body}: {:?}", check_src(&src));
+        assert_eq!(main_result(&src), format!("Px({shown})"), "{body}");
+    }
+    // Evidence arriving after a scaling, as well as before it.
+    clean("let f = (x, y) => (-x * 2.0, x + y + 1px)\nlet n = f(1px, 2px)");
+    clean("let f = (x, y) => (x + y + 1px, -x * 2.0)\nlet n = f(1px, 2px)");
+    // A gradual operand is whatever its use wants, and a float without one.
+    clean("let f = (m): Px => -m.yaw\nlet g = (m) => -m.yaw + 1px\nlet h = (m) => -m.yaw\nlet n: float = h({ yaw: 1.0 })");
+    // Neither a negation nor what it makes a float is ever a record…
+    for body in [
+        "(-x).len",
+        "let y = -x in y.len",
+        "let y = -x in { y with n: 1.0 }",
+        "(-x * 2.0).len",
+        "(-x + y).len",
+        "{ (-x * 2.0) with n: 1.0 }",
+        "if -x < y then 1.0 else y.len",
+    ] {
+        let diags = check_src(&format!("{PX}{SUB}{LESS}let f = (x, y) => {body}\n"));
+        assert_eq!(diags.len(), 1, "{body}: {diags:?}");
+        assert!(diags[0].contains("on float, not a record"), "{body}: {diags:?}");
+    }
+    // …and nothing else is refused: these run, one branch at a time.
+    for body in [
+        "if -y == 1.0 then x * 2.0 else x.size",
+        "let p = x * 2.0 in if -x == 5.0 then p.size else p",
+    ] {
+        clean(&format!("let f = (x, y) => {body}"));
+    }
+    // A negation does not settle a node it says nothing about.
+    let diags = check_src(&format!("{PX}{SUB}let f = (x, y, z) => (x + y, -z)\n"));
+    assert_eq!(diags.len(), 1, "{diags:?}");
+    assert!(diags[0].contains("annotate an operand"), "{diags:?}");
+    let diags = check_src(&format!("{PX}{SUB}let neg = (x) => -x\nlet n = neg(2px)\n"));
+    assert!(diags.iter().any(|d| d.contains("expected float, got Px")), "{diags:?}");
+}
+
+/// Without a declared `-`, both the checker and the interpreter say what the
+/// brand does have; a plain variant gets no unit advice.
+#[test]
+fn a_brand_that_does_not_subtract_cannot_be_negated() {
+    let src = format!("{PX}let gap = 3px\nlet main = () => -gap\n");
+    let diags = check_src(&src);
+    assert_eq!(diags.len(), 1, "{diags:?}");
+    assert!(
+        diags[0].contains("unary `-` needs a float operand, got Px — `Px` declares `+`, `*`, but not `-`"),
+        "{diags:?}"
+    );
+    let run_error = |src: &str| {
+        let module = functor_lang::lower(functor_lang::parse(src).expect("parses")).expect("lowers");
+        functor_lang::run(&module, Tracing::Off).err().expect("refused").error.message
+    };
+    assert_eq!(
+        run_error(&src),
+        "cannot negate a variant — `Px` declares `+`, `*`, but not `-`"
+    );
+    assert_eq!(
+        run_error("type T = | T(n: float)\nlet main = () => -T(1.0)\n"),
+        "cannot negate a variant"
+    );
+}
+
 /// With no operator declared anywhere, arithmetic infers exactly as it always
 /// has: the ambiguity error can only fire where an ambiguity exists.
 #[test]

@@ -316,10 +316,10 @@ let drawLives = (lives: float): List<Sprite.t> =>
 
 let phaseLabel = (phase: Phase): string =>
   match phase with
-  | Ready => "SPACE OR CLICK TO LAUNCH"
+  | Ready => "TAP OR SPACE TO LAUNCH"
   | Playing => ""
-  | Won => "BOARD CLEARED!  SPACE TO RESTART"
-  | GameOver => "GAME OVER  //  SPACE TO RETRY"
+  | Won => "BOARD CLEARED!  TAP OR SPACE"
+  | GameOver => "GAME OVER  //  TAP OR SPACE"
 
 let draw = (model: Model, tts: float): Frame.t =>
   let bricks = model.bricks |> List.map(drawBrick) in
@@ -386,6 +386,8 @@ let draw = (model: Model, tts: float): Frame.t =>
       Sprite.group(lives),
       prompt,
     ]))
+    // Above and below, in a window of another shape.
+    |> Frame.withClearColor(navy)
 
 expect List.length(makeBricks()) == 40.0
 expect (launchOrRestart(init)).phase == Playing

@@ -63,7 +63,7 @@ use crate::ast::*;
 use crate::lexer::{describe, lex, Token, TokenKind};
 use crate::reads::ReadClass;
 use crate::span::Span;
-use crate::ParseError;
+use crate::{Code, ParseError};
 
 /// Parse a whole source file into a [`Program`].
 pub fn parse(src: &str) -> Result<Program, ParseError> {
@@ -176,6 +176,7 @@ impl Parser<'_> {
 
     fn error<T>(&self, expected: &str) -> Result<T, ParseError> {
         Err(ParseError {
+            code: Code::ParseUnexpected,
             message: format!("expected {expected}, found {}", describe(self.peek_kind())),
             span: self.peek().span,
         })
@@ -288,6 +289,7 @@ impl Parser<'_> {
         let kw = self.bump();
         if self.interface {
             return Err(ParseError {
+                code: Code::ParseMisplaced,
                 message: "interface files (.funi) declare signatures — inline `module` \
 declarations belong in a `.fun` file"
                     .to_string(),
@@ -297,6 +299,7 @@ declarations belong in a `.fun` file"
         let (name, name_span) = self.expect_ident("a module name after `module`")?;
         if !starts_uppercase(&name) {
             return Err(ParseError {
+                code: Code::ParseForm,
                 message: format!(
                     "module names are capitalized: `module {}`",
                     capitalize(&name)
@@ -315,6 +318,7 @@ declarations belong in a `.fun` file"
                 }
                 TokenKind::Ident(kw) if kw == "module" => {
                     return Err(ParseError {
+                        code: Code::ParseMisplaced,
                         message: "nested modules are not supported yet — declare \
 `module` blocks at the top level of the file"
                             .to_string(),
@@ -323,6 +327,7 @@ declarations belong in a `.fun` file"
                 }
                 TokenKind::Ident(kw) if kw == "open" => {
                     return Err(ParseError {
+                        code: Code::ParseMisplaced,
                         message: format!(
                             "`open` inside `module {name}` is not supported yet — move it to \
 the top level of the file"
@@ -334,6 +339,7 @@ the top level of the file"
                 // scope — declare them at the file's top level.
                 TokenKind::Ident(kw) if kw == "unit" => {
                     return Err(ParseError {
+                        code: Code::ParseMisplaced,
                         message: format!(
                             "`unit` inside `module {name}` is not supported — units are \
 project-wide, so declare them at the top level of the file"
@@ -378,6 +384,7 @@ project-wide, so declare them at the top level of the file"
         // needs teaching — it reads as a name, not a unit.
         if suffix.starts_with('_') {
             return Err(ParseError {
+                code: Code::ParseForm,
                 message: format!(
                     "a unit suffix starts with a letter: `{suffix}` cannot follow a number"
                 ),
@@ -433,6 +440,7 @@ project-wide, so declare them at the top level of the file"
             // exact rather than a bare list.
             TokenKind::BangEq => {
                 return Err(ParseError {
+                    code: Code::ParseForm,
                     message: "`!=` is derived from `==` — declare `unit <suffix> (==)` and `!=` \
 follows".to_string(),
                     span: op_span,
@@ -440,6 +448,7 @@ follows".to_string(),
             }
             TokenKind::Gt | TokenKind::LtEq | TokenKind::GtEq => {
                 return Err(ParseError {
+                    code: Code::ParseForm,
                     message: "`>`, `<=`, and `>=` are derived from `<` — declare \
 `unit <suffix> (<)` and all three follow"
                         .to_string(),
@@ -476,6 +485,7 @@ follows".to_string(),
         let (mut module, mut module_span) = self.expect_ident("a module name after `open`")?;
         if !starts_uppercase(&module) {
             return Err(ParseError {
+                code: Code::ParseForm,
                 message: format!(
                     "module names are capitalized: `open {}`",
                     capitalize(&module)
@@ -488,6 +498,7 @@ follows".to_string(),
             let (segment, span) = self.expect_ident("a module name after `.`")?;
             if !starts_uppercase(&segment) {
                 return Err(ParseError {
+                    code: Code::ParseForm,
                     message: format!("module names are capitalized: `{}`", capitalize(&segment)),
                     span,
                 });
@@ -507,6 +518,7 @@ follows".to_string(),
         let kw = self.bump();
         if self.interface {
             return Err(ParseError {
+                code: Code::ParseMisplaced,
                 message: "interface files (.funi) declare signatures — `expect` tests belong \
 in a `.fun` file"
                     .to_string(),
@@ -548,6 +560,7 @@ in a `.fun` file"
         let span = self.bump().span;
         if !(1.0..=1_000_000.0).contains(&count) || count.fract() != 0.0 {
             return Err(ParseError {
+                code: Code::ForallCount,
                 message: format!("a `forall` case count must be a whole number from 1 to 1000000, got {count}"),
                 span,
             });
@@ -597,6 +610,7 @@ in a `.fun` file"
         let kw = self.bump();
         if self.peek_kind() == &TokenKind::Mut {
             return Err(ParseError {
+                code: Code::ParseMisplaced,
                 message: "top-level bindings cannot be mutable (globals are the hot-reload \
 rebind surface); `mut` is for `let mut … in …` inside a function"
                     .to_string(),
@@ -608,6 +622,7 @@ rebind surface); `mut` is for `let mut … in …` inside a function"
         if self.interface {
             // `.funi`: a bodyless signature `let name : Type`.
             let ty = ty.ok_or_else(|| ParseError {
+                code: Code::ParseForm,
                 message: "a signature needs a type: `let name : Type`".to_string(),
                 span: name_span,
             })?;
@@ -615,6 +630,7 @@ rebind surface); `mut` is for `let mut … in …` inside a function"
                 // A full-sentence message, so build the error directly rather
                 // than routing through `error()`'s "expected …, found …" shape.
                 return Err(ParseError {
+                    code: Code::ParseMisplaced,
                     message:
                         "interface files (.funi) declare signatures, not definitions — drop the `= …`"
                             .to_string(),
@@ -647,6 +663,7 @@ rebind surface); `mut` is for `let mut … in …` inside a function"
         let kw = self.bump();
         if !self.interface {
             return Err(ParseError {
+                code: Code::ParseMisplaced,
                 message: "`impure[…]` declares what a host built-in reads, in a `.funi` \
 interface — `.fun` code is never annotated"
                     .to_string(),
@@ -660,6 +677,7 @@ interface — `.fun` code is never annotated"
             let Some(class) = ReadClass::from_name(&name) else {
                 let known: Vec<&str> = ReadClass::ALL.iter().map(|c| c.name()).collect();
                 return Err(ParseError {
+                    code: Code::ParseForm,
                     message: format!(
                         "unknown read class `{name}` — the registered classes are {}",
                         known.join(", ")
@@ -669,6 +687,7 @@ interface — `.fun` code is never annotated"
             };
             if reads.contains(&class) {
                 return Err(ParseError {
+                    code: Code::NameDuplicate,
                     message: format!("read class `{name}` is listed twice"),
                     span,
                 });
@@ -712,6 +731,7 @@ interface — `.fun` code is never annotated"
                 };
                 if params.contains(&param) {
                     return Err(ParseError {
+                        code: Code::NameDuplicate,
                         message: format!("duplicate type parameter `{param}`"),
                         span: param_span,
                     });
@@ -752,6 +772,7 @@ interface — `.fun` code is never annotated"
             let end = self.bump().span;
             if !self.interface {
                 return Err(ParseError {
+                    code: Code::ParseMisplaced,
                     message: "`= host` marks a type whose values come from the ENGINE, so it \
 belongs in an interface (.funi) file — a `.fun` type is ordinary data"
                         .to_string(),
@@ -820,6 +841,7 @@ belongs in an interface (.funi) file — a `.fun` type is ordinary data"
         let (name, name_span) = self.expect_ident("a constructor name after `|`")?;
         if !starts_uppercase(&name) {
             return Err(ParseError {
+                code: Code::ParseForm,
                 message: format!("constructor name `{name}` must start uppercase"),
                 span: name_span,
             });
@@ -878,6 +900,7 @@ belongs in an interface (.funi) file — a `.fun` type is ordinary data"
         self.depth += 1;
         if self.depth > MAX_DEPTH {
             return Err(ParseError {
+                code: Code::ParseDepth,
                 message: "type nested too deeply".to_string(),
                 span: self.peek().span,
             });
@@ -909,6 +932,7 @@ belongs in an interface (.funi) file — a `.fun` type is ordinary data"
                 });
             }
             return Err(ParseError {
+                code: Code::ParseForm,
                 message: "`()` is only valid as a zero-argument function type, `() => …`"
                     .to_string(),
                 span: open.span.to(close.span),
@@ -1009,6 +1033,7 @@ belongs in an interface (.funi) file — a `.fun` type is ordinary data"
         self.depth += 1;
         if self.depth > MAX_DEPTH {
             return Err(ParseError {
+                code: Code::ParseDepth,
                 message: "expression nested too deeply".to_string(),
                 span: self.peek().span,
             });
@@ -1025,12 +1050,14 @@ belongs in an interface (.funi) file — a `.fun` type is ordinary data"
                 // surface as a baffling error at the enclosing context.
                 if expr.is_ok() && self.peek_kind() == &TokenKind::ColonEq {
                     self.error("nothing (assignment targets must be a bare `let mut` name)")
+                        .map_err(|e| ParseError { code: Code::ParseForm, ..e })
                 } else if expr.is_ok() && self.peek_kind() == &TokenKind::Semi {
                     // `acc <- acc + 1.0;` lexes as the comparison
                     // `acc < (-acc + 1.0)`, which parses fine and only dies at
                     // the `;` — far from the mistake. Teach it here.
                     match self.arrow_assign(start) {
                         Some(span) => Err(ParseError {
+                            code: Code::ParseForm,
                             message: "assignment is `:=`, not `<-` (`<-` is reserved for future \
 do-binds)"
                                 .to_string(),
@@ -1093,6 +1120,7 @@ do-binds)"
         if self.peek_kind() == &TokenKind::LParen {
             if mutable {
                 return Err(ParseError {
+                    code: Code::ParseForm,
                     message: "`mut` cannot destructure — bind a name, or use plain `let`"
                         .to_string(),
                     span: self.peek().span,
@@ -1342,6 +1370,7 @@ and an `else` branch)",
         let close = self.expect(TokenKind::RParen, "`,` or `)`")?;
         if args.len() < 2 {
             return Err(ParseError {
+                code: Code::ParseForm,
                 message: "a tuple pattern needs at least two elements".to_string(),
                 span: open.span.to(close.span),
             });
@@ -1857,6 +1886,7 @@ and an `else` branch)",
                 let dd = self.bump();
                 if items.is_empty() {
                     return Err(ParseError {
+                        code: Code::ParseForm,
                         message: "`..tail` needs at least one element before it (`[x, ..xs]`)"
                             .to_string(),
                         span: dd.span,
@@ -1929,6 +1959,7 @@ and an `else` branch)",
         while let Some(kind) = clause_kind(self.peek_kind()) {
             if self.contract_at != Some(start) {
                 return Err(ParseError {
+                    code: Code::ParseMisplaced,
                     message: format!(
                         "`{}` belongs on a top-level `let` function, before its `=>` — to give a nested \
 function a contract, name it with a top-level `let`",
@@ -1972,6 +2003,7 @@ function a contract, name it with a top-level `let`",
             return Ok(());
         };
         Err(ParseError {
+            code: Code::ParseMisplaced,
             message: format!(
                 "`{}` goes between a top-level function's signature and its `=>`: \
 `let f = (x: float): float {} … => …`",
@@ -2058,6 +2090,7 @@ function a contract, name it with a top-level `let`",
         let close = self.expect(TokenKind::RParen, "`,` or `)`")?;
         if items.len() < 2 {
             return Err(ParseError {
+                code: Code::ParseForm,
                 message: "a tuple needs at least two elements (`(e)` is grouping)".to_string(),
                 span: open.span.to(close.span),
             });

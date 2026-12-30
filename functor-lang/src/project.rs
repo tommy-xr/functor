@@ -41,7 +41,7 @@ use crate::lower::{
 use crate::parser::{capitalize, parse_interface_with_base, parse_with_base};
 use crate::span::line_col;
 use crate::types::RecordLiteralScopes;
-use crate::CheckError;
+use crate::{CheckError, Code};
 
 /// Namespaces the language or the Functor prelude own; a module (file) name
 /// colliding with one is a load-time error.
@@ -511,6 +511,23 @@ fn resolve(files: &[SourceFile], offset: usize) -> (&SourceFile, usize, usize) {
     (file, line, col)
 }
 
+/// [`SourceMap::error`] over files ascending by `base`. By span, not by file:
+/// an entry default's items are lowered with the entry but live in their own
+/// bundled file.
+fn error_at(files: &[SourceFile], code: Code, span: crate::Span, message: String) -> ProjectError {
+    let (file, line, col) = resolve(files, span.start);
+    let (_, end_line, end_col) = resolve(files, span.end);
+    ProjectError {
+        code,
+        path: file.path.clone(),
+        line,
+        col,
+        end_line,
+        end_col,
+        message,
+    }
+}
+
 /// Renders project-wide span offsets back to `file:line:col`.
 pub struct SourceMap {
     /// Ascending by `base`; the entry file first (base 0), so span-less
@@ -532,6 +549,11 @@ impl SourceMap {
     /// Render a project-wide offset as (path, line, col).
     pub fn resolve(&self, offset: usize) -> (&SourceFile, usize, usize) {
         resolve(&self.files, offset)
+    }
+
+    /// An error at a project-wide span, positioned in its file.
+    pub fn error(&self, code: Code, span: crate::Span, message: String) -> ProjectError {
+        error_at(&self.files, code, span, message)
     }
 
     /// Render an error at a project-wide span offset: `path:line:col: message`.
@@ -556,17 +578,36 @@ impl SourceMap {
     }
 }
 
-/// A project load failure, positioned in the offending file (line/col are
+/// A failure positioned in the offending file: loading the project, or
+/// anything else reported at a span ([`SourceMap::error`]). (line/col are
 /// 1-based; project-level problems — a bad module name, a cycle — report at
 /// 1:1 of the file they concern).
+#[derive(Clone, Debug)]
 pub struct ProjectError {
+    pub code: Code,
     pub path: PathBuf,
     pub line: usize,
     pub col: usize,
+    /// Where it ends (exclusive); the start again for a whole-file problem.
+    pub end_line: usize,
+    pub end_col: usize,
     pub message: String,
 }
 
 impl ProjectError {
+    /// A problem with the whole file, reported at its top.
+    fn whole_file(code: Code, path: &Path, message: String) -> ProjectError {
+        ProjectError {
+            code,
+            path: path.to_path_buf(),
+            line: 1,
+            col: 1,
+            end_line: 1,
+            end_col: 1,
+            message,
+        }
+    }
+
     /// `path:line:col: message` — the CLI/producer error shape.
     pub fn render(&self) -> String {
         format!(
@@ -701,15 +742,11 @@ pub fn load_with_bundled_modules(
     overrides: &HashMap<PathBuf, String>,
     bundled: &[BundledModule],
 ) -> Result<Project, ProjectError> {
-    let at = |path: &Path, message: String| ProjectError {
-        path: path.to_path_buf(),
-        line: 1,
-        col: 1,
-        message,
-    };
+    let at = ProjectError::whole_file;
 
     let (paths, skipped) = scan_project_dir(entry_path).map_err(|e| {
         at(
+            Code::LoadUnreadable,
             entry_path,
             format!("cannot read the project directory: {e}"),
         )
@@ -730,7 +767,7 @@ pub fn load_with_bundled_modules(
     // single-source `Main` fallback in `load_sources_with_bundled_modules`, which
     // exists for the inline wasm/docs single-entry case where the path is
     // only a label.
-    module_name(entry_path).map_err(|message| at(entry_path, message))?;
+    module_name(entry_path).map_err(|message| at(Code::LoadModuleName, entry_path, message))?;
 
     // Read every project file (entry first), honoring the in-memory overrides,
     // then hand the (path, source) pairs to the shared linker.
@@ -739,7 +776,7 @@ pub fn load_with_bundled_modules(
         let src = match override_for(path, overrides) {
             Some(src) => src.clone(),
             None => std::fs::read_to_string(path)
-                .map_err(|e| at(path, format!("cannot read {}: {e}", path.display())))?,
+                .map_err(|e| at(Code::LoadUnreadable, path, format!("cannot read {}: {e}", path.display())))?,
         };
         sources.push((path.clone(), src));
     }
@@ -769,12 +806,7 @@ pub fn load_sources_with_bundled_modules(
     bundled: &[BundledModule],
 ) -> Result<Project, ProjectError> {
     let core = core_modules();
-    let at = |path: &Path, message: String| ProjectError {
-        path: path.to_path_buf(),
-        line: 1,
-        col: 1,
-        message,
-    };
+    let at = ProjectError::whole_file;
 
     // Derive and validate module names; assign span bases. A SINGLE-source
     // project (the inline / wasm single-entry case) has no siblings to refer
@@ -788,10 +820,11 @@ pub fn load_sources_with_bundled_modules(
         let module = if single {
             single_module_name(path, bundled, &core)
         } else {
-            module_name(path).map_err(|message| at(path, message))?
+            module_name(path).map_err(|message| at(Code::LoadModuleName, path, message))?
         };
         if PROTECTED_NAMESPACES.contains(&module.as_str()) {
             return Err(at(
+                Code::NameReserved,
                 path,
                 format!(
                     "module name `{module}` (from {}) collides with the builtin/prelude \
@@ -804,6 +837,7 @@ namespace `{module}` — rename the file",
         // before they are added to the host-oriented protected-name list.
         if bundled.iter().chain(&core).any(|item| item.name == module) {
             return Err(at(
+                Code::NameReserved,
                 path,
                 format!(
                     "module name `{module}` (from {}) collides with the bundled module \
@@ -815,6 +849,7 @@ if it is a customized module",
         }
         if let Some(previous) = files.iter().find(|f| f.module == module) {
             return Err(at(
+                Code::NameCollision,
                 path,
                 format!(
                     "module name `{module}` (from {}) is already taken by {} — module names \
@@ -853,16 +888,15 @@ fn push_bundled(
     for item in bundled {
         let path = item.path();
         if let Some(previous) = files.iter().find(|file| file.module == item.name) {
-            return Err(ProjectError {
-                path,
-                line: 1,
-                col: 1,
-                message: format!(
+            return Err(ProjectError::whole_file(
+                Code::NameCollision,
+                &path,
+                format!(
                     "bundled module `{}` is already supplied by {}",
                     item.name,
                     previous.path.display()
                 ),
-            });
+            ));
         }
         files.push(SourceFile {
             interface: item.kind == BundledModuleKind::Interface,
@@ -883,17 +917,6 @@ fn link(files: Vec<SourceFile>) -> Result<Project, ProjectError> {
     let entry = files[0].module.clone();
 
     // Parse every file (spans land in the project-wide space).
-    // By span, not by file: an entry default's items are lowered with the
-    // entry but live in their own bundled file.
-    let render_span = |files: &[SourceFile], span: crate::Span, message: &str| {
-        let (file, line, col) = resolve(files, span.start);
-        ProjectError {
-            path: file.path.clone(),
-            line,
-            col,
-            message: message.to_string(),
-        }
-    };
     let mut programs: Vec<ast::Program> = Vec::new();
     for file in files.iter() {
         let parse = if file.interface {
@@ -902,7 +925,7 @@ fn link(files: Vec<SourceFile>) -> Result<Project, ProjectError> {
             parse_with_base
         };
         let program =
-            parse(&file.src, file.base).map_err(|e| render_span(&files, e.span, &e.message))?;
+            parse(&file.src, file.base).map_err(|e| error_at(&files, e.code, e.span, e.message))?;
         programs.push(program);
     }
 
@@ -954,10 +977,11 @@ fn link(files: Vec<SourceFile>) -> Result<Project, ProjectError> {
             // may each declare `module Grid`: those canonicalize apart, as
             // `Utils.Grid` / `Helpers.Grid`, and neither shadows the other.)
             if PROTECTED_NAMESPACES.contains(&name) {
-                return Err(render_span(
+                return Err(error_at(
                     &files,
+                    Code::NameReserved,
                     span,
-                    &format!(
+                    format!(
                         "`module {name}` collides with the built-in `{name}` namespace — \
 rename it"
                     ),
@@ -968,10 +992,11 @@ rename it"
                     .iter()
                     .find(|f| f.module == *other)
                     .expect("module name came from files");
-                return Err(render_span(
+                return Err(error_at(
                     &files,
+                    Code::NameCollision,
                     span,
-                    &format!(
+                    format!(
                         "`module {name}` collides with the module of {} — rename one",
                         other.path.display()
                     ),
@@ -1005,10 +1030,11 @@ rename it"
     for (index, program) in programs.iter().enumerate() {
         for decl in unit_decls(&program.items) {
             if let Some(&previous) = declared_in.get(decl.suffix.as_str()) {
-                return Err(render_span(
+                return Err(error_at(
                     &files,
+                    Code::NameDuplicate,
                     decl.span,
-                    &format!(
+                    format!(
                         "duplicate unit `{}` — it is already declared in {} (units are \
 project-wide, like constructors)",
                         decl.suffix,
@@ -1028,7 +1054,7 @@ project-wide, like constructors)",
             units: &HashMap::new(),
         };
         let resolved = resolve_units(&program.items, Some(&env))
-            .map_err(|e| render_span(&files, e.span, &e.message))?;
+            .map_err(|e| error_at(&files, e.code, e.span, e.message))?;
         for (suffix, target, _) in resolved {
             units.insert(suffix, target);
         }
@@ -1114,7 +1140,7 @@ project-wide, like constructors)",
             units: &units,
         };
         let (module, next, module_deps) = lower_in_project(program, &env, bases)
-            .map_err(|e| render_span(&files, e.span, &e.message))?;
+            .map_err(|e| error_at(&files, e.code, e.span, e.message))?;
         bases = next;
         lowered.push(module);
         // An interface module has no runtime initializers, so its out-edges
@@ -1139,16 +1165,15 @@ project-wide, like constructors)",
             .find(|f| &f.module == start)
             .map(|f| f.path.clone())
             .unwrap_or_else(|| files[0].path.clone());
-        ProjectError {
-            path,
-            line: 1,
-            col: 1,
-            message: format!(
+        ProjectError::whole_file(
+            Code::LoadCycle,
+            &path,
+            format!(
                 "modules depend on each other in a cycle: {} — cross-file cycles are not \
 allowed (within one file, definitions may still be mutually recursive)",
                 cycle.join(" → ")
             ),
-        }
+        )
     })?;
 
     // Merge, in dependency order: a module's top-level initializers run

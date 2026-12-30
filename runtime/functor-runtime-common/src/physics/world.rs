@@ -12,7 +12,7 @@
 //! mid-flight. Rapier's scratch `PhysicsPipeline` is deliberately skipped
 //! (recreated on restore; it holds no simulation-visible state).
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
 use rapier3d::control::{CharacterLength, KinematicCharacterController};
@@ -76,6 +76,18 @@ pub enum PhysicsCommand {
     /// cache is unchanged, so the next frame's unchanged declaration does not
     /// snap it back).
     Teleport { tag: String, position: [f32; 3] },
+    /// Put a dynamic body at a pose with exactly these velocities, dropping
+    /// forces and impulses queued before it (`Physics.reset`). One command,
+    /// so no step can run between the move and the velocities.
+    Reset {
+        tag: String,
+        position: [f32; 3],
+        /// Unit quaternion, `[x, y, z, w]`.
+        rotation: [f32; 4],
+        velocity: [f32; 3],
+        /// World-space axis × radians per second.
+        angular_velocity: [f32; 3],
+    },
     /// Walk a `Physics.character` by up to `translation` (metres) this step:
     /// collide and slide, climb slopes up to its limit, step up ledges and
     /// follow the ground down. Moves queued for one step chain.
@@ -96,6 +108,7 @@ impl PhysicsCommand {
             PhysicsCommand::SetVelocityY { tag, .. } => (tag, "setVelocityY"),
             PhysicsCommand::SetAngularVelocity { tag, .. } => (tag, "setAngularVelocity"),
             PhysicsCommand::Teleport { tag, .. } => (tag, "teleport"),
+            PhysicsCommand::Reset { tag, .. } => (tag, "reset"),
             PhysicsCommand::Move { tag, .. } => (tag, "move"),
             PhysicsCommand::Explode(_) => ("", "explode"),
         }
@@ -357,7 +370,7 @@ impl Clone for World {
 /// Cheap in-process physics checkpoint. Rapier's `SharedShape`, terrain
 /// samples and the world's per-body maps (tags, declarations) remain
 /// Arc-shared across timeline keyframes and ghost previews, avoiding repeated
-/// multi-megabyte JSON snapshots on the frame thread. Rapier's own sets are
+/// multi-megabyte encoded snapshots on the frame thread. Rapier's own sets are
 /// owned values, so they are copied.
 #[derive(Clone)]
 pub struct PhysicsSnapshot {
@@ -920,17 +933,18 @@ impl World {
     }
 
     /// Serialize the full world. Byte-equality of two snapshots is the
-    /// determinism oracle the goldens assert. JSON keeps snapshots
-    /// text-inspectable (LLM-native); if size ever matters the encoding can
-    /// swap without touching callers.
+    /// determinism oracle the goldens and `functor fuzz` assert. MessagePack
+    /// with field names: JSON can't hold the tuple keys of the contact cache
+    /// two touching compounds share. `serde_json::to_value` of a world without
+    /// such a pair is the readable form.
     pub fn snapshot(&self) -> Vec<u8> {
-        serde_json::to_vec(self).expect("physics world state is always serializable")
+        rmp_serde::to_vec_named(self).expect("physics world state is always serializable")
     }
 
     /// Restore a snapshot taken by [`World::snapshot`], resuming the simulation
     /// bit-exact from that frame.
-    pub fn restore(&mut self, bytes: &[u8]) -> Result<(), serde_json::Error> {
-        *self = serde_json::from_slice(bytes)?;
+    pub fn restore(&mut self, bytes: &[u8]) -> Result<(), rmp_serde::decode::Error> {
+        *self = rmp_serde::from_slice(bytes)?;
         Ok(())
     }
 
@@ -1122,7 +1136,19 @@ impl World {
                         keep((handle, Some(i as usize), pair_hit(pose, &**part, swept, &start, motion)));
                     }
                 }
-                None => keep((handle, None, pair_hit(co.position(), co.shape(), swept, &start, motion))),
+                // A compound body's parts are judged one by one as well: the
+                // deepest overlap mustn't hide a push into another part.
+                None => match co.shape().as_compound() {
+                    Some(compound) => {
+                        let local = reach.transform_by(&co.position().inverse());
+                        for i in compound.bvh().intersect_aabb(&local) {
+                            let (pose, part) = &compound.shapes()[i as usize];
+                            let pose = *co.position() * *pose;
+                            keep((handle, None, pair_hit(&pose, &**part, swept, &start, motion)));
+                        }
+                    }
+                    None => keep((handle, None, pair_hit(co.position(), co.shape(), swept, &start, motion))),
+                },
             }
         }
         let (collider, part, hit) = best?;
@@ -1326,9 +1352,8 @@ impl World {
             }
             // A locked body would turn forever at the written rate: locking
             // stops spin accumulating, it doesn't cancel spin present.
-            if matches!(command, PhysicsCommand::SetAngularVelocity { .. })
-                && self.bodies[rb_handle].locked_axes().intersects(LockedAxes::ROTATION_LOCKED)
-            {
+            let locked = self.bodies[rb_handle].locked_axes().intersects(LockedAxes::ROTATION_LOCKED);
+            if locked && matches!(command, PhysicsCommand::SetAngularVelocity { .. }) {
                 self.push_command_warning(format!(
                     "physics {kind} on upright body \"{tag}\" has no effect"
                 ));
@@ -1368,6 +1393,18 @@ impl World {
                 PhysicsCommand::Teleport { position, .. } => {
                     let rotation = *rb.rotation();
                     rb.set_position(Pose::from_parts(vec3(*position), rotation), true);
+                }
+                PhysicsCommand::Reset { position, rotation, velocity, angular_velocity, .. } => {
+                    rb.reset_forces(true);
+                    rb.set_position(rigid((*position, *rotation)), true);
+                    rb.set_linvel(vec3(*velocity), true);
+                    let spin = if locked { Vector::ZERO } else { vec3(*angular_velocity) };
+                    rb.set_angvel(spin, true);
+                    if spin != vec3(*angular_velocity) {
+                        self.push_command_warning(format!(
+                            "physics {kind} on upright body \"{tag}\" ignores its angularVelocity"
+                        ));
+                    }
                 }
                 PhysicsCommand::Move { .. } | PhysicsCommand::Explode(_) => {
                     unreachable!("handled above")
@@ -1642,6 +1679,41 @@ impl World {
             }
         }
         pairs
+    }
+
+    /// Every body declared, by tag.
+    pub fn declared_bodies(&self) -> impl Iterator<Item = &Body> {
+        self.declared.values()
+    }
+
+    /// Whether the solver has put `tag`'s body to sleep.
+    pub fn is_sleeping(&self, tag: &str) -> bool {
+        let body = self.tags.get(tag).and_then(|&rb| self.bodies.get(rb));
+        body.is_some_and(|body| body.is_dynamic() && body.is_sleeping())
+    }
+
+    /// Every pair of bodies the last step found in contact, or overlapping a
+    /// sensor, `(a, b, sensor)` with `a < b`, that has a body `asked` for. The
+    /// solver pairs bodies only when one of them is dynamic.
+    pub fn touching(&self, asked: impl Fn(&str) -> bool) -> BTreeSet<(&str, &str, bool)> {
+        let tags: HashMap<_, _> = self.tags.iter().map(|(tag, &body)| (body, tag.as_str())).collect();
+        let tag_of = |collider| tags.get(&self.colliders.get(collider)?.parent()?).copied();
+        let contacts = (self.narrow_phase.contact_pairs())
+            .filter(|pair| pair.has_any_active_contact())
+            .map(|pair| (pair.collider1, pair.collider2, false));
+        let overlaps = (self.narrow_phase.intersection_pairs())
+            .filter(|&(_, _, hit)| hit)
+            .map(|(c1, c2, _)| (c1, c2, true));
+        let live = contacts.chain(overlaps).filter_map(|(c1, c2, sensor)| Some((tag_of(c1)?, tag_of(c2)?, sensor)));
+        // A fused body has no collider of its own, so its pairs are kept apart.
+        // They outlive a body despawned since the step.
+        let kept = (self.fused_touching.iter().chain(&self.handoff))
+            .map(|(a, b, sensor)| (a.as_str(), b.as_str(), *sensor))
+            .filter(|(a, b, _)| self.declared.contains_key(*a) && self.declared.contains_key(*b));
+        live.chain(kept)
+            .filter(|(a, b, _)| asked(a) || asked(b))
+            .map(|(a, b, sensor)| if a <= b { (a, b, sensor) } else { (b, a, sensor) })
+            .collect()
     }
 
     /// The tag of the body `collider` belongs to, or belonged to if a
@@ -2234,19 +2306,13 @@ fn cow_remove<V: Clone>(map: &mut Arc<BTreeMap<String, V>>, tag: &str) -> Option
 }
 
 /// A body that becomes a compound part instead of a body: fixed, still,
-/// solid and convex (parry compounds can't nest a mesh).
+/// solid and convex.
 fn fusable(body: &Body) -> bool {
     body.kind == BodyKind::Fixed
         && !body.sensor
         && body.velocity == [0.0; 3]
         && body.character.is_none()
-        && matches!(
-            body.shape,
-            Shape::Cuboid { .. }
-                | Shape::Sphere { .. }
-                | Shape::Capsule { .. }
-                | Shape::Cylinder { .. }
-        )
+        && body.shape.is_convex()
 }
 
 /// Side of the grid cells fused bodies are grouped by (m).
@@ -2446,9 +2512,7 @@ const PRESSING: f32 = 1.0e-5;
 
 /// Normalize a quaternion `[x, y, z, w]`: `from_xyzw` doesn't, and a
 /// degenerate rotation (all zeros, or junk off the JSON boundary) would
-/// NaN-poison the solver — which `snapshot` can't even flag (serde_json writes
-/// non-finite floats as `null`, so the failure surfaces at `restore`, far from
-/// the cause). Identity instead.
+/// NaN-poison the solver, far from the cause. Identity instead.
 fn unit_rotation(q: [f32; 4]) -> Rotation {
     let q = Rotation::from_xyzw(q[0], q[1], q[2], q[3]);
     if q.length_squared().is_finite() && q.length_squared() > f32::EPSILON {
@@ -2679,6 +2743,13 @@ fn collider_of(shape: &Shape) -> Option<ColliderBuilder> {
             half_height,
             radius,
         } => Some(ColliderBuilder::cylinder(*half_height, *radius)),
+        Shape::Compound { parts } => {
+            let parts: Option<_> = parts
+                .iter()
+                .map(|part| Some((rigid((part.position, part.rotation)), collider_of(&part.shape)?.shape)))
+                .collect();
+            parts.map(ColliderBuilder::compound)
+        }
         Shape::TriMesh { mesh } => Some(trimesh_collider(mesh.shape())),
         Shape::Heightfield { geometry, data } => data
             .as_deref()
@@ -4525,9 +4596,9 @@ mod tests {
         let mut restored = World::new([0.0, 0.0, 0.0]);
         restored.restore(&bytes).unwrap();
         // Equal state, not bytes: parry caches a compound's per-part contacts
-        // in a hash map, which a JSON round trip may reorder. (A checkpoint
+        // in a hash map, which a round trip may reorder. (A checkpoint
         // clones it, so in-process restores stay byte-exact.)
-        let state = |w: &World| serde_json::from_slice::<serde_json::Value>(&w.snapshot()).unwrap();
+        let state = |w: &World| serde_json::to_value(w).unwrap();
         assert_eq!(state(&restored), state(&w));
         let checkpoint = w.checkpoint();
         for _ in 0..40 {
@@ -5320,7 +5391,7 @@ mod fused_room_tests {
         assert!(lifted.len() == 1 && !lifted[0].started && names(&lifted[0]), "{lifted:?}");
     }
 
-    /// A world with a room snapshots to JSON and resumes bit-exact.
+    /// A world with a room snapshots and resumes bit-exact.
     #[test]
     fn a_world_with_a_room_restores_bit_exact() {
         let room = Arc::new(stand_in_room());

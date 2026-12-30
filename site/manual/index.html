@@ -616,6 +616,11 @@ let draw = (model, tts, alpha) =&gt;
             see the previous frame's — so on the very first frame declared bodies don't exist
             yet. Keep physics reads in <code>draw</code>.
           </p>
+          <p>
+            Editors show a faint <code>!</code> after a call that reads physics, project files or UI
+            slots, even through another function; hover it for the path to the read. It isn't part
+            of the source, and it can miss a read reached through a function the editor can't name.
+          </p>
         </section>
 
         <section id="projects">
@@ -792,6 +797,61 @@ type Wire =
             assigns connection ids, and routes events back into the panes. No browser socket or
             separate server process is involved; the page is the network. &ldquo;My game&rdquo;,
             your own saved game, opens real connections instead.
+          </p>
+
+          <h3 id="reconnecting">Reconnecting</h3>
+          <p>
+            <strong>When one address should stay connected, plain
+            <code>Sub.connect</code> is all you need.</strong> While it stays declared it
+            retries by itself, waiting 250&nbsp;ms after the first failure and doubling to at
+            most 8&nbsp;s, and starts over from 250&nbsp;ms once connected. It never gives up.
+          </p>
+          <p>
+            Pace the attempts yourself when the game picks the address, has to finish a handshake
+            before it counts as connected, or should stop at some point. Dropping the
+            subscription also drops the runtime's wait, so a client that goes back to a menu or a
+            server list on each failure retries at once unless it waits on its own. Write that
+            as a pure state machine: events go in, the next state comes out, and
+            <code>subscriptions</code> declares the connection only while the state calls for
+            one.
+          </p>
+          <pre class="functor-lang checked">type Phase = | Joining | Waiting(until: float) | Joined | GivenUp
+type Retry = { phase: Phase, attempt: float, failures: float, now: float }
+type Event = | Time(now: float) | Failed(attempt: float) | Welcomed(attempt: float) | Dropped
+
+let wait = (r: Retry): Retry =>
+  { r with failures: r.failures + 1.0,
+           phase: Waiting(r.now + Math.min(8.0, 0.25 * Math.pow(2.0, r.failures))) }
+
+let step = (event: Event, r: Retry): Retry =>
+  match event with
+  | Time(now) =>
+      let r = { r with now: now } in
+      (match r.phase with
+       | Waiting(until) =>
+           if now >= until then { r with phase: Joining, attempt: r.attempt + 1.0 } else r
+       | _ => r)
+  | Welcomed(n) =>
+      if r.phase == Joining &amp;&amp; n == r.attempt then { r with phase: Joined, failures: 0.0 }
+      else r
+  | Failed(n) =>
+      if r.phase != Joining || n != r.attempt then r            // a late answer
+      else if r.failures >= 9.0 then { r with phase: GivenUp }  // the tenth in a row
+      else wait(r)
+  | Dropped => if r.phase == Joined then { r with phase: Waiting(r.now + 0.25) } else r
+
+// No network needed: an answer to an earlier attempt changes nothing.
+expect forall (n in Gen.int(1.0, 9.0), age in Gen.int(1.0, 9.0)) =>
+  let r = { phase: Joining, attempt: n, failures: 0.0, now: 0.0 } in
+  step(Failed(n - age), r) == r &amp;&amp; step(Welcomed(n - age), r) == r</pre>
+          <p>
+            <code>tick</code> feeds it <code>Time(tts)</code> and <code>update</code> feeds it the
+            answers. Send the attempt number with each request and have the server repeat it in
+            the reply; without that, a slow reply to attempt 1 looks like the answer to
+            attempt 2.
+            <a href="https://github.com/tommy-xr/functor/tree/main/examples/lobby"><code>examples/lobby</code></a>
+            does this. Its <code>retry.fun</code> adds a timeout, an empty answer that isn't a
+            failure, and a fresh start after giving up; it copies into another game unchanged.
           </p>
 
           <h3>The sandbox is the instrument</h3>

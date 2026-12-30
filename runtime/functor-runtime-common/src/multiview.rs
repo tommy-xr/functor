@@ -2,24 +2,66 @@
 //! of draw calls, into the two layers of one framebuffer.
 //!
 //! A frame is drawn as the left eye. Each vertex shader runs once per eye and,
-//! for the right one, moves its clip position over with [`other_eye`]
+//! for the right one, moves its clip position over with [`OtherEye::clip`]
 //! ([`crate::shader`]'s wrapper), so geometry needs no change of its own.
-//! Shading by the eye's position (highlights, fog) would still use the left's. Every program drawn into such a framebuffer
-//! must be built for it, and only `Model.static`'s is: [`supports`] says
-//! which frames hold nothing else. The rest draw once per eye.
+//! Shading by the eye's position (highlights, fog, reflections) goes through
+//! the shaders' `functorEye`. What is worked out per draw, not per vertex, is
+//! the left eye's for both: the order translucent surfaces blend in, and which
+//! way a billboard or label turns.
+//!
+//! Every program drawn into such a framebuffer must be built for it (with
+//! [`SHADER_VERSION`]), and not all are: [`supports`] says which frames hold
+//! only those. The rest draw once per eye.
 
-use cgmath::{Matrix4, SquareMatrix};
+use cgmath::{Matrix4, SquareMatrix, Vector3};
 
-use crate::{Frame, Light, ModelHandle, Scene3D, SceneObject};
+use crate::{Frame, Scene3D, SceneObject};
 
-/// The left eye's clip space to the right's, from each eye's projection and
-/// view; `None` for a degenerate projection. Multiplied in `f64`: in `f32` it
-/// drifts far from the origin.
-pub fn other_eye(left: [Matrix4<f32>; 2], right: [Matrix4<f32>; 2]) -> Option<Matrix4<f32>> {
-    let clip = |[projection, view]: [Matrix4<f32>; 2]| {
-        Some(projection.cast::<f64>()? * view.cast::<f64>()?)
-    };
-    (clip(right)? * clip(left)?.invert()?).cast()
+/// The GLSL version header of a program that draws both eyes at once.
+pub const SHADER_VERSION: &str = "#version 300 es\n#extension GL_OVR_multiview2 : require";
+
+/// The right eye, relative to the left.
+#[derive(Clone, Copy, Debug)]
+pub struct OtherEye {
+    /// The left eye's clip space to the right's.
+    pub clip: Matrix4<f32>,
+    /// From the left eye's world position to the right's.
+    pub offset: Vector3<f32>,
+}
+
+impl OtherEye {
+    /// From each eye's projection and view; `None` for a degenerate one.
+    /// Worked out in `f64`: in `f32` it drifts far from the origin.
+    pub fn new(left: [Matrix4<f32>; 2], right: [Matrix4<f32>; 2]) -> Option<OtherEye> {
+        let clip = |[projection, view]: [Matrix4<f32>; 2]| {
+            Some(projection.cast::<f64>()? * view.cast::<f64>()?)
+        };
+        let eye = |[_, view]: [Matrix4<f32>; 2]| Some(view.cast::<f64>()?.invert()?.w.truncate());
+        Some(OtherEye {
+            clip: (clip(right)? * clip(left)?.invert()?).cast()?,
+            offset: (eye(right)? - eye(left)?).cast()?,
+        })
+    }
+
+    /// The shaders' `FunctorOtherEye` block (std140).
+    pub(crate) fn block(&self) -> [[f32; 4]; 5] {
+        let [x, y, z, w] = self.clip.into();
+        [x, y, z, w, self.offset.extend(0.0).into()]
+    }
+}
+
+/// The left eye's `projection` and `view`, and the right's (the left's again
+/// without one), each as if that eye stood at the origin: for a sky, which is
+/// as far from both.
+pub(crate) fn about_each_eye(
+    projection: &Matrix4<f32>,
+    view: &Matrix4<f32>,
+    other: Option<OtherEye>,
+) -> [Matrix4<f32>; 2] {
+    let mut view = *view;
+    view.w = cgmath::vec4(0.0, 0.0, 0.0, 1.0);
+    let left = projection * view;
+    [left, other.map_or(left, |other| other.clip * left * Matrix4::from_translation(other.offset))]
 }
 
 /// Whether everything `frame` draws can be drawn for both eyes at once.
@@ -29,14 +71,14 @@ pub fn supports(frame: &Frame) -> bool {
         clear_color: _,
         portals_from: _,
         scene,
-        lights,
+        lights: _,
         render_targets,
         ui_targets,
         web_pages,
         portals,
-        fog,
-        skybox,
-        sky_zenith,
+        fog: _,
+        skybox: _,
+        sky_zenith: _,
         sprite_layers,
         pure_2d,
         passthrough,
@@ -50,9 +92,6 @@ pub fn supports(frame: &Frame) -> bool {
         && ui_targets.is_empty()
         && web_pages.is_empty()
         && portals.is_empty()
-        && fog.is_none()
-        && skybox.is_none()
-        && sky_zenith.is_none()
         && sprite_layers.is_empty()
         && !pure_2d
         && !passthrough
@@ -61,21 +100,23 @@ pub fn supports(frame: &Frame) -> bool {
         && fused_room.is_none()
         && !room_occlusion
         && close_up.is_none()
-        && !lights.iter().any(Light::casts_shadows)
         && supports_scene(scene)
 }
 
 fn supports_scene(scene: &Scene3D) -> bool {
     match scene.obj.resolved() {
-        SceneObject::Model(model) => {
-            matches!(&model.handle, ModelHandle::Data(data) if data.is_static() && !data.has_layers())
-        }
-        SceneObject::Group(children) | SceneObject::CastShadows(_, children) => {
-            children.iter().all(supports_scene)
-        }
+        SceneObject::Geometry(_) | SceneObject::Model(_) => true,
+        SceneObject::Group(children)
+        | SceneObject::CastShadows(_, children)
+        | SceneObject::Material(_, children)
+        | SceneObject::Opacity(_, children)
+        | SceneObject::Facing(children) => children.iter().all(supports_scene),
+        SceneObject::Instanced { template, .. } => supports_scene(template),
         // Draws nothing, whatever it holds.
         SceneObject::Resident(_) => true,
-        _ => false,
+        // Cells are walked from one eye.
+        SceneObject::Terrain(_) | SceneObject::Cells(..) => false,
+        SceneObject::Shared(_) => unreachable!("resolved above"),
     }
 }
 
@@ -83,8 +124,10 @@ fn supports_scene(scene: &Scene3D) -> bool {
 mod tests {
     use super::*;
     use crate::math::Angle;
+    use crate::scene3d::text_layout::TextLayout;
+    use crate::scene3d::Shape;
     use crate::Camera;
-    use cgmath::Vector4;
+    use cgmath::{InnerSpace, Vector4};
 
     /// Two canted eyes 64 mm apart, with a headset's lopsided fields of view.
     fn eyes() -> [[Matrix4<f32>; 2]; 2] {
@@ -102,7 +145,7 @@ mod tests {
     #[test]
     fn other_eye_lands_on_the_right_eyes_pixels() {
         let [left, right] = eyes();
-        let other = other_eye(left, right).unwrap();
+        let other = OtherEye::new(left, right).unwrap().clip;
         for (x, y, z) in [(0.0, 0.0, 0.5), (0.4, -0.3, 2.0), (-20.0, 5.0, 30.0), (60.0, 0.0, 90.0)] {
             let world = Vector4::new(100.0 + x, 1.6 + y, -50.0 + z, 1.0);
             let moved = other * (left[0] * left[1] * world);
@@ -119,9 +162,31 @@ mod tests {
     }
 
     #[test]
+    fn its_offset_is_the_distance_between_the_eyes() {
+        let [left, right] = eyes();
+        let OtherEye { offset, .. } = OtherEye::new(left, right).unwrap();
+        assert!((offset - cgmath::vec3(0.064, 0.0, 0.0)).magnitude() < 1e-4, "{offset:?}");
+    }
+
+    #[test]
+    fn each_eye_sees_the_sky_from_its_own_middle() {
+        let [left, right] = eyes();
+        let seen = about_each_eye(&left[0], &left[1], OtherEye::new(left, right));
+        for (seen, [projection, mut view]) in seen.into_iter().zip([left, right]) {
+            view.w = cgmath::vec4(0.0, 0.0, 0.0, 1.0);
+            for direction in [(0.0, 0.0, 1.0), (0.4, -0.3, 0.9), (-0.7, 0.2, 0.7)] {
+                let ray = cgmath::Vector3::from(direction).extend(1.0);
+                let (seen, exact) = (seen * ray, projection * view * ray);
+                assert!((seen / seen.w - exact / exact.w).magnitude() < 1e-4, "{seen:?} vs {exact:?}");
+            }
+        }
+        assert_eq!(about_each_eye(&left[0], &left[1], None)[1], about_each_eye(&left[0], &left[1], None)[0]);
+    }
+
+    #[test]
     fn a_flat_projection_has_no_other_eye() {
         let [left, _] = eyes();
-        assert!(other_eye([Matrix4::from_scale(0.0), left[1]], left).is_none());
+        assert!(OtherEye::new([Matrix4::from_scale(0.0), left[1]], left).is_none());
     }
 
     #[test]
@@ -138,14 +203,14 @@ mod tests {
         for angle in [-0.8, 0.8] {
             context.set_other_eye(None);
             let by_left = culled(angle);
-            context.set_other_eye(other_eye(left, right));
+            context.set_other_eye(OtherEye::new(left, right));
             assert!(!culled(angle), "one eye sees it at {angle}");
-            context.set_other_eye(other_eye(left, left));
+            context.set_other_eye(OtherEye::new(left, left));
             assert_eq!(culled(angle), by_left);
         }
         context.set_other_eye(None);
         assert_ne!(culled(-0.8), culled(0.8), "only one side is outside the left eye");
-        context.set_other_eye(other_eye(left, right));
+        context.set_other_eye(OtherEye::new(left, right));
         assert!(culled(-1.2) && culled(1.2) && culled(3.0));
     }
 
@@ -155,43 +220,25 @@ mod tests {
     }
 
     #[test]
-    fn only_static_models_are_drawn_together() {
-        let plain = || {
-            let source = crate::model::ModelSource {
-                positions: vec![[0.0; 3], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
-                normals: vec![[0.0, 0.0, 1.0]; 3],
-                triangles: vec![[0, 1, 2]],
-                ..Default::default()
-            };
-            SceneObject::Model(crate::ModelDescription {
-                handle: ModelHandle::Data(crate::model::ModelData::new(source).unwrap().into()),
-                overrides: vec![],
-                animation: None,
-                while_pending: vec![],
-                parts: vec![],
-            })
-        };
-        assert!(supports(&frame(vec![plain()])));
-        assert!(supports(&frame(vec![SceneObject::Resident(vec![Scene3D::cube()])])));
-        assert!(!supports(&frame(vec![plain(), Scene3D::cube().obj])));
-        // A file's model may be skinned: another program.
-        let mut file = plain();
-        if let SceneObject::Model(model) = &mut file {
-            model.handle = ModelHandle::File("fox.glb".into());
-        }
-        assert!(!supports(&frame(vec![plain(), file])));
+    fn frames_with_a_shader_for_one_view_are_drawn_per_eye() {
+        let cube = || Scene3D::cube();
+        let drawn = |obj| supports(&frame(vec![cube().obj, obj]));
+        assert!(drawn(SceneObject::Opacity(0.5, vec![cube()])));
+        assert!(drawn(SceneObject::Geometry(Shape::Billboard)));
 
-        let mut fogged = frame(vec![plain()]);
-        fogged.fog = Some(crate::fog::Fog::linear(1.0, 2.0, 0.0, 0.0, 0.0));
-        assert!(!supports(&fogged));
-        let mut shadowed = frame(vec![plain()]);
-        shadowed.lights = vec![Light::Directional {
-            direction: [0.0, -1.0, 0.0],
-            color: [1.0; 3],
-            intensity: 1.0,
-            casts_shadows: true,
-            baked: false,
-        }];
-        assert!(!supports(&shadowed));
+        assert!(drawn(Scene3D::text("exit", TextLayout::LABEL).obj));
+
+        let cells = || SceneObject::Cells(crate::CellsNode::In(vec![0]), vec![cube()]);
+        let node = |obj| Scene3D { obj, xform: Matrix4::from_scale(1.0) };
+        assert!(!drawn(cells()));
+        assert!(!drawn(SceneObject::Shared(SceneObject::Group(vec![cube(), node(cells())]).into())));
+        assert!(drawn(SceneObject::Resident(vec![node(cells())])));
+
+        let mut other = frame(vec![cube().obj]);
+        other.fog = Some(crate::fog::Fog::linear(1.0, 2.0, 0.0, 0.0, 0.0));
+        other.sky_zenith = Some([0.0; 3]);
+        assert!(supports(&other));
+        other.passthrough = true;
+        assert!(!supports(&other));
     }
 }

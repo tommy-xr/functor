@@ -1732,13 +1732,16 @@ fn desktop_output(send: Vec<Vec<u8>>) -> functor_device_link::Output<desktop::Ev
 const REQUEST_HEADERS: [HeaderName; 3] = [header::CONTENT_TYPE, header::ACCEPT, header::ORIGIN];
 /// The runtime's `STEP_ERROR_HEADER`; its crate is only a dev-dependency.
 pub(crate) const STEP_ERROR_HEADER: &str = "x-functor-step-error";
+/// Its `FRAME_HEADER`.
+const FRAME_HEADER: &str = "x-functor-frame";
 /// Response headers passed back.
-const RESPONSE_HEADERS: [HeaderName; 5] = [
+const RESPONSE_HEADERS: [HeaderName; 6] = [
     header::CONTENT_TYPE,
     header::CACHE_CONTROL,
     header::ACCESS_CONTROL_ALLOW_ORIGIN,
     header::VARY,
     HeaderName::from_static(STEP_ERROR_HEADER),
+    HeaderName::from_static(FRAME_HEADER),
 ];
 
 /// One device's tunnel port.
@@ -1884,6 +1887,8 @@ mod tests {
     fn a_captures_step_error_header_passes_back() {
         assert_eq!(STEP_ERROR_HEADER, functor_runtime_common::debug_protocol::STEP_ERROR_HEADER);
         assert!(RESPONSE_HEADERS.contains(&HeaderName::from_static(STEP_ERROR_HEADER)));
+        assert_eq!(FRAME_HEADER, functor_runtime_common::debug_protocol::FRAME_HEADER);
+        assert!(RESPONSE_HEADERS.contains(&HeaderName::from_static(FRAME_HEADER)));
     }
 
     #[test]

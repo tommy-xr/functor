@@ -218,9 +218,9 @@ pub struct RenderContext<'a> {
     /// [`Frame::fog_cull_distance`](crate::Frame::fog_cull_distance): terrain
     /// skips patches wholly past it.
     pub fog_cull_distance: Option<f32>,
-    /// Set while both eyes are drawn at once ([`crate::multiview`]): what
-    /// moves the left eye's clip positions, the ones drawn, to the right's.
-    pub other_eye: Option<Matrix4<f32>>,
+    /// Both eyes are drawn at once ([`crate::multiview`]): `shader_version`
+    /// builds two-view programs.
+    pub both_eyes: bool,
     /// Unique per constructed context ([`next_pass_serial`]). Lights, shadow,
     /// fog, camera and the view/projection every draw receives are constant
     /// for a context, so [`PassUniforms`] uploads them once per program.
@@ -261,6 +261,28 @@ impl PassUniforms {
         let first = self.0.get() != ctx.pass_serial;
         self.0.set(ctx.pass_serial);
         first
+    }
+}
+
+/// One `T` for drawing a single view and another for drawing both eyes at
+/// once: a program only draws into a framebuffer with as many views as it.
+pub(crate) struct PerView<T>([Option<T>; 2]);
+
+impl<T> PerView<T> {
+    pub const fn new() -> Self {
+        Self([None, None])
+    }
+
+    pub fn get(&self, ctx: &RenderContext) -> Option<&T> {
+        self.0[ctx.both_eyes as usize].as_ref()
+    }
+
+    pub fn set(&mut self, ctx: &RenderContext, value: T) {
+        self.0[ctx.both_eyes as usize] = Some(value);
+    }
+
+    pub fn get_or_insert_with(&mut self, ctx: &RenderContext, make: impl FnOnce() -> T) -> &mut T {
+        self.0[ctx.both_eyes as usize].get_or_insert_with(make)
     }
 }
 

@@ -292,11 +292,13 @@ let neonPieces =
 
 // Synthwave palette: cyan, magenta, pink, violet, orange.
 let palette = (slot: float, glow: float) =>
-  if slot == 0.0 then Color.rgb(0.0, 0.95 * glow, 1.0 * glow)
-  else if slot == 1.0 then Color.rgb(1.0 * glow, 0.1 * glow, 0.85 * glow)
-  else if slot == 2.0 then Color.rgb(1.0 * glow, 0.4 * glow, 0.65 * glow)
-  else if slot == 3.0 then Color.rgb(0.62 * glow, 0.3 * glow, 1.0 * glow)
-  else Color.rgb(1.0 * glow, 0.55 * glow, 0.1 * glow)
+  let hue =
+    if slot == 0.0 then Color.rgb(0.0, 0.95, 1.0)
+    else if slot == 1.0 then Color.rgb(1.0, 0.1, 0.85)
+    else if slot == 2.0 then Color.rgb(1.0, 0.4, 0.65)
+    else if slot == 3.0 then Color.rgb(0.62, 0.3, 1.0)
+    else Color.rgb(1.0, 0.55, 0.1) in
+  hue |> Color.scale(glow)
 
 let neonInstance = (p) =>
   Instance.trs(Vec3.make(p.x, p.y, p.z), 0deg, p.sx, p.sy, p.sz)

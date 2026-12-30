@@ -150,7 +150,8 @@ export const EXAMPLES: Example[] = [
     shelf: "Games",
     hint: "Jump the gap",
     source: "examples/neon-run/game.fun",
-    keyNames: { Space: "Jump" },
+    // The landing page's own keys.
+    keyNames: { Space: "Jump", Num0: "", Num1: "" },
     siblings: [
       { source: "examples/neon-run/neon.fun", output: "examples/neon-run/neon.fun" },
       { source: "examples/neon-run/abyss.fun", output: "examples/neon-run/abyss.fun" },

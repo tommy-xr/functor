@@ -106,4 +106,4 @@ let view = (s: Protocol.Snapshot, status: string, seat: float, autopilot: bool):
     Sprite.text(muted, 0.65, mode) |> Sprite.moveY(-8.55),
     Sprite.rectangle(if s.scorePulse > 0.0 then pink else cyan, 31.0, 19.0)
       |> Sprite.opacity(s.scorePulse * 0.09),
-  ]))
+  ])) |> Frame.withClearColor(navy)

@@ -165,6 +165,7 @@
 //! Physics.transformed(tag, scene)                           -> Scene
 //! Physics.applyImpulse/applyForce/setVelocity/teleport(tag, v)
 //!                                                           -> Effect
+//! Physics.reset(tag, { pose, velocity, angularVelocity })    -> Effect
 //! Physics.explode(center, radius, strength)                 -> Effect
 //! ```
 //!
@@ -1604,6 +1605,9 @@ impl HostData for FunctorLangDuration {
     fn type_name(&self) -> &'static str {
         "Duration"
     }
+    fn literal(&self) -> Option<String> {
+        Some(format!("{}s", self.0))
+    }
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }
@@ -1660,6 +1664,18 @@ impl HostData for FunctorLangVec3 {
 impl HostData for FunctorLangAngle {
     fn type_name(&self) -> &'static str {
         "Angle"
+    }
+    /// Short degrees that build exactly this angle, else its radians:
+    /// not every 32-bit radian has a 32-bit degree that rounds to it.
+    fn literal(&self) -> Option<String> {
+        let radians = self.0.radians();
+        let nearest = (radians as f64).to_degrees() as f32;
+        let exact = [nearest, nearest.next_down(), nearest.next_up()]
+            .into_iter()
+            .filter(|degrees| Angle::from_degrees(*degrees).radians() == radians)
+            .map(|degrees| format!("{degrees}deg"))
+            .min_by_key(String::len);
+        Some(exact.unwrap_or_else(|| format!("{radians}rad")))
     }
     fn as_any(&self) -> &dyn std::any::Any {
         self
@@ -1903,6 +1919,7 @@ pub(crate) fn registry() -> &'static crate::host_registry::Registry {
         let mut reg = crate::host_registry::Registry::default();
         register_branded_constructors(&mut reg);
         register_vec3(&mut reg);
+        register_color(&mut reg);
         register_ui_anchors(&mut reg);
         register_terrain(&mut reg);
         solid::register(&mut reg);
@@ -2252,20 +2269,37 @@ fn register_vec3(reg: &mut crate::host_registry::Registry) {
         "Vec3.lerp",
         "Vec3.lerp(target, t, from) — from |> Vec3.lerp(target, 0.5)",
         |target: FunctorLangVec3, t: f64, from: FunctorLangVec3| {
-            let (f, g) = (widen(from), widen(target));
-            // Endpoint-exact: `t == 0` yields `from` and `t == 1` yields
-            // `target` bit-for-bit, which `from + (target - from) * t` does
-            // not guarantee once `target - from` overflows.
-            let mix = |f: f64, g: f64| {
-                if t == 0.0 {
-                    f
-                } else if t == 1.0 {
-                    g
-                } else {
-                    f * (1.0 - t) + g * t
-                }
-            };
-            vec3_finite("Vec3.lerp", (mix(f.0, g.0), mix(f.1, g.1), mix(f.2, g.2)))
+            vec3_finite("Vec3.lerp", lerp3(widen(from), widen(target), t))
+        },
+    );
+}
+
+/// `Color` channel accessors and arithmetic (color.funi), with `Vec3`'s names,
+/// argument order and finite check. Like `Color.rgb`, nothing clamps, so an
+/// emissive channel keeps its value above 1.
+fn register_color(reg: &mut crate::host_registry::Registry) {
+    reg.fn1("Color.r", "Color.r(color)", |c: FunctorLangColor| {
+        Value::Number(c.0 .0 as f64)
+    });
+    reg.fn1("Color.g", "Color.g(color)", |c: FunctorLangColor| {
+        Value::Number(c.0 .1 as f64)
+    });
+    reg.fn1("Color.b", "Color.b(color)", |c: FunctorLangColor| {
+        Value::Number(c.0 .2 as f64)
+    });
+    reg.fn2(
+        "Color.scale",
+        "Color.scale(k, color) — color |> Color.scale(0.5)",
+        |k: f64, c: FunctorLangColor| {
+            let (r, g, b) = widen3(c.0);
+            color_finite("Color.scale", (r * k, g * k, b * k))
+        },
+    );
+    reg.fn3(
+        "Color.lerp",
+        "Color.lerp(target, t, from) — from |> Color.lerp(target, 0.5)",
+        |target: FunctorLangColor, t: f64, from: FunctorLangColor| {
+            color_finite("Color.lerp", lerp3(widen3(from.0), widen3(target.0), t))
         },
     );
 }
@@ -2275,7 +2309,28 @@ fn register_vec3(reg: &mut crate::host_registry::Registry) {
 /// (squaring an `f32` component overflows well below the `f32` range, which
 /// would make `Vec3.length` infinite for a length that is representable).
 fn widen(v: FunctorLangVec3) -> (f64, f64, f64) {
-    (v.0 .0 as f64, v.0 .1 as f64, v.0 .2 as f64)
+    widen3(v.0)
+}
+
+fn widen3((x, y, z): (f32, f32, f32)) -> (f64, f64, f64) {
+    (x as f64, y as f64, z as f64)
+}
+
+/// Componentwise `from` → `target`, unclamped. Endpoint-exact: `t == 0` yields
+/// `from` and `t == 1` yields `target` bit-for-bit, which
+/// `from + (target - from) * t` does not guarantee once `target - from`
+/// overflows.
+fn lerp3(from: (f64, f64, f64), target: (f64, f64, f64), t: f64) -> (f64, f64, f64) {
+    let mix = |f: f64, g: f64| {
+        if t == 0.0 {
+            f
+        } else if t == 1.0 {
+            g
+        } else {
+            f * (1.0 - t) + g * t
+        }
+    };
+    (mix(from.0, target.0), mix(from.1, target.1), mix(from.2, target.2))
 }
 
 fn vec3_dot(a: (f64, f64, f64), b: (f64, f64, f64)) -> f64 {
@@ -2299,12 +2354,25 @@ fn vec3_length(v: (f64, f64, f64)) -> f64 {
 /// silently blank the scene. Failing loudly at the operation that overflowed
 /// names the culprit instead.
 fn vec3_finite(path: &str, v: (f64, f64, f64)) -> Result<FunctorLangVec3, String> {
+    finite3(path, "vector", "Vec3 component", v).map(FunctorLangVec3)
+}
+
+fn color_finite(path: &str, c: (f64, f64, f64)) -> Result<FunctorLangColor, String> {
+    finite3(path, "color", "Color channel", c).map(FunctorLangColor)
+}
+
+fn finite3(
+    path: &str,
+    what: &str,
+    part: &str,
+    v: (f64, f64, f64),
+) -> Result<(f32, f32, f32), String> {
     let (x, y, z) = (v.0 as f32, v.1 as f32, v.2 as f32);
     if x.is_finite() && y.is_finite() && z.is_finite() {
-        Ok(FunctorLangVec3((x, y, z)))
+        Ok((x, y, z))
     } else {
         Err(format!(
-            "{path}: the result is not a finite vector ({x}, {y}, {z}) — a Vec3 component \
+            "{path}: the result is not a finite {what} ({x}, {y}, {z}) — a {part} \
 must stay within the 32-bit float range"
         ))
     }
@@ -2678,6 +2746,41 @@ fn register_scene(reg: &mut crate::host_registry::Registry) {
         FunctorLangScene(Scene3D::billboard())
     });
     reg.fn0("Scene.plane", "Scene.plane()", || FunctorLangScene(Scene3D::plane()));
+    // World-space guides: one mesh each, or an empty group with nothing to draw.
+    fn guide(mesh: Option<crate::scene3d::MeshData>) -> FunctorLangScene {
+        FunctorLangScene(match mesh {
+            Some(mesh) => Scene3D {
+                obj: SceneObject::Geometry(crate::scene3d::Shape::Mesh { mesh: std::sync::Arc::new(mesh) }),
+                xform: Matrix4::from_scale(1.0),
+            },
+            None => group(vec![], Matrix4::from_scale(1.0)),
+        })
+    }
+    fn tube(thickness: f64, points: &[FunctorLangVec3]) -> FunctorLangScene {
+        let points: Vec<[f32; 3]> = points.iter().map(|point| point.0.into()).collect();
+        guide(crate::geometry::tube::polyline(thickness, &points))
+    }
+    reg.fn3(
+        "Scene.line",
+        "Scene.line(thickness, from, to)",
+        |thickness: f64, from: FunctorLangVec3, to: FunctorLangVec3| tube(thickness, &[from, to]),
+    );
+    reg.fn2(
+        "Scene.polyline",
+        "Scene.polyline(thickness, [point, …])",
+        |thickness: f64, points: Vec<FunctorLangVec3>| tube(thickness, &points),
+    );
+    reg.fn2("Scene.ring", "Scene.ring(thickness, radius)", |thickness: f64, radius: f64| {
+        guide(crate::geometry::tube::arc(thickness, radius, std::f64::consts::TAU))
+    });
+    reg.fn3(
+        "Scene.arc",
+        "Scene.arc(thickness, radius, sweep)",
+        |thickness: f64, radius: f64, sweep: FunctorLangAngle| {
+            let sweep: cgmath::Rad<f32> = sweep.0.into();
+            guide(crate::geometry::tube::arc(thickness, radius, sweep.0 as f64))
+        },
+    );
     // Text in the scene, set in the Inter MSDF atlas (`text_layout`).
     reg.fn1("Scene.text", "Scene.text(string)", |text: String| {
         FunctorLangScene(Scene3D::text(text, crate::scene3d::text_layout::TextLayout::LABEL))
@@ -2733,60 +2836,13 @@ manifest's Assets.<name>, or Asset.model(\"file.glb\")";
     // nested `List.range |> List.map` builds rows naturally — and the host
     // flattens row-major, so the wire data is exactly what the F# side
     // emits. The shape is bespoke (rows of rows, degenerate-grid checks), so
-    // it takes the raw `Value` and validates by hand.
+    // it takes the raw `Value` and `height_grid` validates it.
     const HEIGHTMAP: &str = "Scene.heightmap([[height, …], …]) — a list of at \
 least 2 rows, each an equal-length list of at least 2 numbers";
     reg.fn1("Scene.heightmap", HEIGHTMAP, |rows: Value| {
-        let Value::List(rows) = rows else {
-            return Err(format!("usage: {HEIGHTMAP}"));
-        };
-        if rows.len() < 2 {
-            return Err(format!("usage: {HEIGHTMAP}"));
-        }
-        let mut cols: Option<usize> = None;
-        let mut heights = Vec::new();
-        for (r, row) in rows.iter().enumerate() {
-            let Value::List(row) = row else {
-                return Err(format!(
-                    "Scene.heightmap rows must be lists of numbers, got {}",
-                    row.kind_name()
-                ));
-            };
-            match cols {
-                None => {
-                    if row.len() < 2 {
-                        return Err(format!("usage: {HEIGHTMAP}"));
-                    }
-                    cols = Some(row.len());
-                    heights.reserve(rows.len() * row.len());
-                }
-                Some(cols) if row.len() != cols => {
-                    return Err(format!(
-                        "Scene.heightmap rows must all have the same length: \
-row 0 has {cols} heights, row {r} has {}",
-                        row.len()
-                    ))
-                }
-                Some(_) => {}
-            }
-            for h in row.iter() {
-                match h {
-                    Value::Number(n) if (*n as f32).is_finite() => heights.push(*n as f32),
-                    Value::Number(n) => {
-                        return Err(format!("expected a finite number, got {n}"))
-                    }
-                    other => {
-                        return Err(format!("expected a number, got {}", other.kind_name()))
-                    }
-                }
-            }
-        }
+        let HeightGrid { rows, cols, heights } = height_grid(&rows, "Scene.heightmap", HEIGHTMAP)?;
         Ok(FunctorLangScene(Scene3D {
-            obj: SceneObject::Geometry(Shape::Heightmap {
-                rows: rows.len() as u32,
-                cols: cols.unwrap_or(0) as u32,
-                heights,
-            }),
+            obj: SceneObject::Geometry(Shape::Heightmap { rows: rows as u32, cols: cols as u32, heights }),
             xform: Matrix4::from_scale(1.0),
         }))
     });
@@ -2794,10 +2850,9 @@ row 0 has {cols} heights, row {r} has {}",
         "Scene.group",
         "Scene.group([scene, …])",
         |scenes: Vec<FunctorLangScene>| {
-            FunctorLangScene(group(
-                scenes.into_iter().map(|s| s.0).collect(),
-                Matrix4::from_scale(1.0),
-            ))
+            // Shared: what holds the group copies a pointer, not its children.
+            let children = scenes.into_iter().map(|s| s.0).collect();
+            FunctorLangScene(shared_scene(group(children, Matrix4::from_scale(1.0))))
         },
     );
     reg.fn2(
@@ -3813,6 +3868,39 @@ fn register_physics(reg: &mut crate::host_registry::Registry) {
             }))
         },
     );
+    reg.fn1(
+        "Physics.compound",
+        "Physics.compound([{ shape, pose }, …])",
+        |parts: Vec<Value>| {
+            use crate::host_registry::FromArg;
+            const WHAT: &str = "Physics.compound";
+            if parts.is_empty() {
+                return Err(format!(
+                    "{WHAT}: needs at least one part, or the body would touch nothing — \
+[{{ shape: Physics.box(…), pose: … }}]"
+                ));
+            }
+            let part = |(i, part): (usize, &Value)| {
+                let what = format!("{WHAT} part {}", i + 1);
+                let shape = FunctorLangShape::from_arg(cells::field(part, "shape", &what)?, &what, Span::new(0, 0))
+                    .map_err(|e| e.message)?
+                    .0;
+                if !shape.is_convex() {
+                    return Err(format!(
+                        "{what}: must be a box, sphere, capsule or cylinder — list another \
+compound's parts here instead of nesting it, and give a trimesh or heightmap its own Physics.fixed or \
+Physics.kinematic body"
+                    ));
+                }
+                let pose = crate::mapped_pose_from_value(cells::field(part, "pose", &what)?)
+                    .map_err(|e| format!("{what}: {e}"))?;
+                let (position, rotation) = rigid_pose(&pose, &format!("{what}: pose's"))?;
+                Ok(physics::ShapePart { shape, position, rotation })
+            };
+            let parts: Result<Vec<_>, String> = parts.iter().enumerate().map(part).collect();
+            Ok(FunctorLangShape(physics::Shape::Compound { parts: parts?.into() }))
+        },
+    );
     // `Model.skinned`'s byte layout. Each call copies and validates the data,
     // so games build it once (a top-level `let`) and re-declare the value.
     reg.fn1(
@@ -3859,6 +3947,26 @@ fn register_physics(reg: &mut crate::host_registry::Registry) {
                 .map_err(|e| format!("Physics.trimesh: {e}"))
         },
     );
+    // `Scene.heightmap`'s grid as a trimesh of the same triangles, sized as
+    // `Scene.scaleXYZ` sizes the drawn one.
+    const HEIGHTMAP: &str = "Physics.heightmap(width, height, depth, [[height, …], …]) — a list of at \
+least 2 rows, each an equal-length list of at least 2 numbers";
+    reg.fn4(
+        "Physics.heightmap",
+        HEIGHTMAP,
+        |width: f64, height: f64, depth: f64, rows: Value| {
+            const WHAT: &str = "Physics.heightmap";
+            // As the f32s the mesh uses: 1e-54 is 0 there.
+            let size = |n: f64, what| positive(n as f32 as f64, what).map(|n| n as f32);
+            let width = size(width, "Physics.heightmap width")?;
+            let height = size(height, "Physics.heightmap height")?;
+            let depth = size(depth, "Physics.heightmap depth")?;
+            let grid = height_grid(&rows, WHAT, HEIGHTMAP)?;
+            physics::TriMeshData::from_heights(grid.rows, grid.cols, &grid.heights, [width, height, depth])
+                .map(|mesh| FunctorLangShape(physics::Shape::TriMesh { mesh: std::sync::Arc::new(mesh) }))
+                .map_err(|e| format!("{WHAT}: {e}"))
+        },
+    );
     reg.fn2(
         "Physics.heightfield",
         "Physics.heightfield(tag, terrain)",
@@ -3901,9 +4009,9 @@ fn register_physics(reg: &mut crate::host_registry::Registry) {
         "Physics.dynamic(tag, shape)",
         |tag: std::rc::Rc<str>, shape: FunctorLangShape| {
             if matches!(shape.0, physics::Shape::TriMesh { .. }) {
-                return Err("Physics.dynamic: a trimesh is a surface with no volume or mass, \
-so it can't be dynamic — use Physics.fixed or Physics.kinematic for it, and a box, sphere or \
-capsule for the moving body"
+                return Err("Physics.dynamic: a trimesh or heightmap is a surface with no volume or mass, \
+so it can't be dynamic — use Physics.fixed or Physics.kinematic for it, and a solid shape or a \
+Physics.compound of them for the moving body"
                     .to_string());
             }
             Ok(body_ctor(physics::Body::dynamic)(tag, shape))
@@ -4002,9 +4110,7 @@ up must not be parallel to forward",
         |pose: FunctorLangMappedPose, body: FunctorLangBody| {
             const WHAT: &str = "Physics.atPose";
             rotatable(WHAT, &body)?;
-            let (position, rotation) = pose.0.to_position_rotation().ok_or_else(|| {
-                format!("{WHAT}: forward and up must be non-zero and not parallel")
-            })?;
+            let (position, rotation) = rigid_pose(&pose.0, "Physics.atPose:")?;
             Ok(FunctorLangBody(body.0.at(position).facing(canonical_quaternion(rotation))))
         },
     );
@@ -4107,18 +4213,7 @@ up must not be parallel to forward",
                 ));
             };
             let span = Span::new(0, 0);
-            let vector = |name: &str| {
-                let field = fields
-                    .iter()
-                    .find(|(f, _)| f == name)
-                    .ok_or_else(|| format!("{WHAT}: missing `{name}`"))?;
-                let (x, y, z) = vec3_of(&field.1, &format!("{WHAT} {name}"), span)
-                    .map_err(|e| e.message)?;
-                if ![x, y, z].iter().all(|n| n.is_finite()) {
-                    return Err(format!("{WHAT}: `{name}` must be finite"));
-                }
-                Ok::<_, String>([x, y, z])
-            };
+            let vector = |name: &str| record_vec3(&volume, name, WHAT);
             let number = |name: &str| {
                 finite_record_number(fields, name, "volume", WHAT, span).map_err(|e| e.message)
             };
@@ -4230,12 +4325,10 @@ up must not be parallel to forward",
     );
     // The swept counterparts of `Physics.cast`, same record and read rules.
     fn swept(shape: &FunctorLangShape, what: &str) -> Result<(), String> {
-        match shape.0 {
-            physics::Shape::Cuboid { .. }
-            | physics::Shape::Sphere { .. }
-            | physics::Shape::Capsule { .. }
-            | physics::Shape::Cylinder { .. } => Ok(()),
-            _ => Err(format!("{what}: sweep a box, sphere, capsule or cylinder")),
+        if shape.0.is_convex() {
+            Ok(())
+        } else {
+            Err(format!("{what}: sweep a box, sphere, capsule or cylinder"))
         }
     }
     reg.fn4(
@@ -4281,12 +4374,8 @@ filter Physics.SweepFixed, Physics.SweepNotKinematic or Physics.SweepAll",
             .ok_or_else(|| {
                 format!("{WHAT}: the filter must be Physics.SweepFixed, Physics.SweepNotKinematic or Physics.SweepAll")
             })?;
-            let pose = |p: &FunctorLangMappedPose, which: &str| {
-                p.0.to_position_rotation().ok_or_else(|| {
-                    format!("{WHAT}: {which}'s forward and up must be non-zero and not parallel")
-                })
-            };
-            let (from, to) = (pose(&from, "fromPose")?, pose(&to, "toPose")?);
+            let from = rigid_pose(&from.0, "Physics.sweep: fromPose's")?;
+            let to = rigid_pose(&to.0, "Physics.sweep: toPose's")?;
             let hit = physics::with_world(physics::active_world(), |w| w.sweep(&shape.0, from, to, filter)).flatten();
             Ok::<_, String>(crate::input::option_value(hit.map(sweep_hit_value)))
         },
@@ -4350,6 +4439,31 @@ filter Physics.SweepFixed, Physics.SweepNotKinematic or Physics.SweepAll",
         "Physics.teleport",
         "Physics.teleport(tag, v)",
         physics_command(|tag, position| physics::PhysicsCommand::Teleport { tag, position }),
+    );
+    // One command, not a teleport beside two velocity writes: the pose and
+    // both velocities land together or not at all.
+    reg.fn2(
+        "Physics.reset",
+        "Physics.reset(tag, { pose, velocity, angularVelocity })",
+        |tag: std::rc::Rc<str>, state: Value| {
+            const WHAT: &str = "Physics.reset";
+            if !matches!(state, Value::Record(_)) {
+                return Err(format!(
+                    "{WHAT}: expected a {{ pose, velocity, angularVelocity }} record, got {}",
+                    state.kind_name()
+                ));
+            }
+            let pose = crate::mapped_pose_from_value(cells::field(&state, "pose", WHAT)?)
+                .map_err(|e| format!("{WHAT}: {e}"))?;
+            let (position, rotation) = rigid_pose(&pose, "Physics.reset:")?;
+            Ok(FunctorLangEffect(EffectTree::Physics(physics::PhysicsCommand::Reset {
+                tag: tag.to_string(),
+                position,
+                rotation,
+                velocity: record_vec3(&state, "velocity", WHAT)?,
+                angular_velocity: record_vec3(&state, "angularVelocity", WHAT)?,
+            })))
+        },
     );
     reg.fn2(
         "Physics.move",
@@ -6129,7 +6243,7 @@ fn scene_memo(key: Rc<str>, deps: Value, builder: Value) -> Result<HostReturn, S
                 ));
             };
             // Cache it shared, so wrapping it each frame copies a pointer.
-            Ok(Value::HostData(Rc::new(FunctorLangScene(shared_scene(&built.0)))))
+            Ok(Value::HostData(Rc::new(FunctorLangScene(memo_scene(built.0.clone())))))
         },
     )
 }
@@ -6321,15 +6435,22 @@ deps cannot capture, so the cached {noun} would freeze — {fix}"
 }
 
 /// `scene` with its object behind one `SceneObject::Shared`.
-fn shared_scene(scene: &Scene3D) -> Scene3D {
-    let obj = match &scene.obj {
-        shared @ SceneObject::Shared(_) => shared.clone(),
-        obj => SceneObject::Shared(std::sync::Arc::new(obj.clone())),
-    };
+fn shared_scene(scene: Scene3D) -> Scene3D {
     Scene3D {
-        obj,
+        obj: SceneObject::Shared(std::sync::Arc::new(scene.obj)),
         xform: scene.xform,
     }
+}
+
+/// `scene` as `Scene.memo` returns it: shared, and [`retainable`], which takes
+/// a second `Shared` around a group. One that is already keeps its identity.
+///
+/// [`retainable`]: crate::render_target::retainable
+fn memo_scene(mut scene: Scene3D) -> Scene3D {
+    while !crate::render_target::retainable(&scene.obj) {
+        scene = shared_scene(scene);
+    }
+    scene
 }
 
 /// The lambda a builder runs, and how many of its arguments a partial
@@ -6839,6 +6960,65 @@ Vec3.make(x, y, z)"
     }
 }
 
+/// A rectangular grid of heights, row-major.
+struct HeightGrid {
+    rows: usize,
+    cols: usize,
+    heights: Vec<f32>,
+}
+
+/// A `List<List<float>>` argument: at least 2 rows of at least 2 finite
+/// heights, all rows the same length. `what` starts the errors.
+fn height_grid(rows: &Value, what: &str, usage: &str) -> Result<HeightGrid, String> {
+    let Value::List(rows) = rows else {
+        return Err(format!("usage: {usage}"));
+    };
+    // Every length first, so nothing is reserved for a grid that isn't one.
+    let mut cols = 0;
+    for (r, row) in rows.iter().enumerate() {
+        let Value::List(row) = row else {
+            return Err(format!("{what} rows must be lists of numbers, got {}", row.kind_name()));
+        };
+        if r == 0 {
+            cols = row.len();
+        } else if row.len() != cols {
+            return Err(format!(
+                "{what} rows must all have the same length: row 0 has {cols} heights, row {r} has {}",
+                row.len()
+            ));
+        }
+    }
+    if rows.len() < 2 || cols < 2 {
+        return Err(format!("usage: {usage}"));
+    }
+    let mut heights = Vec::with_capacity(rows.len() * cols);
+    let lists = rows.iter().filter_map(|row| match row {
+        Value::List(row) => Some(row.iter()),
+        _ => None,
+    });
+    for h in lists.flatten() {
+        heights.push(num(h, Span::new(0, 0)).map_err(|e| e.message)? as f32);
+    }
+    Ok(HeightGrid { rows: rows.len(), cols, heights })
+}
+
+/// A record argument's `Vec3` field, finite as the f32s the world uses.
+fn record_vec3(record: &Value, name: &str, what: &str) -> Result<[f32; 3], String> {
+    let field = cells::field(record, name, what)?;
+    let v = cells::point(field, &format!("{what} {name}"), Span::new(0, 0))?;
+    if v.iter().all(|n| n.is_finite()) {
+        Ok(v)
+    } else {
+        Err(format!("{what}: `{name}` must be finite"))
+    }
+}
+
+/// A pose argument as position and rotation; `whose` starts the error.
+fn rigid_pose(pose: &crate::MappedTrackingPose, whose: &str) -> Result<physics::RigidPose, String> {
+    pose.to_position_rotation()
+        .ok_or_else(|| format!("{whose} forward and up must be non-zero and not parallel"))
+}
+
 /// Extract a duration in seconds — timing functions accept ONLY Duration
 /// values, so a bare number gets a teaching error instead of a silent unit
 /// guess (the [`angle_of`] rule, applied to time).
@@ -7115,7 +7295,8 @@ fn http_response_effect_value(result: &crate::net::HttpResult) -> EffectValue {
 pub enum UiHandler {
     Msg(Value),
     Tagger(Value),
-    /// The widget sits under `Ui.disabled(true, …)`: an event for it is
+    /// The widget sits under `Ui.disabled(true, …)`, or its `webview` element
+    /// is disabled ([`take_webview_handlers`]): an event for it is
     /// refused, whatever its source (a click, `POST /input`, a replay).
     Disabled,
 }
@@ -7157,11 +7338,36 @@ fn disable_ui_handler(slot: u32) {
     })
 }
 
+/// Whether each of `handlers` takes its event: none does without an `update` to
+/// receive the message.
+pub fn open_slots(session: &functor_lang::Session, update: &str, handlers: &[UiHandler]) -> Vec<bool> {
+    let received = session.global(update).is_some();
+    handlers.iter().map(|handler| received && !matches!(handler, UiHandler::Disabled)).collect()
+}
+
 /// Drain the handlers the just-finished `ui(model)` evaluation registered.
 /// Call it after EVERY evaluation — including a failed one, whose partial
 /// table must not leak into the next frame's slots.
 pub fn take_ui_handlers() -> Vec<UiHandler> {
     UI_HANDLERS.with(|h| std::mem::take(&mut *h.borrow_mut()))
+}
+
+/// [`take_ui_handlers`] for the evaluation that made `webview`. A slot whose
+/// every element is disabled refuses its events, as under `Ui.disabled`. (One
+/// `Attr.onClick` value can be on several elements.)
+pub fn take_webview_handlers(webview: &HtmlNode) -> Vec<UiHandler> {
+    let mut handlers = take_ui_handlers();
+    // Per slot: whether any element showing it is enabled.
+    let mut enabled = vec![None; handlers.len()];
+    webview.for_each_slot(&mut |slot, disabled| {
+        if let Some(enabled) = enabled.get_mut(slot as usize) {
+            *enabled = Some(*enabled == Some(true) || !disabled);
+        }
+    });
+    for (handler, _) in handlers.iter_mut().zip(enabled).filter(|(_, enabled)| *enabled == Some(false)) {
+        *handler = UiHandler::Disabled;
+    }
+    handlers
 }
 
 /// Drop whatever handlers the just-finished `draw` evaluation registered
@@ -10010,6 +10216,74 @@ world units",
         assert_eq!(&back, scene);
     }
 
+    /// A scene built once is in every frame by reference: neither the group
+    /// around it nor `Frame.with…` copies its children.
+    #[test]
+    fn a_group_is_shared_with_the_frames_it_is_in() {
+        let main = eval(
+            "let world = Scene.group([Scene.cube(), Scene.sphere()])\n\
+             let camera = Camera3D.lookAt(Vec3.make(0.0, 0.0, -5.0), Vec3.make(0.0, 0.0, 0.0))\n\
+             let main = () => [\n\
+               Frame.create(camera, world),\n\
+               Frame.create(camera, world) |> Frame.withClearColor(Color.rgb(0.0, 0.0, 0.0)),\n\
+               Frame.create(camera, Scene.group([world]))]",
+        );
+        let Value::List(frames) = &main else {
+            panic!("expected frames");
+        };
+        let scenes: Vec<_> = frames.iter().map(|f| &frame_value(f).unwrap().scene).collect();
+        let SceneObject::Group(outer) = scenes[2].obj.resolved() else {
+            panic!("expected group");
+        };
+        let [SceneObject::Shared(a), SceneObject::Shared(b), SceneObject::Shared(c)] =
+            [&scenes[0].obj, &scenes[1].obj, &outer[0].obj]
+        else {
+            panic!("expected the shared world three times");
+        };
+        assert!(std::sync::Arc::ptr_eq(a, b) && std::sync::Arc::ptr_eq(a, c));
+    }
+
+    /// Only a memo's pane waits its turn to render again. A group rebuilt every
+    /// frame, like an animated feed's, renders every frame.
+    #[test]
+    fn a_target_pass_is_retained_for_a_memo_not_a_group() {
+        use crate::render_target::RetainedPass;
+        let retained = |scene: &str| {
+            let frame = frame_of(&format!(
+                "let build = (n) => Scene.group([Scene.cube()])\n\
+                 let cube = (n) => Scene.cube()\n\
+                 let moved = (n) => Scene.cube() |> Scene.scale(2.0)\n\
+                 let main = () => Frame.create(Camera3D.lookAt(Vec3.make(0.0, 0.0, -5.0), Vec3.make(0.0, 0.0, 0.0)), {scene})"
+            ));
+            RetainedPass::of(&frame, Some((0, crate::DebugRenderMode::Default))).is_some()
+        };
+        assert!(retained("Scene.memo(\"a\", 1.0, build)"));
+        assert!(retained("Scene.memo(\"b\", 1.0, cube)"));
+        assert!(retained("Scene.memo(\"c\", 1.0, moved)"));
+        assert!(retained("Scene.keepResident(Scene.cube())"));
+        assert!(!retained("Scene.group([Scene.cube()])"));
+    }
+
+    /// An outer memo that rebuilds around the same inner one is the same value:
+    /// a pane drawing it has nothing new to draw.
+    #[test]
+    fn a_memo_of_a_memo_keeps_its_identity() {
+        let pair = eval(
+            "let build = (n) => Scene.group([Scene.cube()])\n\
+             let outer = (n) => Scene.memo(\"inner\", 1.0, build)\n\
+             let main = () => [Scene.memo(\"outer\", 1.0, outer), Scene.memo(\"outer\", 2.0, outer)]",
+        );
+        let Value::List(scenes) = &pair else {
+            panic!("expected scenes");
+        };
+        let [SceneObject::Shared(a), SceneObject::Shared(b)] =
+            [0, 1].map(|i| &scene_of(&scenes[i]).unwrap().obj)
+        else {
+            panic!("expected shared scenes");
+        };
+        assert!(std::sync::Arc::ptr_eq(a, b));
+    }
+
     // The hello-cubes shape: a List.map-built group of colored cubes.
     #[test]
     fn mapped_group_builds_n_children() {
@@ -10020,7 +10294,7 @@ world units",
                Camera3D.lookAt(Vec3.make(0.0, 0.0, -5.0), Vec3.make(0.0, 0.0, 0.0)),\n\
                Scene.group([0.0, 1.0, 2.0] |> List.map(cubeAt)))",
         );
-        let SceneObject::Group(children) = &frame.scene.obj else {
+        let SceneObject::Group(children) = frame.scene.obj.resolved() else {
             panic!("expected group");
         };
         assert_eq!(children.len(), 3);
@@ -10872,6 +11146,79 @@ Vec3.make(x, y, z)"
         );
     }
 
+    /// Every angle's text builds that angle again, so two that differ never
+    /// print alike, whatever the bits.
+    #[test]
+    fn an_angle_literal_is_exact() {
+        // Every sign and finite exponent.
+        let finite = (0..200_000u32)
+            .map(|step| f32::from_bits(step.wrapping_mul(2_654_435_761)))
+            .filter(|radians| radians.is_finite());
+        for radians in finite {
+            let text = FunctorLangAngle(Angle::from_radians(radians)).literal().unwrap();
+            let built = match text.strip_suffix("deg") {
+                Some(degrees) => Angle::from_degrees(degrees.parse::<f64>().unwrap() as f32),
+                None => {
+                    let radians = text.strip_suffix("rad").unwrap();
+                    Angle::from_radians(radians.parse::<f64>().unwrap() as f32)
+                }
+            };
+            assert_eq!(built.radians(), radians, "{text}");
+        }
+        // Any degrees that can be written come back as degrees, no longer.
+        for step in 0..100_000u32 {
+            let degrees = f32::from_bits(0x2e00_0000 + step * 3_491);
+            let text = FunctorLangAngle(Angle::from_degrees(degrees)).literal().unwrap();
+            assert!(text.ends_with("deg"), "{degrees}: {text}");
+            assert!(text.len() <= format!("{degrees}deg").len(), "{degrees}: {text}");
+        }
+    }
+
+    /// A `Color` expression's channels, read through the public accessors.
+    fn eval_color(expr: &str) -> (f64, f64, f64) {
+        (
+            eval_number(&format!("({expr}) |> Color.r()")),
+            eval_number(&format!("({expr}) |> Color.g()")),
+            eval_number(&format!("({expr}) |> Color.b()")),
+        )
+    }
+
+    #[test]
+    fn color_accessors_scale_and_lerp() {
+        let c = "Color.rgb(0.5, 1.0, 2.0)";
+        assert_eq!(eval_color(c), (0.5, 1.0, 2.0));
+
+        // Nothing clamps, up or down: emissive colors live above 1.
+        assert_eq!(eval_color(&format!("{c} |> Color.scale(4.0)")), (2.0, 4.0, 8.0));
+        assert_eq!(eval_color(&format!("Color.scale(0.0, {c})")), (0.0, 0.0, 0.0));
+        assert_eq!(eval_color(&format!("{c} |> Color.scale(-1.0)")), (-0.5, -1.0, -2.0));
+
+        // lerp(target, t, from): the piped color is where it starts.
+        let to = "Color.rgb(1.5, 0.0, 2.0)";
+        let at = |t: &str| eval_color(&format!("{c} |> Color.lerp({to}, {t})"));
+        assert_eq!(at("0.0"), (0.5, 1.0, 2.0));
+        assert_eq!(at("0.25"), (0.75, 0.75, 2.0));
+        assert_eq!(at("1.0"), (1.5, 0.0, 2.0));
+        assert_eq!(at("2.0"), (2.5, -1.0, 2.0));
+    }
+
+    #[test]
+    fn color_overflow_is_an_error() {
+        let (big, huge) = (lit(1.0e20), lit(1.0e19));
+        for (expr, path) in [
+            (format!("Color.scale({huge})"), "Color.scale"),
+            (format!("Color.lerp(Color.rgb(0.0, 0.0, 0.0), {huge})"), "Color.lerp"),
+        ] {
+            let msg = fail_message(&format!(
+                "let main = () => Color.rgb({big}, 0.0, 0.0) |> {expr}"
+            ));
+            assert!(
+                msg.starts_with(&format!("{path}: the result is not a finite color")),
+                "{msg}"
+            );
+        }
+    }
+
     /// A normalized vector is unit-length and keeps its direction.
     #[test]
     fn vec3_normalize_yields_a_unit_vector() {
@@ -11220,6 +11567,71 @@ Vec3.make(x, y, z)"
         assert!(json.contains("\"Blend\""), "json: {json}");
         let back: Scene3D = serde_json::from_str(&json).expect("deserialize");
         assert_eq!(serde_json::to_string(&back).unwrap(), json);
+    }
+
+    // --- Scene.line, polyline, ring, arc ---
+
+    /// Each is one mesh leaf that takes the usual modifiers, and what can't be
+    /// drawn is an empty scene, never an error.
+    #[test]
+    fn scene_guides_are_meshes_or_nothing() {
+        fn leaves(scene: &Scene3D, found: &mut Vec<usize>) {
+            match scene.obj.resolved() {
+                SceneObject::Geometry(crate::scene3d::Shape::Mesh { mesh }) => found.push(mesh.positions.len()),
+                SceneObject::Group(items) | SceneObject::Material(_, items) | SceneObject::Opacity(_, items)
+                | SceneObject::CastShadows(_, items) => items.iter().for_each(|item| leaves(item, found)),
+                other => panic!("unexpected {other:?}"),
+            }
+        }
+        let vertices = |source: &str| {
+            let value = eval(&format!(
+                "let p = (x, z) => Vec3.make(x, 0.0, z)\nlet main = () => {source}"
+            ));
+            let mut found = vec![];
+            leaves(&scene_of(&value).expect("a Scene"), &mut found);
+            found
+        };
+        assert_eq!(vertices("Scene.line(0.1, p(0.0, 0.0), p(1.0, 0.0))"), [16]);
+        assert_eq!(vertices("[p(0.0, 0.0), p(1.0, 0.0), p(1.0, 1.0)] |> Scene.polyline(0.1)"), [24]);
+        assert_eq!(vertices("Scene.ring(0.1, 2.0)"), vertices("Scene.arc(0.1, 2.0, Angle.degrees(-360.0))"));
+        assert_eq!(vertices("Scene.arc(0.1, 2.0, Angle.degrees(90.0))"), [17 * 8]);
+        // Modified, it is the cube's scene with another leaf.
+        let modified = |leaf: &str| {
+            let value = eval(&format!(
+                "let main = () => {leaf} |> Scene.lit(Color.rgb(1.0, 0.0, 0.0)) |> Scene.scale(2.0) \
+                    |> Scene.translate(Vec3.make(1.0, 2.0, 3.0)) |> Scene.castShadows(false) |> Scene.opacity(0.5)"
+            ));
+            serde_json::to_value(scene_of(&value).expect("a Scene")).unwrap()
+        };
+        fn swap_mesh(json: &mut serde_json::Value) {
+            match json {
+                serde_json::Value::Object(map) if map.contains_key("Mesh") => *json = "Cube".into(),
+                serde_json::Value::Object(map) => map.values_mut().for_each(swap_mesh),
+                serde_json::Value::Array(items) => items.iter_mut().for_each(swap_mesh),
+                _ => {}
+            }
+        }
+        let mut ring = modified("Scene.ring(0.1, 2.0)");
+        swap_mesh(&mut ring);
+        assert_eq!(ring, modified("Scene.cube()"));
+        for nothing in [
+            "Scene.polyline(0.1, [])",
+            "Scene.polyline(0.1, [p(1.0, 0.0)])",
+            "Scene.line(0.1, p(1.0, 0.0), p(1.0, 0.0))",
+            "Scene.line(0.0, p(0.0, 0.0), p(1.0, 0.0))",
+            "Scene.ring(0.1, -1.0)",
+            "Scene.arc(0.1, 2.0, Angle.degrees(0.0)) |> Scene.opacity(0.5)",
+        ] {
+            assert_eq!(vertices(nothing), [0usize; 0], "{nothing}");
+        }
+        for (source, why) in [
+            ("Scene.arc(0.1, 2.0, 90.0)", "Angle"),
+            ("Scene.ring(0.0 / 0.0, 2.0)", "expected a finite number"),
+            ("Scene.line(0.1, Vec3.make(0.0, 0.0, 0.0), Vec3.make(1.0 / 0.0, 0.0, 0.0))", "expected a finite number"),
+        ] {
+            let err = eval_with_prelude_unchecked(&format!("let main = () => {source}")).err().unwrap();
+            assert!(err.contains(why), "{source}: {err}");
+        }
     }
 
     // --- Scene.text ---
@@ -11867,7 +12279,7 @@ let animatedInline = (n) => inline(n) |> Scene.animate(Anim.clip(\"run\", 1.0))
             let SceneObject::Group(outer) = &scene_of(scene).unwrap().obj else {
                 panic!("expected the translate group")
             };
-            let SceneObject::Group(inner) = &outer[0].obj else {
+            let SceneObject::Group(inner) = outer[0].obj.resolved() else {
                 panic!("expected the group")
             };
             match &inner[0].obj {
@@ -13562,6 +13974,103 @@ translation-only; use Physics.at with an unrotated Scene.terrain"
         );
     }
 
+    #[test]
+    fn physics_reset_is_one_command() {
+        let reset = |pose: &str, velocity: &str| {
+            format!(
+                "let main = () => Physics.reset(Physics.tag(\"ball\"), {{ pose: {pose}, \
+                 velocity: {velocity}, angularVelocity: Vec3.make(0.0, 3.0, -1.0) }})"
+            )
+        };
+        // Yawed 90°: forward swings from +Z to +X.
+        let onto = pose_src([1.0, 2.0, 3.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]);
+        let value = eval_with_prelude(&reset(&onto, "Vec3.make(4.0, 5.0, 6.0)")).unwrap();
+        let EffectTree::Physics(crate::physics::PhysicsCommand::Reset {
+            tag,
+            position,
+            rotation,
+            velocity,
+            angular_velocity,
+        }) = &effect_of(&value).expect("an Effect").0
+        else {
+            panic!("expected one Reset command");
+        };
+        assert_eq!((tag.as_str(), *position, *velocity), ("ball", [1.0, 2.0, 3.0], [4.0, 5.0, 6.0]));
+        assert_eq!(*angular_velocity, [0.0, 3.0, -1.0]);
+        let half = 0.5f32.sqrt();
+        assert!(rotation.iter().zip([0.0, half, 0.0, half]).all(|(a, b)| (a - b).abs() < 1e-6), "{rotation:?}");
+
+        let flat = pose_src([0.0; 3], [0.0, 1.0, 0.0], [0.0, 2.0, 0.0]);
+        for (src, needle) in [
+            (reset(&flat, "Vec3.make(0.0, 0.0, 0.0)"), "forward and up must be non-zero and not parallel"),
+            (reset(&onto, "0.0"), "Physics.reset velocity: expected a Vec3, got a bare number"),
+            ("let main = () => Physics.reset(\"ball\", 1.0)".to_string(), "expected a { pose, velocity, angularVelocity } record"),
+            (format!("let main = () => Physics.reset(\"ball\", {{ pose: {onto} }})"), "Physics.reset has no `velocity`"),
+            ("let main = () => Physics.reset(\"ball\", { velocity: 1.0 })".to_string(), "Physics.reset has no `pose`"),
+        ] {
+            let error = fail_message(&src);
+            assert!(error.contains(needle), "`{src}`: got {error}");
+        }
+    }
+
+    #[test]
+    fn physics_compound_places_solid_parts_and_refuses_the_rest() {
+        let on_x = pose_src([1.0, 2.0, 3.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]);
+        let part = |shape: &str| format!("{{ shape: {shape}, pose: {on_x} }}");
+        let ball = "Physics.sphere(0.5)";
+        let main = |parts: &str| format!("let main = () => Physics.scene(Vec3.make(0.0, 0.0, 0.0), \
+             [Physics.dynamic(Physics.tag(\"cup\"), Physics.compound([{parts}]))])");
+
+        let value = eval_with_prelude(&main(&format!("{}, {}", part(ball), part("Physics.box(1.0, 2.0, 3.0)")))).unwrap();
+        let physics::Shape::Compound { parts } = &physics_scene_value(&value).expect("a scene").bodies[0].shape else {
+            panic!("expected a compound");
+        };
+        assert_eq!(parts.len(), 2);
+        assert_eq!(parts[0].shape, physics::Shape::Sphere { radius: 0.5 });
+        assert_eq!(parts[1].position, [1.0, 2.0, 3.0]);
+        let half = 0.5f32.sqrt();
+        let turned = parts[1].rotation;
+        assert!(turned.iter().zip([0.0, half, 0.0, half]).all(|(a, b)| (a - b).abs() < 1e-6), "{turned:?}");
+
+        let nested = part(&format!("Physics.compound([{}])", part(ball)));
+        let flat = pose_src([0.0; 3], [0.0, 1.0, 0.0], [0.0, 2.0, 0.0]);
+        let good = part(ball);
+        for (parts, needle) in [
+            (String::new(), "Physics.compound: needs at least one part"),
+            (format!("{good}, {nested}"), "Physics.compound part 2: must be a box, sphere, capsule or cylinder"),
+            (format!("{{ shape: 1.0, pose: {on_x} }}"), "expected a Shape"),
+            (format!("{{ shape: {ball} }}"), "Physics.compound part 1 has no `pose`"),
+            (format!("{{ pose: {on_x} }}"), "Physics.compound part 1 has no `shape`"),
+            (format!("{{ shape: {ball}, pose: {flat} }}"), "Physics.compound part 1: pose's forward and up must be non-zero"),
+            (ball.to_string(), "Physics.compound part 1"),
+        ] {
+            let error = fail_message(&main(&parts));
+            assert!(error.contains(needle), "`{parts}`: got {error}");
+        }
+        let mesh = "Physics.trimesh({ positions: Bytes.fromF32le([0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0]), \
+                    triangles: Bytes.fromU32le([0.0, 1.0, 2.0]) })";
+        assert!(fail_message(&main(&part(mesh))).contains("part 1: must be a box, sphere, capsule or cylinder"));
+
+        let whole = format!("Physics.compound([{good}])");
+        let up = "Vec3.make(0.0, 1.0, 0.0)";
+        for (call, needle) in [
+            (format!("Physics.shapeCast({whole}, {up}, {up}, 1.0)"), "Physics.shapeCast: sweep a box"),
+            (
+                format!(
+                    "Physics.character(Physics.tag(\"a\"), {whole}, \
+                     {{ stepHeight: 0.3, maxSlope: Angle.degrees(40.0), snap: 0.2, offset: 0.02 }})"
+                ),
+                "the shape must be a Physics.capsule",
+            ),
+        ] {
+            let error = fail_message(&format!("let main = () => {call}"));
+            assert!(error.contains(needle), "`{call}`: got {error}");
+        }
+        // (Its filter's constructors need the bundled prelude.)
+        let swept = format!("let main = () => Physics.sweep({whole}, {on_x}, {on_x}, Physics.SweepAll)");
+        assert!(eval_with_prelude(&swept).err().unwrap().contains("Physics.sweep: sweep a box"));
+    }
+
     // `Physics.upright` locks a body's rotation — the character-capsule
     // attribute. Default is off, so existing bodies keep tumbling as before.
     #[test]
@@ -13632,9 +14141,9 @@ triangles: Bytes.fromU32le([{triangles}]) }})\n"
             fail_message(&format!(
                 "{triangle}let main = () => Physics.dynamic(Physics.tag(\"a\"), floor)"
             )),
-            "Physics.dynamic: a trimesh is a surface with no volume or mass, so it can't be \
-dynamic — use Physics.fixed or Physics.kinematic for it, and a box, sphere or capsule for the \
-moving body"
+            "Physics.dynamic: a trimesh or heightmap is a surface with no volume or mass, so it can't be \
+dynamic — use Physics.fixed or Physics.kinematic for it, and a solid shape or a Physics.compound \
+of them for the moving body"
         );
         assert_eq!(
             fails(mesh("0.0, 0.0", "0.0, 1.0, 2.0")),
@@ -13659,6 +14168,68 @@ triangles: Bytes.fromU32le([0.0, 1.0, 2.0]) })"
             ),
             "Physics.trimesh: `positions` must be Bytes"
         );
+    }
+
+    /// 2 rows of 3 over 8 × 4 m: each sample is where `Scene.heightmap`'s
+    /// reference puts it, solid from above, and a ball settles in a valley.
+    #[test]
+    fn physics_heightmap_collides_with_the_drawn_grid() {
+        let world = |grid: &str| {
+            let value = eval_with_prelude(&format!(
+                "let ground = {grid} |> Physics.heightmap(8.0, 0.5, 4.0)\n\
+                 let main = () => Physics.scene(Vec3.make(0.0, -9.81, 0.0), [\n\
+                   Physics.fixed(Physics.tag(\"ground\"), ground),\n\
+                   Physics.dynamic(Physics.tag(\"ball\"), Physics.sphere(0.2)) \
+                     |> Physics.at(Vec3.make(-1.0, 2.0, -1.0)) |> Physics.linearDamping(0.5)])"
+            ));
+            let scene = physics_scene_value(&value.unwrap()).expect("a scene").clone();
+            let mut world = physics::World::new(scene.gravity);
+            world.reconcile(&scene);
+            world.step_fixed();
+            world
+        };
+        let uneven = world("[[1.0, 0.0, 3.0], [2.0, 0.5, 1.0]]");
+        let below = |x: f32, z: f32| uneven.raycast([x, 9.0, z], [0.0, -1.0, 0.0], 20.0).filter(|hit| hit.tag == "ground");
+        for (r, row) in [[1.0, 0.0, 3.0], [2.0, 0.5, 1.0]].iter().enumerate() {
+            for (c, height) in row.iter().enumerate() {
+                // Just inside, so the outer samples aren't on the edge.
+                let (x, z) = ((c as f32 / 2.0 - 0.5) * 7.999, (r as f32 - 0.5) * 3.999);
+                let hit = below(x, z).unwrap_or_else(|| panic!("nothing under ({r}, {c})"));
+                assert!((hit.position[1] - height * 0.5).abs() < 1e-2, "({r}, {c}): {hit:?}");
+            }
+        }
+        assert!(below(4.1, 0.0).is_none() && below(0.0, 2.1).is_none(), "it ends at its size");
+        // Cell (0, 1), beside its (0, 1)–(1, 2) diagonal.
+        assert_eq!(below(1.0, 1.0).unwrap().triangle, Some(2));
+        assert_eq!(below(3.0, -1.0).unwrap().triangle, Some(3));
+
+        let mut valley = world("[[1.0, 0.0, 1.0], [1.0, 0.0, 1.0]]");
+        for _ in 0..600 {
+            valley.step_fixed();
+        }
+        let [x, y, z] = valley.body_transform("ball").unwrap().0;
+        assert!(x.abs() < 0.02 && (y - 0.2).abs() < 0.02 && (z + 1.0).abs() < 0.02, "at rest in it: {x} {y} {z}");
+
+        for (call, needle) in [
+            ("Physics.heightmap(0.0, 1.0, 1.0, [[0.0, 0.0], [0.0, 0.0]])", "Physics.heightmap width"),
+            ("Physics.heightmap(1.0, 1.0, 1.0, [[0.0, 0.0]])", "at least 2 rows"),
+            ("Physics.heightmap(1.0, 1.0, 1.0, [])", "at least 2 rows"),
+            ("Physics.heightmap(1.0, 1.0, 1.0, [[0.0], [0.0]])", "at least 2 numbers"),
+            (
+                "Physics.heightmap(1.0, 1.0, 1.0, [[0.0, 1.0], [2.0]])",
+                "Physics.heightmap rows must all have the same length: row 0 has 2 heights, row 1 has 1",
+            ),
+            ("Physics.heightmap(1.0, 1.0, 1.0, [[0.0, 1.0], [0.0, 0.0 / 0.0]])", "expected a finite number"),
+            // A face too steep for f32 would leave a hole.
+            ("Physics.heightmap(1.0, 1.0, 1.0, [[0.0, 0.0, 1e20], [0.0, 0.0, 1e20]])", "cell (0, 1)"),
+            ("Physics.heightmap(1.0, 1.0, 1.0, [[0.0, 1e20], [0.0, 1e20]])", "cell (0, 0)"),
+            ("Physics.heightmap(1.0, 1e20, 1.0, [[0.0, 1e20], [0.0, 0.0]])", "cell (0, 0)"),
+            ("Physics.heightmap(1e-54, 1.0, 1.0, [[0.0, 1.0], [0.0, 1.0]])", "width must be positive"),
+            ("Physics.dynamic(Physics.tag(\"a\"), Physics.heightmap(1.0, 1.0, 1.0, [[0.0, 1.0], [0.0, 1.0]]))", "can't be dynamic"),
+        ] {
+            let error = fail_message(&format!("let main = () => {call}"));
+            assert!(error.contains(needle), "`{call}`: got {error}");
+        }
     }
 
     #[test]
@@ -15661,7 +16232,7 @@ size: Vec3.make(1.0, 1.0, 1.0), force: Vec3.make(0.0, 0.0, 0.0), turbulence: 0.0
                Camera3D.lookAt(Vec3.make(0.0, 0.0, -1.0), Vec3.make(0.0, 0.0, 0.0)),\n\
                Scene.group([Solid.toScene(part), Solid.toScene(part)]))",
         );
-        let SceneObject::Group(children) = &frame.scene.obj else {
+        let SceneObject::Group(children) = frame.scene.obj.resolved() else {
             panic!("expected a group, got {:?}", frame.scene.obj);
         };
         let meshes: Vec<_> = children
@@ -17998,6 +18569,40 @@ colorSpace: Texture.Srgb, pixels: Bytes.fromU8([200.0, 100.0, 50.0]) })\n\
           lightmap: Option.Some({ texture: px, scale: 2.0, floor: Color.rgb(0.1, 0.0, 0.0) })\n\
         }\n\
         let room = Model.static(roomData)\n";
+
+    /// `Model.raycast` meets a merged scene's nearest face from either side,
+    /// with its normal toward the ray; past it, or along nothing, it misses.
+    #[test]
+    fn model_raycast_meets_what_is_drawn() {
+        let builds = crate::physics::trimesh_builds();
+        let value = eval_with_prelude(
+            "let v = Vec3.make\n\
+             let sign = Model.fromScene(Scene.group([\n\
+               Scene.cube() |> Scene.scaleXYZ(4.0, 2.0, 0.1) |> Scene.translate(v(0.0, 0.0, -3.0)) |> Scene.color(Color.rgb(1.0, 0.0, 0.0)),\n\
+               Scene.quad() |> Scene.translate(v(0.0, 5.0, -3.0)) |> Scene.color(Color.rgb(1.0, 0.0, 0.0)) ]))\n\
+             let hit = (o, d) => Model.raycast({ origin: o, direction: d }, sign)\n\
+               |> Option.map((h) => [Vec3.x(h.point), Vec3.y(h.point), Vec3.z(h.point), Vec3.z(h.normal), h.distance])\n\
+             let main = () => [hit(v(1.0, 0.5, 0.0), v(0.0, 0.0, -2.0)), hit(v(0.0, 5.0, 0.0), v(0.0, 0.0, -1000000000000000000000000000000.0)),\n\
+               hit(v(0.0, 5.0, -6.0), v(0.0, 0.0, 1.0)), hit(v(0.0, 3.0, 0.0), v(0.0, 0.0, -1.0)), hit(v(0.0, 0.0, 0.0), v(0.0, 0.0, 0.0))]\n",
+        )
+        .unwrap_or_else(|e| panic!("raycast: {e}"));
+        // Five casts, one search tree.
+        assert_eq!(crate::physics::trimesh_builds() - builds, 1);
+        let json = value_to_json(&value);
+        for (i, want) in [[1.0, 0.5, -2.95, 1.0, 2.95], [0.0, 5.0, -3.0, 1.0, 3.0], [0.0, 5.0, -3.0, -1.0, 3.0]].iter().enumerate() {
+            let got: Vec<f64> = json[i]["args"][0].as_array().unwrap_or_else(|| panic!("hit {i}: {json}")).iter().map(|v| v.as_f64().unwrap()).collect();
+            assert!(got.iter().zip(want).all(|(a, b)| (a - b).abs() < 1e-5), "hit {i}: {got:?}");
+        }
+        assert_eq!((&json[3]["$ctor"], &json[4]["$ctor"]), (&"Option.None".into(), &"Option.None".into()));
+        let line = ROOM.replace("1.0, 1.0, 0.0, 0.0, 1.0, 0.0]),", "2.0, 0.0, 0.0, 3.0, 0.0, 0.0]),");
+        assert_ne!(line, ROOM);
+        let flat = eval_with_prelude(&format!("{line}let main = Model.raycast({{ origin: Vec3.make(0.5, 0.0, 1.0), direction: Vec3.make(0.0, 0.0, -1.0) }}, room)\n")).unwrap();
+        assert_eq!(value_to_json(&flat)["$ctor"], "Option.None", "a model with no area");
+        let skinned = eval_with_prelude("let arm = Model.rig([{ name: \"a\", parent: Option.None, at: Vec3.make(0.0, 0.0, 0.0), scene: Scene.cube() |> Scene.color(Color.rgb(1.0, 1.0, 1.0)) }])\n\
+            let main = Model.raycast({ origin: Vec3.make(0.0, 0.0, 9.0), direction: Vec3.make(0.0, 0.0, -1.0) }, arm)\n")
+            .err().unwrap();
+        assert!(skinned.contains("Model.raycast: a skinned model"), "{skinned}");
+    }
 
     /// A static model draws through `Scene.modelOf`, has no rig, and rides
     /// `GET /scene` inline (its pixel texture too) and back.

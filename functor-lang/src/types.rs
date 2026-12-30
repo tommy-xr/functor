@@ -82,7 +82,7 @@ use crate::ir::{
     BindingId, Expr, ExprId, ExprKind, Field, MatchArm, Module, Pattern, PatternKind, StringPart,
 };
 use crate::span::Span;
-use crate::CheckError;
+use crate::{CheckError, Code};
 use std::collections::{HashMap, HashSet};
 use std::fmt;
 
@@ -722,6 +722,17 @@ pub fn builtin_signature(b: Builtin) -> Type {
             ],
             Map(Box::new(Var(0)), Box::new(Var(2))),
         ),
+        // Subject-LAST. Map.groupBy :
+        //   (('item) => 'key, List<'item>) => Map<'key, List<'item>>
+        Builtin::MapGroupBy => func(
+            vec![func(vec![Var(0)], Var(1)), List(Box::new(Var(0)))],
+            Map(Box::new(Var(1)), Box::new(List(Box::new(Var(0))))),
+        ),
+        // Subject-LAST. Map.getOr : ('key, 'value, Map<'key, 'value>) => 'value
+        Builtin::MapGetOr => func(
+            vec![Var(0), Var(1), Map(Box::new(Var(0)), Box::new(Var(1)))],
+            Var(1),
+        ),
         // Text.concat : (String, String) => String
         Builtin::TextConcat => func(vec![String, String], String),
         // Text.fromFloat : (Float) => String
@@ -910,6 +921,7 @@ fn check_job_functions(module: &Module, diags: &mut Vec<CheckError>) {
             _ => "this isn't a top-level function's name".to_string(),
         };
         diags.push(CheckError {
+            code: Code::JobFunction,
             message: format!(
                 "`Job.run` needs a top-level function, called by name on a worker: {why} — \
 write `let f = (input) => …` at top level and pass `f`"
@@ -940,12 +952,15 @@ fn check_impl(
         diags: Vec::new(),
         expr_types: HashMap::new(),
         partials: HashMap::new(),
+        piped_operands: HashMap::new(),
         def_param_names: HashMap::new(),
         match_scrutinees: Vec::new(),
         unit_hints: HashMap::new(),
         host_types: HashSet::new(),
         brand_ops: HashMap::new(),
         pending_ops: Vec::new(),
+        pending_negations: Vec::new(),
+        negation_floats: Vec::new(),
         pending_eq: Vec::new(),
     };
 
@@ -1155,6 +1170,7 @@ fn check_impl(
             // brand is not knowable from a declaration — an unannotated
             // function target, or a generic type.
             checker.diag(
+                Code::InvalidUnit,
                 unit_op.span,
                 format!(
                     "`unit {} ({})` cannot tell which type `{}` builds — an operator attaches \
@@ -1186,6 +1202,7 @@ to a branded type, so the unit's target must be a constructor or a function with
         };
         if !dispatchable {
             checker.diag(
+                Code::InvalidUnit,
                 unit_op.span,
                 format!(
                     "`unit {} ({})` needs a brand whose values are distinguishable at run time — \
@@ -1206,6 +1223,7 @@ use a single-constructor variant (`type Px = | Px(value: float)`)",
             );
             // Point at the `(<op>)` itself — the part that is the duplicate.
             checker.diag(
+                Code::NameDuplicate,
                 unit_op.op_span,
                 format!(
                     "duplicate operator: {previous} — an operator belongs to the BRAND, so every \
@@ -1344,6 +1362,7 @@ suffix of `{name}` shares one implementation"
         }
         if let (false, Some((_, span))) = (generated, exp.cases) {
             checker.diags.push(CheckError {
+                code: Code::ForallCount,
                 message: "a `forall` over Lists runs every element, so it takes no case count — \
 drop it, or draw from a Gen.t"
                     .to_string(),
@@ -1521,6 +1540,11 @@ struct Checker<'s> {
     /// diagnostic side channel: never read by unification or generalization,
     /// so HM inference is untouched.
     partials: HashMap<u32, PartialApp>,
+    /// Operator operands a pipeline was probably meant for (see
+    /// [`piped_operand`]), and whether each proved to be a function. Such a
+    /// function types as `Unknown`, so the operator has no complaint about it
+    /// and the pipe's own error stands alone.
+    piped_operands: HashMap<u32, bool>,
     /// Top-level def name → its lambda parameter names, in order — so a
     /// partial application can NAME the arguments it is missing.
     def_param_names: HashMap<String, Vec<String>>,
@@ -1555,11 +1579,36 @@ struct Checker<'s> {
     /// and after each expect/unit target). Ad-hoc overloading is resolved
     /// AFTER inference, never during unification.
     pending_ops: Vec<PendingOp>,
+    /// Unary `-` operands still unsolved when seen, deferred the same way.
+    pending_negations: Vec<(Type, Span)>,
+    /// The variables that would be floats already if those operands were, in
+    /// inference order: read by [`Self::record_operand`].
+    negation_floats: Vec<Type>,
     /// `==`/`!=` nodes whose operand type was still unsolved when they were
     /// seen: equality types the same either way (it answers `bool`), so
     /// nothing about INFERENCE is deferred — only the host-opacity verdict,
     /// which needs the solved type. Flushed beside [`Self::pending_ops`].
     pending_eq: Vec<(BinOp, Type, Span)>,
+}
+
+/// Whether a BRANDED reading of an operator node is still possible, once the
+/// solved sides have had their say:
+///
+/// - `*` puts the brand on either side (scaling commutes), so one unsolved
+///   operand is enough.
+/// - `/` divides a brand BY a float, so only an unsolved LEFT counts.
+/// - everything else — `+`, `-`, and the orderings — combines or compares
+///   like with like, so a side already solved to a non-brand settles the node
+///   as float. That matters: `Math.abs(d) < step` pins `step` immediately
+///   instead of leaving it (and the `rate * dt` that produced it) undecided
+///   until the flush.
+fn may_be_branded(op: BinOp, lhs: &Type, rhs: &Type) -> bool {
+    let unsolved = |ty: &Type| matches!(ty, Type::Var(_));
+    match op {
+        BinOp::Mul => unsolved(lhs) || unsolved(rhs),
+        BinOp::Div => unsolved(lhs),
+        _ => unsolved(lhs) && unsolved(rhs),
+    }
 }
 
 /// A deferred arithmetic node: its operands, the fresh variable standing for
@@ -1572,6 +1621,47 @@ struct PendingOp {
     rhs_span: Span,
     result: Type,
     node_span: Span,
+}
+
+/// `xs |> List.length == 2.0` pipes into the whole comparison, since every
+/// operator binds tighter than `|>`. An operator never answers a function, so
+/// that is always a mistake. Answers the operand the pipe was meant for, the
+/// leftmost, and its operator's symbol; `None` for any other call.
+fn piped_operand<'e>(callee: &'e Expr, args: &[Expr]) -> Option<(&'e Expr, &'static str)> {
+    // Only a pipe puts an argument before its callee in the source.
+    if args.first()?.span.start >= callee.span.start {
+        return None;
+    }
+    let mut found = None;
+    let mut operand = callee;
+    loop {
+        let (symbol, lhs) = match &operand.kind {
+            ExprKind::Binary { op, lhs, .. } => (op.symbol(), lhs),
+            ExprKind::Logical { op, lhs, .. } => (op.symbol(), lhs),
+            _ => return found,
+        };
+        operand = lhs;
+        found = Some((operand, symbol));
+    }
+}
+
+fn needs_parentheses(operand: &Expr, symbol: &str) -> String {
+    let (head, applied) = match &operand.kind {
+        ExprKind::Call { callee, .. } => (&**callee, "(…)"),
+        _ => (operand, ""),
+    };
+    let name = match &head.kind {
+        ExprKind::Global(_)
+        | ExprKind::Local { .. }
+        | ExprKind::External(_)
+        | ExprKind::Ctor { .. } => callee_label(head),
+        ExprKind::FieldAccess { field, .. } => format!("….{field}"),
+        _ => "…".to_string(),
+    };
+    format!(
+        "`|>` pipes into the whole `{name}{applied} {symbol} …` — put parentheses around the \
+pipeline: `(… |> {name}{applied}) {symbol} …`"
+    )
 }
 
 /// An under-applied call's provenance: enough to say `` `shift` is applied to
@@ -1591,8 +1681,8 @@ struct PartialApp {
 }
 
 impl Checker<'_> {
-    fn diag(&mut self, span: Span, message: String) {
-        self.diags.push(CheckError { message, span });
+    fn diag(&mut self, code: Code, span: Span, message: String) {
+        self.diags.push(CheckError { code, message, span });
     }
 
     /// May a bare record literal in the CURRENT def resolve to `name`?
@@ -1715,6 +1805,7 @@ impl Checker<'_> {
         if free.contains(&v) {
             let (var, ty) = self.normalize_pair(&Type::Var(v), ty);
             self.diag(
+                Code::TypeMismatch,
                 span,
                 format!("{what}: cannot construct the infinite type {var} = {ty}"),
             );
@@ -1739,7 +1830,7 @@ impl Checker<'_> {
             }
             _ => String::new(),
         };
-        self.diag(span, format!("{what}: expected {expected}, got {got}{hint}"));
+        self.diag(Code::TypeMismatch, span, format!("{what}: expected {expected}, got {got}{hint}"));
     }
 
     /// How to build a host brand from a string — `Path.t` from `Path.of` —
@@ -1819,6 +1910,7 @@ unit-suffixed literal ({suffixes})"
         };
         let (key_ty, span) = match builtin {
             Builtin::MapGet
+            | Builtin::MapGetOr
             | Builtin::MapInsert
             | Builtin::MapRemove
             | Builtin::MapMember
@@ -1833,6 +1925,11 @@ unit-suffixed literal ({suffixes})"
                 },
                 _ => return,
             },
+            // The key is what the callback returns.
+            Builtin::MapGroupBy => match (params.first(), args.first()) {
+                (Some(Type::Fn(_, key)), Some(arg)) => (self.zonk(key), arg.span),
+                _ => return,
+            },
             _ => return,
         };
         if !matches!(
@@ -1840,6 +1937,7 @@ unit-suffixed literal ({suffixes})"
             Type::Bool | Type::Float | Type::String | Type::Unknown | Type::Var(_)
         ) {
             self.diag(
+                Code::TypeMismatch,
                 span,
                 format!("Map keys must be bool, finite float, or string; got {key_ty}"),
             );
@@ -1914,6 +2012,7 @@ unit-suffixed literal ({suffixes})"
         let arity_error = |checker: &mut Checker, takes: usize| {
             if report {
                 checker.diag(
+                    Code::Arity,
                     ty.span,
                     format!(
                         "`{}` takes {takes} type argument(s), got {}",
@@ -1965,6 +2064,7 @@ unit-suffixed literal ({suffixes})"
                     )
                 {
                     self.diag(
+                        Code::TypeMismatch,
                         ty.args[0].span,
                         format!("Map keys must be bool, finite float, or string; got {key}"),
                     );
@@ -2030,6 +2130,7 @@ unit-suffixed literal ({suffixes})"
                 if self.in_type_decl {
                     if report {
                         self.diag(
+                            Code::NameUnknownType,
                             ty.span,
                             format!(
                                 "undeclared type parameter `{name}` — declare it on \
@@ -2057,7 +2158,7 @@ the type: `type Name<{name}> = …`"
                 }
                 if report {
                     let message = self.unknown_type_message(&ty.name);
-                    self.diag(ty.span, message);
+                    self.diag(Code::NameUnknownType, ty.span, message);
                 }
                 Type::Unknown
             }
@@ -2196,7 +2297,7 @@ if this position is deliberately untyped"
                     result = Type::Unknown;
                 }
                 other => {
-                    self.diag(span, format!("cannot call {other}, not a function"));
+                    self.diag(Code::Arity, span, format!("cannot call {other}, not a function"));
                     self.infer(arg);
                     result = Type::Unknown;
                 }
@@ -2240,6 +2341,7 @@ if this position is deliberately untyped"
         {
             if let Some(hint) = self.unit_hint(name, Some(*value)) {
                 self.diag(
+                    Code::TypeMismatch,
                     expr.span,
                     format!("{what}: expected {expected}, got float{hint}"),
                 );
@@ -2260,6 +2362,7 @@ if this position is deliberately untyped"
             // whatever nominal type it might otherwise satisfy.
             (ExprKind::Record(fields), _) => {
                 self.diag(
+                    Code::TypeMismatch,
                     expr.span,
                     format!("{what}: expected {expected}, got a record literal"),
                 );
@@ -2279,6 +2382,7 @@ if this position is deliberately untyped"
             (ExprKind::Tuple(items), Type::Tuple(elems)) => {
                 if items.len() != elems.len() {
                     self.diag(
+                        Code::TypeMismatch,
                         expr.span,
                         format!(
                             "{what}: expected {expected}, got a tuple of {} element(s)",
@@ -2392,7 +2496,7 @@ if this position is deliberately untyped"
             return false;
         };
         let message = format!("{}. Did you forget an argument?", self.under_applied(info));
-        self.diag(expr.span, message);
+        self.diag(Code::Arity, expr.span, message);
         true
     }
 
@@ -2434,6 +2538,7 @@ if this position is deliberately untyped"
                 }
                 None => {
                     self.diag(
+                        Code::UnknownField,
                         field.span,
                         format!("`{name}` has no field `{}`", field.name),
                     );
@@ -2444,6 +2549,7 @@ if this position is deliberately untyped"
         for (declared, _) in &decl {
             if !fields.iter().any(|f| &f.name == declared) {
                 self.diag(
+                    Code::MissingField,
                     span,
                     format!("record literal for `{name}` is missing field `{declared}`"),
                 );
@@ -2454,6 +2560,13 @@ if this position is deliberately untyped"
     fn infer(&mut self, expr: &Expr) -> Type {
         let ty = self.infer_inner(expr);
         self.expr_types.insert(expr.id.raw(), ty.clone());
+        if !self.piped_operands.is_empty()
+            && self.piped_operands.contains_key(&expr.id.raw())
+            && matches!(self.zonk(&ty), Type::Fn(params, _) if !params.is_empty())
+        {
+            self.piped_operands.insert(expr.id.raw(), true);
+            return Type::Unknown;
+        }
         ty
     }
 
@@ -2503,7 +2616,7 @@ if this position is deliberately untyped"
                     }
                     None => {
                         if let Some(message) = unknown_builtin_member(path) {
-                            self.diag(expr.span, message);
+                            self.diag(Code::NameUnknownMember, expr.span, message);
                         }
                         Type::Unknown
                     }
@@ -2551,6 +2664,7 @@ if this position is deliberately untyped"
                         let mut several: Vec<&str> = several.iter().map(|s| s.as_str()).collect();
                         several.sort_unstable();
                         self.diag(
+                            Code::Ambiguous,
                             expr.span,
                             format!(
                                 "ambiguous record literal: fields match {} — annotate which one is meant",
@@ -2591,7 +2705,7 @@ if this position is deliberately untyped"
             }
             ExprKind::RecordUpdate { base, fields } => {
                 let base_ty = self.infer(base);
-                let base_ty = self.zonk(&base_ty);
+                let base_ty = self.record_operand(&base_ty, base.span);
                 match &base_ty {
                     Type::Record(name, targs) => {
                         let name = name.clone();
@@ -2609,6 +2723,7 @@ if this position is deliberately untyped"
                                 }
                                 None => {
                                     self.diag(
+                                        Code::UnknownField,
                                         field.span,
                                         format!("`{name}` has no field `{}`", field.name),
                                     );
@@ -2625,7 +2740,7 @@ if this position is deliberately untyped"
                         Type::Unknown
                     }
                     other => {
-                        self.diag(base.span, format!("`with` update on {other}, not a record"));
+                        self.diag(Code::TypeMismatch, base.span, format!("`with` update on {other}, not a record"));
                         for field in fields {
                             self.infer(&field.value);
                         }
@@ -2679,7 +2794,7 @@ if this position is deliberately untyped"
             }
             ExprKind::FieldAccess { object, field } => {
                 let object_ty = self.infer(object);
-                let object_ty = self.zonk(&object_ty);
+                let object_ty = self.record_operand(&object_ty, object.span);
                 match &object_ty {
                     Type::Record(name, targs) => {
                         let field_ty = self
@@ -2690,7 +2805,7 @@ if this position is deliberately untyped"
                         match field_ty {
                             Some(ty) => ty,
                             None => {
-                                self.diag(expr.span, format!("`{name}` has no field `{field}`"));
+                                self.diag(Code::UnknownField, expr.span, format!("`{name}` has no field `{field}`"));
                                 Type::Unknown
                             }
                         }
@@ -2699,7 +2814,7 @@ if this position is deliberately untyped"
                     // gradual rather than guessing a nominal type.
                     Type::Unknown | Type::Var(_) => Type::Unknown,
                     other => {
-                        self.diag(expr.span, format!("`.{field}` on {other}, not a record"));
+                        self.diag(Code::TypeMismatch, expr.span, format!("`.{field}` on {other}, not a record"));
                         Type::Unknown
                     }
                 }
@@ -2730,13 +2845,27 @@ if this position is deliberately untyped"
                 result
             }
             ExprKind::Call { callee, args } => {
+                let into_operator = piped_operand(callee, args);
+                if let Some((operand, _)) = into_operator {
+                    self.piped_operands.insert(operand.id.raw(), false);
+                }
                 let callee_ty = self.infer(callee);
+                if let Some((operand, symbol)) = into_operator {
+                    if self.piped_operands.remove(&operand.id.raw()) == Some(true) {
+                        self.diag(Code::NeedsParentheses, expr.span, needs_parentheses(operand, symbol));
+                        for arg in args {
+                            self.infer(arg);
+                        }
+                        return Type::Unknown;
+                    }
+                }
                 // Constructors apply FULLY: `Rect(1.0)` on a two-field ctor is
                 // an arity error here, not a partial (the interpreter refuses
                 // it too, for calls that reach it through a gradual seam).
                 if let ExprKind::Ctor { name, arity } = &callee.kind {
                     if args.len() != *arity {
                         self.diag(
+                            Code::Arity,
                             expr.span,
                             crate::eval::ctor_arity_message(name, *arity, args.len(), None),
                         );
@@ -2797,13 +2926,14 @@ if this position is deliberately untyped"
                                 // calls them with whatever they are given, so
                                 // `Scene.lit(red)` would only fail in `draw`.
                                 if matches!(&callee.kind, ExprKind::External(path) if builtin(path).is_none())
+                                    && !self.piped_operands.contains_key(&expr.id.raw())
                                 {
                                     let message = format!(
                                         "{}. Engine functions take every argument at once: add \
 the rest, or wrap the call in a lambda to supply them later",
                                         self.under_applied(&info)
                                     );
-                                    self.diag(expr.span, message);
+                                    self.diag(Code::Arity, expr.span, message);
                                     return Type::Unknown;
                                 }
                                 self.partials.insert(expr.id.raw(), info);
@@ -2832,7 +2962,7 @@ the rest, or wrap the call in a lambda to supply them later",
                         Type::Unknown
                     }
                     other => {
-                        self.diag(expr.span, format!("cannot call {other}, not a function"));
+                        self.diag(Code::NotCallable, expr.span, format!("cannot call {other}, not a function"));
                         for arg in args {
                             self.infer(arg);
                         }
@@ -2884,16 +3014,7 @@ the rest, or wrap the call in a lambda to supply them later",
             }
             ExprKind::Neg(inner) => {
                 let ty = self.infer(inner);
-                let ty = self.zonk(&ty);
-                if let Type::Var(_) = ty {
-                    self.unify(&ty, &Type::Float, inner.span, "unary `-` operand");
-                } else if !compatible(&ty, &Type::Float) {
-                    self.diag(
-                        inner.span,
-                        format!("unary `-` needs a float operand, got {ty}"),
-                    );
-                }
-                Type::Float
+                self.negation(&ty, inner.span)
             }
             ExprKind::Not(inner) => {
                 let ty = self.infer(inner);
@@ -3055,6 +3176,7 @@ the rest, or wrap the call in a lambda to supply them later",
                         .unwrap_or_default();
                     if !missing.is_empty() {
                         self.diag(
+                            Code::NonExhaustive,
                             expr.span,
                             format!(
                                 "match on `{name}` is not exhaustive: missing {}",
@@ -3071,6 +3193,7 @@ the rest, or wrap the call in a lambda to supply them later",
                             _ => "`true`, `false`",
                         };
                         self.diag(
+                            Code::NonExhaustive,
                             expr.span,
                             format!("match on bool is not exhaustive: missing {missing}"),
                         );
@@ -3079,6 +3202,7 @@ the rest, or wrap the call in a lambda to supply them later",
                 // Literal patterns can never cover all numbers or strings.
                 Type::Float | Type::String => {
                     self.diag(
+                        Code::NonExhaustive,
                         expr.span,
                         format!(
                             "match on {scrutinee_ty} is not exhaustive: literal patterns need \
@@ -3099,6 +3223,7 @@ a catch-all arm (`_` or a name)"
                     });
                     if !covered {
                         self.diag(
+                            Code::NonExhaustive,
                             expr.span,
                             format!(
                                 "match on {scrutinee_ty} is not exhaustive: add `[..rest]`, a catch-all (`_`), or arms covering the remaining lengths"
@@ -3120,6 +3245,7 @@ a catch-all arm (`_` or a name)"
                         format!("no arm matches a {}-element tuple", elems.len())
                     };
                     self.diag(
+                        Code::NonExhaustive,
                         expr.span,
                         format!("match on {scrutinee_ty} is not exhaustive: {detail}"),
                     );
@@ -3162,6 +3288,7 @@ a catch-all arm (`_` or a name)"
         if !self.unify_rec(&p, &b, span, "match arm") {
             let (prev_n, body_n) = self.normalize_pair(&p, &b);
             self.diag(
+                Code::TypeMismatch,
                 span,
                 format!("{noun} have incompatible types {prev_n} and {body_n}"),
             );
@@ -3254,6 +3381,7 @@ the inner match, not of the `{type_name}` match around it)"
                 Type::Tuple(elems) => {
                     if elems.len() != args.len() {
                         self.diag(
+                            Code::ImpossiblePattern,
                             pattern.span,
                             format!(
                                 "this pattern names {} element(s), but the matched \
@@ -3273,6 +3401,7 @@ value is {scrutinee} — it can never match",
                 }
                 other => {
                     self.diag(
+                        Code::ImpossiblePattern,
                         pattern.span,
                         format!("a tuple pattern cannot match {other} — it can never match"),
                     );
@@ -3289,6 +3418,7 @@ value is {scrutinee} — it can never match",
                     Type::Unknown | Type::Var(_) => Type::Unknown,
                     other => {
                         self.diag(
+                            Code::ImpossiblePattern,
                             pattern.span,
                             format!("a list pattern cannot match {other} — it can never match"),
                         );
@@ -3309,6 +3439,7 @@ value is {scrutinee} — it can never match",
                         Type::Variant(s, _) if *s != type_name => {
                             let hint = self.greedy_arm_hint(name, &type_name);
                             self.diag(
+                                Code::ImpossiblePattern,
                                 pattern.span,
                                 format!("`{name}` is not a constructor of `{s}`{hint}"),
                             );
@@ -3322,6 +3453,7 @@ value is {scrutinee} — it can never match",
                         Type::Unknown => {}
                         other => {
                             self.diag(
+                                Code::ImpossiblePattern,
                                 pattern.span,
                                 format!(
                                     "pattern `{name}` matches `{type_name}`, but the scrutinee \
@@ -3352,6 +3484,7 @@ is {other}"
     fn literal_pattern(&mut self, scrutinee: &Type, literal: Type, span: Span) {
         if !compatible(scrutinee, &literal) {
             self.diag(
+                Code::ImpossiblePattern,
                 span,
                 format!("pattern matches {literal}, but the scrutinee is {scrutinee}"),
             );
@@ -3400,6 +3533,7 @@ is {other}"
                 // a chance to unify with it.
                 if contains_fn(lhs) || contains_fn(rhs) {
                     self.diag(
+                        Code::NotComparable,
                         node_span,
                         format!("functions cannot be compared with `{sym}`"),
                     );
@@ -3412,7 +3546,10 @@ is {other}"
                 free_vars_of(lhs, &mut vars);
                 free_vars_of(rhs, &mut vars);
                 if !vars.is_empty() {
-                    self.unify(lhs, rhs, node_span, &format!("`{sym}` operands"));
+                    if !self.unify(lhs, rhs, node_span, &format!("`{sym}` operands")) {
+                        // Two types that differ: the code of the check below.
+                        self.diags.last_mut().expect("unify reports").code = Code::NotComparable;
+                    }
                     // Whether the settled type is an OPAQUE engine value is
                     // not knowable yet, so that verdict alone is deferred
                     // (inference is not — equality answers `bool` either way).
@@ -3436,6 +3573,7 @@ is {other}"
                     // function ELEMENT is just as certain to error.
                     _ if contains_fn(lhs) || contains_fn(rhs) => {
                         self.diag(
+                            Code::NotComparable,
                             node_span,
                             format!("functions cannot be compared with `{sym}`"),
                         );
@@ -3449,6 +3587,7 @@ is {other}"
                                 || xargs.iter().zip(yargs).any(|(a, b)| !compatible(a, b)))
                         {
                             self.diag(
+                                Code::NotComparable,
                                 node_span,
                                 format!(
                                     "`{sym}` compares records with different shapes \
@@ -3458,6 +3597,7 @@ is {other}"
                         }
                         if x != y && !self.same_record_shape(x, xargs, y, yargs) {
                             self.diag(
+                                Code::NotComparable,
                                 node_span,
                                 format!(
                                     "`{sym}` compares records with different shapes \
@@ -3469,6 +3609,7 @@ is {other}"
                     _ => {
                         if !compatible(lhs, rhs) {
                             self.diag(
+                                Code::NotComparable,
                                 node_span,
                                 format!(
                                     "`{sym}` compares different types {lhs} and {rhs} ({certain})"
@@ -3514,6 +3655,7 @@ is {other}"
         if !compatible(&ty, &Type::Float) {
             let teaching = self.brand_operator_hint(op, &ty);
             self.diag(
+                Code::OperandType,
                 span,
                 format!("`{}` needs float operands, got {ty}{teaching}", op.symbol()),
             );
@@ -3550,24 +3692,7 @@ is {other}"
             return ty;
         }
         let declarable = op.declarable();
-        // Deferring is only worth it while a BRANDED reading is still
-        // possible. `brand_binary` has already tried the solved sides, so
-        // what remains is which unsolved side could still become a brand:
-        //
-        // - `*` puts the brand on either side (scaling commutes), so one
-        //   unsolved operand is enough.
-        // - `/` divides a brand BY a float, so only an unsolved LEFT counts.
-        // - everything else — `+`, `-`, and the orderings — combines or
-        //   compares like with like, so a side already solved to a non-brand
-        //   settles the node as float RIGHT HERE. That matters: `Math.abs(d)
-        //   < step` pins `step` immediately instead of leaving it (and the
-        //   `rate * dt` that produced it) undecided until the flush.
-        let branded_reading_possible = match op {
-            BinOp::Mul => matches!(lhs, Type::Var(_)) || matches!(rhs, Type::Var(_)),
-            BinOp::Div => matches!(lhs, Type::Var(_)),
-            _ => matches!(lhs, Type::Var(_)) && matches!(rhs, Type::Var(_)),
-        };
-        if branded_reading_possible
+        if may_be_branded(op, &lhs, &rhs)
             && self
                 .brand_ops
                 .keys()
@@ -3580,6 +3705,13 @@ is {other}"
             } else {
                 self.fresh()
             };
+            let [l, r] = [&lhs, &rhs].map(|side| match self.is_negation_float(side) {
+                true => Type::Float,
+                false => side.clone(),
+            });
+            if !may_be_branded(op, &l, &r) {
+                self.negation_floats.extend([lhs.clone(), rhs.clone(), result.clone()]);
+            }
             self.pending_ops.push(PendingOp {
                 op,
                 lhs,
@@ -3594,6 +3726,58 @@ is {other}"
         self.require_float(op, &lhs, lhs_span);
         self.require_float(op, &rhs, rhs_span);
         result_type(op, &Type::Float)
+    }
+
+    /// Unary `-`: a float's, or that of any brand declaring `-` (the
+    /// interpreter derives it, `(x - x) - x`). It answers its operand's type,
+    /// so an unsolved one stays the same variable until the flush, where it
+    /// is a float unless something said otherwise: `(x) => -x` needs no
+    /// annotation. A gradual operand gets a variable of its own, so
+    /// `-model.yaw` is whatever its use wants.
+    fn negation(&mut self, operand: &Type, span: Span) -> Type {
+        let mut ty = self.zonk(operand);
+        let declared = |name: String| self.brand_ops.contains_key(&(name, BinOp::Sub));
+        if brand_name(&ty).is_some_and(declared) {
+            return ty;
+        }
+        let any_declared = self.brand_ops.keys().any(|(_, op)| *op == BinOp::Sub);
+        if any_declared && ty == Type::Unknown {
+            ty = self.fresh();
+        }
+        if matches!(ty, Type::Var(_)) {
+            if any_declared {
+                if !self.is_negation_float(&ty) {
+                    self.negation_floats.push(ty.clone());
+                }
+                self.pending_negations.push((ty.clone(), span));
+                return ty;
+            }
+            self.unify(&ty, &Type::Float, span, "unary `-` operand");
+        } else if !compatible(&ty, &Type::Float) {
+            let teaching = self.brand_operator_hint(BinOp::Sub, &ty);
+            self.diag(
+                Code::OperandType,
+                span,
+                format!("unary `-` needs a float operand, got {ty}{teaching}"),
+            );
+        }
+        Type::Float
+    }
+
+    /// Whether `ty` is a float if every deferred negation is.
+    fn is_negation_float(&self, ty: &Type) -> bool {
+        let ty = self.zonk(ty);
+        matches!(ty, Type::Var(_)) && self.negation_floats.iter().any(|f| self.zonk(f) == ty)
+    }
+
+    /// The type of a value about to be read as a record. No brand is one, so
+    /// here a deferred negation is a float: `(-x * 2.0).len` is refused like
+    /// `(-1.0 * 2.0).len`.
+    fn record_operand(&mut self, ty: &Type, span: Span) -> Type {
+        if self.is_negation_float(ty) {
+            self.unify(ty, &Type::Float, span, "unary `-`");
+        }
+        self.zonk(ty)
     }
 
     /// Resolve an arithmetic node against the declared unit operators.
@@ -3669,6 +3853,7 @@ is {other}"
             // thing Functor Lang deliberately does not model.
             BinOp::Div => {
                 self.diag(
+                    Code::OperandType,
                     node_span,
                     format!(
                         "`/` on `{name}` divides a branded value by a float — write \
@@ -3681,105 +3866,149 @@ is {other}"
         }
     }
 
-    /// Resolve every deferred arithmetic node, now that inference has
-    /// settled. A node whose operands are ALL still unsolved is genuinely
-    /// ambiguous — it asks for an annotation rather than silently guessing
-    /// float (the rule that makes `unit` operators safe to add).
+    /// Resolve every deferred node, now that inference has settled. One node
+    /// can decide another in either order (`(a, b): Px => -a + b` types `a`
+    /// from the `+`), so this repeats until nothing more is decided. What is
+    /// left has no brand near it: negations are floats, then the binary nodes
+    /// settle in source order.
     fn flush_pending_ops(&mut self) {
-        for node in std::mem::take(&mut self.pending_ops) {
-            let mut lhs = self.zonk(&node.lhs);
-            let mut rhs = self.zonk(&node.rhs);
-            // The RESULT can decide the node on its own: an annotated
-            // `(a, b): Px => a + b` says the operands are `Px`, because `+`
-            // stays inside its brand. (`*`//` cannot be decided this way —
-            // which SIDE is the brand would still be unknown.)
-            let result = self.zonk(&node.result);
-            if matches!(node.op, BinOp::Add | BinOp::Sub) {
-                if let Some(name) = brand_name(&result) {
-                    if self.brand_ops.contains_key(&(name.clone(), node.op)) {
-                        let what = format!("an operand of `{}` on `{name}`", node.op.symbol());
-                        self.unify(&lhs, &result, node.lhs_span, &what);
-                        self.unify(&rhs, &result, node.rhs_span, &what);
-                        lhs = self.zonk(&node.lhs);
-                        rhs = self.zonk(&node.rhs);
-                    }
+        let mut nodes = std::mem::take(&mut self.pending_ops);
+        let negations = std::mem::take(&mut self.pending_negations);
+        self.negation_floats.clear();
+        loop {
+            let before = nodes.len();
+            nodes.retain(|node| !self.resolve_op(node, false));
+            if nodes.len() == before && !self.default_negations(&negations) {
+                break;
+            }
+        }
+        for node in &nodes {
+            self.resolve_op(node, true);
+        }
+        for (ty, span) in &negations {
+            self.negation(ty, *span);
+        }
+        self.flush_pending_eq();
+    }
+
+    /// Make every still-unsolved negation a float; whether there was one.
+    fn default_negations(&mut self, negations: &[(Type, Span)]) -> bool {
+        let mut any = false;
+        for (ty, span) in negations {
+            if matches!(self.zonk(ty), Type::Var(_)) {
+                self.unify(ty, &Type::Float, *span, "unary `-` operand");
+                any = true;
+            }
+        }
+        any
+    }
+
+    /// Resolve one deferred node, or answer `false` if a brand could still
+    /// claim it. With `last`, it settles regardless: as float when one
+    /// operand is known, but a node whose operands are ALL still unsolved is
+    /// ambiguous, and asks for an annotation rather than silently guessing
+    /// (the rule that makes `unit` operators safe to add).
+    fn resolve_op(&mut self, node: &PendingOp, last: bool) -> bool {
+        let mut lhs = self.zonk(&node.lhs);
+        let mut rhs = self.zonk(&node.rhs);
+        // The RESULT can decide the node on its own: an annotated
+        // `(a, b): Px => a + b` says the operands are `Px`, because `+`
+        // stays inside its brand. (`*`//` cannot be decided this way —
+        // which SIDE is the brand would still be unknown.)
+        let result = self.zonk(&node.result);
+        if matches!(node.op, BinOp::Add | BinOp::Sub) {
+            if let Some(name) = brand_name(&result) {
+                if self.brand_ops.contains_key(&(name.clone(), node.op)) {
+                    let what = format!("an operand of `{}` on `{name}`", node.op.symbol());
+                    self.unify(&lhs, &result, node.lhs_span, &what);
+                    self.unify(&rhs, &result, node.rhs_span, &what);
+                    lhs = self.zonk(&node.lhs);
+                    rhs = self.zonk(&node.rhs);
                 }
             }
-            if let Some(ty) = self.brand_binary(
-                node.op,
-                &lhs,
-                node.lhs_span,
-                &rhs,
-                node.rhs_span,
-                node.node_span,
-            ) {
-                self.unify(
-                    &ty,
-                    &node.result,
-                    node.node_span,
-                    &format!("the result of `{}`", node.op.symbol()),
-                );
-                continue;
-            }
-            // `v * v` (the SAME unsolved operand twice) can only be float:
-            // the scalar form's operands have different types, so no brand
-            // reading exists to be ambiguous with. `v + v` has one, and stays
-            // ambiguous.
-            let one_operand_twice = matches!((&lhs, &rhs), (Type::Var(a), Type::Var(b)) if a == b);
-            let branded_reading_exists =
-                !(one_operand_twice && matches!(node.op, BinOp::Mul | BinOp::Div));
-            // Nothing about the node — neither operand, nor (for arithmetic)
-            // the type its result flows into — says which reading this is. A
-            // comparison's result is `bool` either way, so it never carries
-            // evidence and only the operands can decide it.
-            let result_undecided = node.op.is_comparison()
-                || matches!(self.zonk(&node.result), Type::Var(_));
-            if branded_reading_exists
-                && matches!(lhs, Type::Var(_))
-                && matches!(rhs, Type::Var(_))
-                && result_undecided
-            {
-                let declarable = node.op.declarable();
-                let mut brands: Vec<&str> = self
-                    .brand_ops
-                    .keys()
-                    .filter(|(_, declared)| *declared == declarable)
-                    .map(|(brand, _)| brand.as_str())
-                    .collect();
-                brands.sort_unstable();
-                let symbol = node.op.symbol();
-                let kind = if node.op.is_comparison() {
-                    "comparison"
-                } else {
-                    "arithmetic"
-                };
-                self.diag(
-                    node.node_span,
-                    format!(
-                        "`{symbol}` here could be float {kind} or {} — annotate an operand \
-(e.g. `(a: {})`) so the operator can be resolved",
-                        brands
-                            .iter()
-                            .map(|brand| format!("`{brand}` {kind}"))
-                            .collect::<Vec<_>>()
-                            .join(" or "),
-                        brands.first().copied().unwrap_or("float"),
-                    ),
-                );
-            }
-            // Either way the node is the float reading from here on: the
-            // ambiguous case has already been reported, so this keeps one
-            // unannotated operand from cascading through the rest of the def.
-            self.require_float(node.op, &lhs, node.lhs_span);
-            self.require_float(node.op, &rhs, node.rhs_span);
+        }
+        if let Some(ty) = self.brand_binary(
+            node.op,
+            &lhs,
+            node.lhs_span,
+            &rhs,
+            node.rhs_span,
+            node.node_span,
+        ) {
             self.unify(
-                &result_type(node.op, &Type::Float),
+                &ty,
                 &node.result,
                 node.node_span,
                 &format!("the result of `{}`", node.op.symbol()),
             );
+            return true;
         }
-        self.flush_pending_eq();
+        // `v * v` (the SAME unsolved operand twice) can only be float:
+        // the scalar form's operands have different types, so no brand
+        // reading exists to be ambiguous with. `v + v` has one, and stays
+        // ambiguous.
+        let one_operand_twice = matches!((&lhs, &rhs), (Type::Var(a), Type::Var(b)) if a == b);
+        let branded_reading_exists =
+            !(one_operand_twice && matches!(node.op, BinOp::Mul | BinOp::Div));
+        // Nothing about the node — neither operand, nor (for arithmetic)
+        // the type its result flows into — says which reading this is. A
+        // comparison's result is `bool` either way, so it never carries
+        // evidence and only the operands can decide it.
+        let result_undecided = node.op.is_comparison()
+            || matches!(self.zonk(&node.result), Type::Var(_));
+        if !last
+            && branded_reading_exists
+            && (result_undecided || brand_name(&result).is_some())
+            && may_be_branded(node.op, &lhs, &rhs)
+        {
+            return false;
+        }
+        if branded_reading_exists
+            && matches!(lhs, Type::Var(_))
+            && matches!(rhs, Type::Var(_))
+            && result_undecided
+        {
+            let declarable = node.op.declarable();
+            let mut brands: Vec<&str> = self
+                .brand_ops
+                .keys()
+                .filter(|(_, declared)| *declared == declarable)
+                .map(|(brand, _)| brand.as_str())
+                .collect();
+            brands.sort_unstable();
+            let symbol = node.op.symbol();
+            let kind = if node.op.is_comparison() {
+                "comparison"
+            } else {
+                "arithmetic"
+            };
+            self.diag(
+                Code::Ambiguous,
+                node.node_span,
+                format!(
+                    "`{symbol}` here could be float {kind} or {} — annotate an operand \
+(e.g. `(a: {})`) so the operator can be resolved",
+                    brands
+                        .iter()
+                        .map(|brand| format!("`{brand}` {kind}"))
+                        .collect::<Vec<_>>()
+                        .join(" or "),
+                    brands.first().copied().unwrap_or("float"),
+                ),
+            );
+        }
+        // Either way the node is the float reading from here on: the
+        // ambiguous case has already been reported, so this keeps one
+        // unannotated operand from cascading through the rest of the def.
+        self.require_float(node.op, &lhs, node.lhs_span);
+        self.require_float(node.op, &rhs, node.rhs_span);
+        self.unify(
+            &result_type(node.op, &Type::Float),
+            &node.result,
+            node.node_span,
+            &format!("the result of `{}`", node.op.symbol()),
+        );
+        true
     }
 
     /// Resolve every deferred `==`/`!=` node's HOST-OPACITY verdict, now that
@@ -3804,6 +4033,7 @@ is {other}"
         };
         let structural = self.structural_equals_hint(&name, ty);
         self.diag(
+            Code::NotComparable,
             span,
             format!(
                 "`{}` on `{name}`: engine values are opaque — compare the numbers you derived \
@@ -3923,7 +4153,7 @@ from them instead (`{name}` supports no `==`{structural})",
             return;
         }
         if !compatible(&ty, &Type::Bool) {
-            self.diag(span, format!("{op} needs bool operands, got {ty}"));
+            self.diag(Code::OperandType, span, format!("{op} needs bool operands, got {ty}"));
         }
     }
 
@@ -3936,7 +4166,7 @@ from them instead (`{name}` supports no `==`{structural})",
             return;
         }
         if !compatible(&ty, &Type::Bool) {
-            self.diag(span, format!("`if` condition needs a bool, got {ty}"));
+            self.diag(Code::TypeMismatch, span, format!("`if` condition needs a bool, got {ty}"));
         }
     }
 }

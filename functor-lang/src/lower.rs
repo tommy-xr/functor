@@ -101,7 +101,7 @@
 use crate::ast;
 use crate::ir::*;
 use crate::span::Span;
-use crate::LowerError;
+use crate::{Code, LowerError};
 use std::collections::{HashMap, HashSet};
 
 /// Lower a parsed [`ast::Program`] to an IR [`Module`] (single-file: no
@@ -326,6 +326,7 @@ fn collect_names(items: &[ast::Item]) -> Result<Names, LowerError> {
             | ast::Item::Sig(ast::SigDecl { name, span, .. }) => {
                 if ctors.contains_key(name) {
                     return Err(LowerError {
+                        code: Code::NameDuplicate,
                         message: format!(
                             "duplicate definition `{name}` (constructors live in the value namespace)"
                         ),
@@ -334,6 +335,7 @@ fn collect_names(items: &[ast::Item]) -> Result<Names, LowerError> {
                 }
                 if !globals.insert(name.clone()) {
                     return Err(LowerError {
+                        code: Code::NameDuplicate,
                         message: format!("duplicate definition `{name}`"),
                         span: *span,
                     });
@@ -348,12 +350,14 @@ fn collect_names(items: &[ast::Item]) -> Result<Names, LowerError> {
                     "float" | "bool" | "string" | "unknown" | "List" | "Map"
                 ) {
                     return Err(LowerError {
+                        code: Code::NameReserved,
                         message: format!("cannot redeclare builtin type `{}`", decl.name),
                         span: decl.span,
                     });
                 }
                 if !type_names.insert(decl.name.clone()) {
                     return Err(LowerError {
+                        code: Code::NameDuplicate,
                         message: format!("duplicate definition `{}`", decl.name),
                         span: decl.span,
                     });
@@ -362,12 +366,14 @@ fn collect_names(items: &[ast::Item]) -> Result<Names, LowerError> {
                     for variant in variants {
                         if ctors.contains_key(&variant.name) {
                             return Err(LowerError {
+                                code: Code::NameDuplicate,
                                 message: format!("duplicate constructor `{}`", variant.name),
                                 span: variant.span,
                             });
                         }
                         if globals.contains(&variant.name) {
                             return Err(LowerError {
+                                code: Code::NameDuplicate,
                                 message: format!(
                                     "duplicate definition `{}` (constructors live in the value \
 namespace)",
@@ -407,6 +413,7 @@ fn lower_module(
             let target = lowerer.unit_target(decl)?;
             if lowerer.units.insert(suffix.clone(), target).is_some() {
                 return Err(LowerError {
+                    code: Code::NameDuplicate,
                     message: format!(
                         "duplicate unit `{suffix}` — it is already declared in this file (units \
 are project-wide, like constructors)"
@@ -499,6 +506,7 @@ fn prepare<'p>(
             || type_names.contains(&decl.name)
         {
             return Err(LowerError {
+                code: Code::NameCollision,
                 message: format!(
                     "`module {}` collides with the top-level `{}` in the same file — rename one \
 (a module name occupies both the value and type namespaces)",
@@ -509,6 +517,7 @@ fn prepare<'p>(
         }
         if inline_names.contains_key(&decl.name) {
             return Err(LowerError {
+                code: Code::NameDuplicate,
                 message: format!("duplicate module `{}` in this file", decl.name),
                 span: decl.span,
             });
@@ -532,6 +541,7 @@ fn prepare<'p>(
         };
         let Some(env) = project else {
             return Err(LowerError {
+                code: Code::NameUnknownModule,
                 message: format!(
                     "unknown module `{}` — modules are sibling `.fun` files loaded through the \
 project entry (this file is being lowered on its own)",
@@ -542,6 +552,7 @@ project entry (this file is being lowered on its own)",
         };
         if decl.module == env.name {
             return Err(LowerError {
+                code: Code::ParseMisplaced,
                 message: format!(
                     "`open {}` in module `{}` itself — a module's own names are already in scope",
                     decl.module, decl.module
@@ -555,6 +566,7 @@ project entry (this file is being lowered on its own)",
         let module_path = open_module_path(env.name, &decl.module, env.modules);
         let Some(exports) = env.modules.get(&module_path) else {
             return Err(LowerError {
+                code: Code::NameUnknownModule,
                 message: format!(
                     "unknown module `{}` — modules are the sibling `.fun` files next to the \
 entry, and the `module` blocks they declare",
@@ -598,6 +610,7 @@ entry, and the `module` blocks they declare",
             if inline_names.contains_key(name) || globals.contains(name) || ctors.contains_key(name)
             {
                 return Err(LowerError {
+                    code: Code::NameCollision,
                     message: format!(
                         "open {}: `{name}` collides with this module's own `{name}` — qualify \
 uses as `{}.{name}` instead of opening",
@@ -608,6 +621,7 @@ uses as `{}.{name}` instead of opening",
             }
             if let Some(prev) = open_values.get(name) {
                 return Err(LowerError {
+                    code: Code::NameCollision,
                     message: format!(
                         "open {}: `{name}` is already in scope from `open {}` — qualify uses \
 (`{}.{name}` / `{}.{name}`)",
@@ -627,6 +641,7 @@ uses as `{}.{name}` instead of opening",
         for name in types {
             if inline_names.contains_key(name) || type_names.contains(name) {
                 return Err(LowerError {
+                    code: Code::NameCollision,
                     message: format!(
                         "open {}: type `{name}` collides with this module's own `{name}` — \
 qualify uses as `{}.{name}` instead of opening",
@@ -637,6 +652,7 @@ qualify uses as `{}.{name}` instead of opening",
             }
             if let Some(prev) = open_types.get(name) {
                 return Err(LowerError {
+                    code: Code::NameCollision,
                     message: format!(
                         "open {}: type `{name}` is already in scope from `open {prev}` — \
 qualify uses (`{prev}.{name}` / `{}.{name}`)",
@@ -911,15 +927,18 @@ impl Lowerer<'_> {
     }
 
     /// The teaching error for a literal whose suffix no `unit` declares.
-    fn unknown_unit(&self, suffix: &str) -> String {
+    fn unknown_unit(&self, suffix: &str) -> (Code, String) {
         // `1_000` is a digit separator, not a unit — say so rather than
         // reporting the separator as an undeclared suffix.
         if suffix.starts_with('_') {
-            return "numeric literals have no digit separators — write `1000`".to_string();
+            return (
+                Code::ParseForm,
+                "numeric literals have no digit separators — write `1000`".to_string(),
+            );
         }
         let mut known: Vec<&str> = self.units.keys().map(String::as_str).collect();
         known.sort_unstable();
-        if known.is_empty() {
+        let message = if known.is_empty() {
             format!(
                 "unknown unit `{suffix}` in `…{suffix}` — no units are declared; declare one \
 with `unit {suffix} = SomeFn` (a `(float) => 't` function), or write the call itself"
@@ -933,7 +952,8 @@ with `unit {suffix} = SomeFn` (a `(float) => 't` function), or write the call it
                     .collect::<Vec<_>>()
                     .join(", ")
             )
-        }
+        };
+        (Code::NameUnknownUnit, message)
     }
 
     /// Resolve a `unit` declaration's target in THIS module's scope — the
@@ -968,6 +988,7 @@ with `unit {suffix} = SomeFn` (a `(float) => 't` function), or write the call it
             }
             _ => {
                 return Err(LowerError {
+                    code: Code::InvalidUnit,
                     message: format!(
                         "`unit {}` needs a function or constructor name — `{}` is not one",
                         decl.suffix,
@@ -1041,8 +1062,10 @@ with `unit {suffix} = SomeFn` (a `(float) => 't` function), or write the call it
             // shape, are the checker's job (both need types).
             ast::Item::UnitOp(decl) => {
                 if !self.units.contains_key(&decl.suffix) {
+                    let (code, message) = self.unknown_unit(&decl.suffix);
                     return Err(LowerError {
-                        message: self.unknown_unit(&decl.suffix),
+                        code,
+                        message,
                         span: decl.suffix_span,
                     });
                 }
@@ -1077,6 +1100,7 @@ with `unit {suffix} = SomeFn` (a `(float) => 't` function), or write the call it
                 for binder in decl.binders {
                     if vars.iter().any(|(n, _, _)| *n == binder.name) {
                         return Err(LowerError {
+                            code: Code::NameDuplicate,
                             message: format!("duplicate `forall` binder `{}`", binder.name),
                             span: binder.span,
                         });
@@ -1127,6 +1151,7 @@ with `unit {suffix} = SomeFn` (a `(float) => 't` function), or write the call it
                     let member = segments[consumed..].join(".");
                     if !self.exports_of_key(&key).types.contains(&member) {
                         return Err(LowerError {
+                            code: Code::NameUnknownType,
                             message: format!("module `{}` has no type `{member}`", key.label()),
                             span: ty.span,
                         });
@@ -1243,8 +1268,10 @@ with `unit {suffix} = SomeFn` (a `(float) => 't` function), or write the call it
             // ordinary call.
             ast::ExprKind::NumberUnit { value, suffix } => {
                 let Some(target) = self.units.get(&suffix).cloned() else {
+                    let (code, message) = self.unknown_unit(&suffix);
                     return Err(LowerError {
-                        message: self.unknown_unit(&suffix),
+                        code,
+                        message,
                         span,
                     });
                 };
@@ -1296,6 +1323,7 @@ with `unit {suffix} = SomeFn` (a `(float) => 't` function), or write the call it
                     // like duplicate params and duplicate top-level names.
                     if lowered.iter().any(|f| f.name == field.name) {
                         return Err(LowerError {
+                            code: Code::NameDuplicate,
                             message: format!("duplicate record field `{}`", field.name),
                             span: field.span,
                         });
@@ -1340,6 +1368,7 @@ with `unit {suffix} = SomeFn` (a `(float) => 't` function), or write the call it
                     // rule as record literals.
                     if lowered.iter().any(|f| f.name == field.name) {
                         return Err(LowerError {
+                            code: Code::NameDuplicate,
                             message: format!("duplicate record field `{}`", field.name),
                             span: field.span,
                         });
@@ -1387,25 +1416,31 @@ with `unit {suffix} = SomeFn` (a `(float) => 't` function), or write the call it
                 let resolved = match self.lookup(&name) {
                     Some(resolved) => resolved,
                     None => {
-                        let target = if self.globals.contains(&name) {
-                            format!("cannot assign to top-level `{name}` (globals are immutable)")
+                        let (code, message) = if self.globals.contains(&name) {
+                            (
+                                Code::Mutability,
+                                format!("cannot assign to top-level `{name}` (globals are immutable)"),
+                            )
                         } else {
-                            format!("unknown name `{name}`")
+                            (Code::NameUnknown, format!("unknown name `{name}`"))
                         };
                         return Err(LowerError {
-                            message: target,
+                            code,
+                            message,
                             span,
                         });
                     }
                 };
                 if !resolved.mutable {
                     return Err(LowerError {
+                        code: Code::Mutability,
                         message: format!("cannot assign to immutable binding `{name}`"),
                         span,
                     });
                 }
                 if resolved.captured {
                     return Err(LowerError {
+                        code: Code::Mutability,
                         message: format!("a function cannot capture the mutable binding `{name}`"),
                         span,
                     });
@@ -1427,6 +1462,7 @@ with `unit {suffix} = SomeFn` (a `(float) => 't` function), or write the call it
                 for param in params {
                     if scope.iter().any(|(n, _, _)| *n == param.name) {
                         return Err(LowerError {
+                            code: Code::NameDuplicate,
                             message: format!("duplicate parameter `{}`", param.name),
                             span: param.span,
                         });
@@ -1586,6 +1622,7 @@ with `unit {suffix} = SomeFn` (a `(float) => 't` function), or write the call it
             if clause.kind == ast::ClauseKind::Ensures {
                 if let Some(param) = params.iter().find(|param| param.name == "result") {
                     return Err(LowerError {
+                        code: Code::NameReserved,
                         message: "`ensures` calls the returned value `result`, so a parameter \
 can't have that name — rename it"
                             .to_string(),
@@ -1632,7 +1669,12 @@ can't have that name — rename it"
         if name.contains('.') {
             let segments: Vec<&str> = name.split('.').collect();
             let Some((key, consumed)) = self.resolve_module_prefix(&segments) else {
+                // `Shape.Circle`: a constructor qualified by a type.
+                let of_type = self.types.contains(segments[0])
+                    || self.open_types.contains_key(segments[0])
+                    || self.inline_exports().is_some_and(|own| own.types.contains(segments[0]));
                 return Err(LowerError {
+                    code: if of_type { Code::ParseForm } else { Code::NameUnknownModule },
                     message: format!("unknown module `{}` in pattern `{name}`", segments[0]),
                     span,
                 });
@@ -1640,6 +1682,7 @@ can't have that name — rename it"
             let member = segments[consumed..].join(".");
             let Some(&arity) = self.exports_of_key(&key).ctors.get(&member) else {
                 return Err(LowerError {
+                    code: Code::NameUnknownMember,
                     message: format!("module `{}` has no constructor `{member}`", key.label()),
                     span,
                 });
@@ -1662,6 +1705,7 @@ can't have that name — rename it"
             return Ok((self.qualify(&module, name), arity));
         }
         Err(LowerError {
+            code: Code::NameUnknown,
             message: format!("unknown constructor `{name}`"),
             span,
         })
@@ -1682,6 +1726,7 @@ can't have that name — rename it"
             ast::PatternKind::Var(name) => {
                 if vars.iter().any(|(n, _, _)| *n == name) {
                     return Err(LowerError {
+                        code: Code::NameDuplicate,
                         message: format!("duplicate pattern variable `{name}`"),
                         span,
                     });
@@ -1695,6 +1740,7 @@ can't have that name — rename it"
                 let (canonical, arity) = self.resolve_pattern_ctor(&name, span)?;
                 if args.len() != arity {
                     return Err(LowerError {
+                        code: Code::Arity,
                         message: format!(
                             "`{name}` has {arity} field(s), but the pattern names {}",
                             args.len()
@@ -1775,6 +1821,7 @@ can't have that name — rename it"
         let base = if let Some(resolved) = self.lookup(first) {
             if resolved.mutable && resolved.captured {
                 return Err(LowerError {
+                    code: Code::Mutability,
                     message: format!("a function cannot capture the mutable binding `{first}`"),
                     span,
                 });
@@ -1865,6 +1912,7 @@ can't have that name — rename it"
                     ExprKind::External(vec![key.label().to_string(), member.clone()])
                 } else {
                     return Err(LowerError {
+                        code: Code::NameUnknownMember,
                         message: format!("module `{}` has no `{member}`", key.label()),
                         span,
                     });
@@ -1879,6 +1927,7 @@ can't have that name — rename it"
                 // external. Constructors resolve bare.
                 if self.ctor_types.get(&segments[1]) == Some(first) {
                     return Err(LowerError {
+                        code: Code::ParseForm,
                         message: format!(
                             "`{}` is a constructor of the type `{first}`, not a member of a \
 module — constructors resolve bare: write `{}`",
@@ -1903,6 +1952,7 @@ module — constructors resolve bare: write `{}`",
                     String::new()
                 };
                 return Err(LowerError {
+                    code: Code::NameUnknown,
                     message: format!("unknown name `{first}`{hint}"),
                     span,
                 });

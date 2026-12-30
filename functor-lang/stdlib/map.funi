@@ -19,7 +19,7 @@
 //! `update` (plus its function) are logarithmic, and an update copies only
 //! the few small nodes on its path, sharing the rest with the old map. `size`
 //! is constant; `keys`, `values`, `toList`, and `fold` are linear; `fromList`
-//! is O(n log n).
+//! and `groupBy` are O(n log n).
 
 /// The empty map.
 let empty : () => Map<'a, 'b>
@@ -27,6 +27,10 @@ let empty : () => Map<'a, 'b>
 /// The value stored under `key`, or `Option.None` when the map has no such
 /// key.
 let get : ('a, Map<'a, 'b>) => Option.t<'b>
+
+/// The value stored under `key`, or `fallback` when the map has no such key:
+/// `scores |> Map.getOr("ada", 0.0)`.
+let getOr : ('a, 'b, Map<'a, 'b>) => 'b
 
 /// The map with `key` bound to `value`, replacing any existing binding.
 let insert : ('a, 'b, Map<'a, 'b>) => Map<'a, 'b>
@@ -60,8 +64,37 @@ let toList : (Map<'a, 'b>) => List<('a, 'b)>
 let fold : (('c, 'a, 'b) => 'c, 'c, Map<'a, 'b>) => 'c
 
 /// Build a map from `(key, value)` pairs. For a repeated key the LAST pair
-/// wins.
+/// wins; to combine them instead, use `groupBy`.
 let fromList : (List<('a, 'b)>) => Map<'a, 'b>
+
+/// The list's elements gathered under the key `fn` returns for each. A group
+/// keeps the list's order and is never empty; the empty list gives the empty
+/// map. `fn` runs once per element, in order.
+///
+/// Combine each group with `map`, such as the total damage per target:
+/// `hits |> Map.groupBy((h) => h.target) |> Map.map((_, hs) => hs |> List.map((h) => h.damage) |> List.sum)`.
+///
+/// To find what is NEAR a point without testing every object, group the
+/// objects by grid cell once per step, then look only in the 3x3 cells around
+/// the point. With cells wider than the search radius, nothing is missed:
+///
+/// ```functor
+/// let radius = 2.0
+/// let cellSize = 2.5
+/// let cellOf = (v: float): float => Math.floor(v / cellSize)
+/// // One number per cell, for cells within 32000 of the origin.
+/// let cellKey = (cx: float, cz: float): float => cx * 65536.0 + cz
+///
+/// let byCell = (things) => things |> Map.groupBy((t) => cellKey(cellOf(t.x), cellOf(t.z)))
+///
+/// let around = [-1.0, 0.0, 1.0]
+/// let near = (x: float, z: float, cells) =>
+///   around
+///     |> List.concatMap((dx) => around |> List.concatMap((dz) =>
+///       cells |> Map.getOr(cellKey(cellOf(x) + dx, cellOf(z) + dz), [])))
+///     |> List.filter((t) => Math.hypot(t.x - x, t.z - z) <= radius)
+/// ```
+let groupBy : (('a) => 'b, List<'a>) => Map<'b, List<'a>>
 
 /// The map with every value replaced by `fn(key, value)`, called in canonical
 /// key order. The keys are unchanged, so no pair list is built and nothing is
