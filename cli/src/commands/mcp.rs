@@ -8314,9 +8314,9 @@ mod tests {
         let options: SceneSummaryOptions = sdk_options("sceneSummary", &["kinds", "limit"], Some(&options)).unwrap();
         assert_eq!(options.path(false).as_deref(), Some("/scene/summary?kind=cube%2Cmodel&limit=5"));
         // An MCP call may use the route's own names.
-        let scene: SceneArgs = serde_json::from_value(serde_json::json!({ "session": "s", "kind": ["cube"] })).unwrap();
+        let scene: super::SceneArgs = serde_json::from_value(serde_json::json!({ "session": "s", "kind": ["cube"] })).unwrap();
         assert_eq!(scene.options.path(scene.summary).as_deref(), Some("/scene/summary?kind=cube"));
-        let trace: TraceArgs = serde_json::from_value(serde_json::json!({ "session": "s", "entry": ["tick"] })).unwrap();
+        let trace: super::TraceArgs = serde_json::from_value(serde_json::json!({ "session": "s", "entry": ["tick"] })).unwrap();
         assert_eq!(trace.options.path(trace.summary).as_deref(), Some("/trace/summary?entry=tick"));
         let typo = serde_json::json!({ "kind": ["cube"] });
         let error = sdk_options::<SceneSummaryOptions>("sceneSummary", &["kinds", "limit"], Some(&typo)).err().unwrap();

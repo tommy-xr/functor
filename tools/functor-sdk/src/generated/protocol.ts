@@ -1381,7 +1381,7 @@ export type TraceInvocationSummary = { entry: string,
  */
 index: number, count: number, 
 /**
- * What caused the call. This and the preview are cut at 200 characters,
+ * What caused the call. It, names and previews are cut at 200 characters,
  * with `…`.
  */
 provenance: string, result_preview: string, 
@@ -1408,7 +1408,8 @@ export type TraceSummary = {
  */
 paused: boolean, 
 /**
- * As the whole trace numbers it: from 0, so one less than `/state`'s.
+ * As the whole trace numbers it: from 0, so one less than `/state`'s
+ * once a step has run.
  */
 frame?: number, tts?: number, 
 /**

@@ -428,7 +428,8 @@ fn runnable_json(runnable: &[usize], sources: &[InspectorSource]) -> serde_json:
 pub struct TraceSummary {
     /// `false` while the game runs, when there are no invocations.
     pub paused: bool,
-    /// As the whole trace numbers it: from 0, so one less than `/state`'s.
+    /// As the whole trace numbers it: from 0, so one less than `/state`'s
+    /// once a step has run.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub frame: Option<u64>,
@@ -446,7 +447,7 @@ pub struct TraceInvocationSummary {
     /// Which of the frame's `count` calls of `entry` this is, from 0.
     pub index: u64,
     pub count: u64,
-    /// What caused the call. This and the preview are cut at 200 characters,
+    /// What caused the call. It, names and previews are cut at 200 characters,
     /// with `…`.
     pub provenance: String,
     pub result_preview: String,
@@ -502,7 +503,8 @@ impl TraceQuery {
 pub fn summarize_trace(doc: &str, query: &TraceQuery) -> Result<TraceSummary, String> {
     let limit = query.limit;
     let doc: serde_json::Value = serde_json::from_str(doc).map_err(|error| format!("trace: {error}"))?;
-    let text = |value: &serde_json::Value| value.as_str().unwrap_or_default().to_string();
+    // Names are the game's, and a message can be a whole HTTP body.
+    let text = |value: &serde_json::Value| bounded_text(value.as_str().unwrap_or_default());
     let number = |value: &serde_json::Value| value.as_u64().unwrap_or_default();
     let calls: Vec<_> = doc["invocations"]
         .as_array()
@@ -518,9 +520,8 @@ pub fn summarize_trace(doc: &str, query: &TraceQuery) -> Result<TraceSummary, St
             entry: text(&call["entry"]),
             index: number(&call["index"]),
             count: number(&call["count"]),
-            // It holds the whole message, such as an HTTP body.
-            provenance: bounded_text(call["provenance"].as_str().unwrap_or_default()),
-            result_preview: bounded_text(call["result_preview"].as_str().unwrap_or_default()),
+            provenance: text(&call["provenance"]),
+            result_preview: text(&call["result_preview"]),
             result: None,
             bindings: None,
         });
@@ -632,10 +633,12 @@ mod tests {
         assert_eq!(calls.items[0].result, Some(serde_json::json!({ "$truncated": "over 64 KiB" })));
         let bindings = |call: usize| calls.items[call].bindings.as_ref().unwrap();
         assert_eq!((bindings(0).total, bindings(0).truncated), (1000, true));
+        assert!(bindings(0).items[0].preview.ends_with("y…"));
         assert_eq!((bindings(1).total, bindings(1).truncated), (5, true), "the recorder's own cap shows");
 
         // Nor do a huge message, or many results that each fit.
         for call in huge["invocations"].as_array_mut().unwrap() {
+            call["entry"] = "e".repeat(300 * 1024).into();
             call["provenance"] = "z".repeat(300 * 1024).into();
             call["result_preview"] = "p".repeat(300 * 1024).into();
             call["result_json"] = "x".repeat(60 * 1024).into();

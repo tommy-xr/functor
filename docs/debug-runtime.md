@@ -357,14 +357,14 @@ walk runs on the connection's thread.
    {"entry": "tick", "index": 0, "count": 1, "provenance": "tick dt=0.0167", "result_preview": "{ … }"}]}}
 ```
 
-`frame` counts from 0, as in the whole trace: one less than `/state`'s. Calls come in
+`frame` counts from 0, as in the whole trace: one less than `/state`'s once a step has run. Calls come in
 the order they ran, `draw` last. `fields=result` adds each one's
 `result` as structure, and `fields=bindings` its `bindings`, a list of the same shape
 and limit: `{name, file, start, site, count, preview}`. Each of the two is held to
 64 KiB, and a page's detail to 256 KiB of its own, so it never costs the page its
 calls: a `result` without room is `{"$truncated": why}` and `bindings` says
-`truncated`, as it does when the recorder itself stopped early. `provenance` and
-`result_preview` are cut at 200 characters, with `…`. An `entry` that did not run, or does not exist, matches
+`truncated`, as it does when the recorder itself stopped early. Names, `provenance`
+and previews are cut at 200 characters, with `…`. An `entry` that did not run, or does not exist, matches
 nothing.
 
 ### `POST /input`
