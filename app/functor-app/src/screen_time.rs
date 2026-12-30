@@ -40,20 +40,34 @@ pub(crate) fn off() -> Retained<WKWebViewConfiguration> {
     }
 }
 
-/// Whether `webview` observes Screen Time's settings (`--window-smoke`).
-pub(crate) fn observed(webview: &WebView) -> bool {
+/// `--window-smoke`'s check that `webview`, once its page has loaded, doesn't
+/// observe Screen Time's settings: freeing one that does can abort the app.
+pub(crate) fn smoke(webview: &WebView, which: &str) -> bool {
+    let observed = observed(webview);
+    eprintln!(
+        "[functor-app] window smoke: {which} {}",
+        match observed {
+            Some(false) => "doesn't observe Screen Time",
+            Some(true) => "observes Screen Time, so closing it can abort the app",
+            None => "can't be checked for Screen Time: this WebKit has no such field",
+        }
+    );
+    observed != Some(true)
+}
+
+/// Whether `webview` observes Screen Time's settings; `None` if this WebKit
+/// doesn't keep that where we look.
+fn observed(webview: &WebView) -> Option<bool> {
     let webview = webview.webview();
     let object: &AnyObject = &webview;
-    let Some(observer) = object.class().instance_variable(c"_screenTimeConfigurationObserver") else {
-        return false;
-    };
+    let observer = object.class().instance_variable(c"_screenTimeConfigurationObserver")?;
     // SAFETY: the ivar is one pointer (WebKit's `RetainPtr`) at its offset in
     // a live object, read on the main thread, which sets it.
-    unsafe {
-        !std::ptr::from_ref(object)
+    let observer = unsafe {
+        std::ptr::from_ref(object)
             .byte_offset(observer.offset())
             .cast::<*const AnyObject>()
             .read()
-            .is_null()
-    }
+    };
+    Some(!observer.is_null())
 }

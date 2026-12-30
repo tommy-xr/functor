@@ -280,6 +280,9 @@ pub fn run(
                 if smoke && popping && popped.is_none() && t.ends_with(" — Functor") {
                     eprintln!("[functor-app] window smoke: pane {pane} opened in its own window ({t})");
                     popped = Some(pane);
+                    smoke_failed |= !popouts
+                        .webview(pane)
+                        .is_some_and(|w| crate::screen_time::smoke(w, "the pane's web view"));
                     if popouts.close_pane(pane) {
                         let _ = webview.evaluate_script(&popouts::closed_script(pane));
                     }
@@ -377,11 +380,7 @@ pub fn run(
         }
         if smoke && close.is_some() && docked {
             eprintln!("[functor-app] window smoke: its window closed and its tabs docked");
-            // One that does can abort the app when it is freed.
-            if crate::screen_time::observed(&webview) {
-                eprintln!("functor-app: window smoke: the web view observes Screen Time's settings");
-                smoke_failed = true;
-            }
+            smoke_failed |= !crate::screen_time::smoke(&webview, "the main web view");
             stop(&mut close, geometry.as_deref(), &window);
         }
         if *flow != ControlFlow::Exit {
