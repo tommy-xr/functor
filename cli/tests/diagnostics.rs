@@ -7,13 +7,15 @@ use std::process::Command;
 /// project of `files`, as `type code start end`.
 /// `command` may hold several words.
 fn events(command: &str, config: &str, files: &[(&str, &str)]) -> Vec<String> {
-    let dir = tempfile::tempdir().unwrap();
-    std::fs::write(dir.path().join("functor.json"), config).unwrap();
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path().join("project");
+    std::fs::create_dir(&dir).unwrap();
+    std::fs::write(dir.join("functor.json"), config).unwrap();
     for (name, src) in files {
-        std::fs::write(dir.path().join(name), src).unwrap();
+        std::fs::write(dir.join(name), src).unwrap();
     }
     let run = Command::new(env!("CARGO_BIN_EXE_functor"))
-        .current_dir(dir.path())
+        .current_dir(&dir)
         .arg("--json")
         .args(command.split(' '))
         .output()
@@ -115,6 +117,14 @@ fn a_misdeclared_entry_is_an_entry_fault() {
     assert_eq!(build(r#""entries": []"#), ["error entry.contract"]);
     let both = r#""entries": {"client": {"file": "game.fun", "module": "A", "prefix": "a"}}"#;
     assert_eq!(build(both), ["error entry.contract"]);
+}
+
+/// A web bundle can't hold an entry outside its project.
+#[cfg(feature = "web")]
+#[test]
+fn a_web_entry_outside_the_project_is_an_entry_fault() {
+    let config = ONE.replace("game.fun", "../game.fun");
+    assert_eq!(events("build wasm", &config, &[("../game.fun", GAME)]), ["error entry.contract"]);
 }
 
 /// The fields consumers read before there were codes.

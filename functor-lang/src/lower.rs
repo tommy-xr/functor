@@ -118,6 +118,8 @@ pub fn lower(program: ast::Program) -> Result<Module, LowerError> {
 pub(crate) struct Exports {
     pub defs: HashSet<String>,
     pub ctors: HashMap<String, usize>,
+    /// Constructors → their type, as in [`Names::ctor_types`].
+    pub ctor_types: HashMap<String, String>,
     pub types: HashSet<String>,
     /// Interface (`.funi`) value signature names — a qualified reference to one
     /// stays an [`ExprKind::External`] (host-resolved at runtime), unlike a
@@ -139,6 +141,9 @@ pub(crate) fn exports_of(items: &[ast::Item]) -> Exports {
                         exports
                             .ctors
                             .insert(variant.name.clone(), variant.fields.len());
+                        exports
+                            .ctor_types
+                            .insert(variant.name.clone(), decl.name.clone());
                     }
                 }
             }
@@ -1670,11 +1675,16 @@ can't have that name — rename it"
             let segments: Vec<&str> = name.split('.').collect();
             let Some((key, consumed)) = self.resolve_module_prefix(&segments) else {
                 // `Shape.Circle` names a type, not a module, as in an expression.
-                let names = |types: &HashSet<String>, ctors: &HashMap<String, usize>| {
-                    types.contains(segments[0]) && ctors.contains_key(segments[1])
+                let owns = |ctor_types: &HashMap<String, String>| {
+                    ctor_types.get(segments[1]).is_some_and(|ty| ty == segments[0])
                 };
-                let of_type = names(&self.types, &self.ctors)
-                    || self.inline_exports().is_some_and(|own| names(&own.types, &own.ctors));
+                let opened = |env: &ProjectEnv| {
+                    let module = self.open_types.get(segments[0])?;
+                    Some(owns(&env.modules.get(module)?.ctor_types))
+                };
+                let of_type = owns(&self.ctor_types)
+                    || self.inline_exports().is_some_and(|own| owns(&own.ctor_types))
+                    || self.project.and_then(opened) == Some(true);
                 return Err(LowerError {
                     code: if of_type { Code::ParseForm } else { Code::NameUnknownModule },
                     message: format!("unknown module `{}` in pattern `{name}`", segments[0]),

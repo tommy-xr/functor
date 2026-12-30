@@ -4,7 +4,7 @@ Every diagnostic carries a stable code. Key on the code: messages change freely.
 
 - `functor --json build` / `test`: `code` on each `diagnostic` event
   ([cli-output.md](cli-output.md)), and on an `error` event about the program.
-- `functor-lang`, for every error it stops on: `file:line:col: error[code]: message`.
+- `functor-lang check`, `run` and the rest: `file:line:col: error[code]: message`.
 - Editors: the language server's `code` field, and `code` in the web editor's analysis.
 
 A code names what is wrong, not which pass noticed. Codes are never renamed or
@@ -50,7 +50,7 @@ This table is tested against it (`UPDATE_GOLDENS=1 cargo test -p functor-lang
 | `check.forall-count` | a `forall` case count that is out of range, or that can't apply |
 | `read.wrong-phase` | files, physics, UI or launch args read where that isn't allowed, such as a file in `tick` |
 | `entry.contract` | an entry point that is missing or has the wrong shape, such as an Effect in `init`, or that `functor.json` declares wrongly |
-| `run.error` | a run-time error evaluating the top-level values |
+| `run.error` | a run-time error outside an `expect`, such as in a top-level value |
 | `expect.failed` | an `expect` that is false |
 | `expect.error` | an `expect` that hit a run-time error |
 | `play.failed` | `test --play` found inputs that break the game |

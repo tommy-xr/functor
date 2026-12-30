@@ -66,7 +66,7 @@ codes! {
     ReadPhase = "read.wrong-phase", "files, physics, UI or launch args read where that isn't allowed, such as a file in `tick`";
 
     EntryContract = "entry.contract", "an entry point that is missing or has the wrong shape, such as an Effect in `init`, or that `functor.json` declares wrongly";
-    RunError = "run.error", "a run-time error evaluating the top-level values";
+    RunError = "run.error", "a run-time error outside an `expect`, such as in a top-level value";
     ExpectFailed = "expect.failed", "an `expect` that is false";
     ExpectError = "expect.error", "an `expect` that hit a run-time error";
     PlayFailed = "play.failed", "`test --play` found inputs that break the game";

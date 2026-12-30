@@ -93,7 +93,9 @@ pub fn execute(
         }),
     };
     log::set_max_level(level);
-    let Some(found) = found.map_err(Error::other)? else {
+    // The program loaded above, so what is left is a heightmap it can't read.
+    let unreadable = |e| CodedError::new(functor_lang::Code::LoadUnreadable, e);
+    let Some(found) = found.map_err(unreadable)? else {
         info(match replay {
             Some(_) => "this input no longer fails; `test --play` looks for others that do".to_string(),
             None => format!("{games} game(s) played: no failure"),
