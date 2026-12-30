@@ -132,7 +132,8 @@ generation: number,
 program_revision: number, };
 
 /**
- * Two bodies that touch, `a` before `b`.
+ * Two bodies that touch, `a` before `b`. Solid ones count from just before
+ * they meet, as `Physics.events` does.
  */
 export type ContactSummary = { a: string, b: string, 
 /**
@@ -789,16 +790,17 @@ export type PausedBy = "agent" | "user" | "start" | "invariant";
  */
 export type PhysicsSummary = { 
 /**
- * By tag.
+ * By tag, whole: it is the body's identity.
  */
 bodies: Page<BodySummary>, 
 /**
- * Pairs touching now, by tag. One that touched and parted between two
- * steps is not here: `Physics.events` tells the game of it.
+ * The pairs the last step found touching, by tag, of which one is
+ * `dynamic`: the solver pairs no others. One that touched and parted
+ * between two reads is not here.
  */
 contacts: Page<ContactSummary>, 
 /**
- * What a contact does not say, because this read cannot tell.
+ * What this read cannot tell.
  */
 unsupported: Array<string>, };
 

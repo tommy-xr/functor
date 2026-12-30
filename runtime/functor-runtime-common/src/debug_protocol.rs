@@ -2057,7 +2057,7 @@ pub enum DebugRequest {
     /// `GET /mirror`; `None` before the first frame.
     Mirror(Sender<Option<MirrorSnapshot>>),
     Trace(Sender<String>),
-    Physics(crate::physics_summary::PhysicsQuery, Sender<crate::physics_summary::PhysicsSummary>),
+    Physics(std::sync::Arc<crate::physics_summary::PhysicsQuery>, Sender<crate::physics_summary::PhysicsSummary>),
     /// `GET /ui`: the last drawn `ui` and `webview`.
     Ui(Sender<crate::ui_controls::UiTrees>),
     /// `GET /frames`: the newest `last` frames (all when `None`).

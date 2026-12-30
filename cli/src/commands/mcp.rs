@@ -2235,7 +2235,8 @@ MCP server before reconnecting or reusing that runtime URL.",
     /// The physics world by the game's own tags: `{bodies: {total, truncated,
     /// items: [{tag, kind, sensor, position, rotation, velocity, sleeping,
     /// grounded?}]}, contacts: {…, items: [{a, b, sensor}]}, unsupported}`,
-    /// where `contacts` are the pairs touching now. Works headlessly.
+    /// where `contacts` are the pairs touching now of which at least one is
+    /// `dynamic`: a `character` has `grounded` instead. Works headlessly.
     #[tool]
     async fn get_physics(
         &self,
@@ -8392,8 +8393,8 @@ mod tests {
         assert_eq!(scene.options.path(scene.summary).as_deref(), Some("/scene/summary?kind=cube"));
         let trace: super::TraceArgs = serde_json::from_value(serde_json::json!({ "session": "s", "entry": ["tick"] })).unwrap();
         assert_eq!(trace.options.path(trace.summary).as_deref(), Some("/trace/summary?entry=tick"));
-        let physics = super::PhysicsOptions { tags: Some(vec!["ball 1".into()]), limit: None };
-        assert_eq!(physics.path(), "/physics?tag=ball%201");
+        let physics = super::PhysicsOptions { tags: Some(vec!["tile 3,1".into(), "ball".into()]), limit: None };
+        assert_eq!(physics.path(), "/physics?tag=tile%203%2C1,ball");
         let ui = super::UiOptions { kinds: Some(vec!["button".into()]), limit: Some(3) };
         assert_eq!((ui.path(), super::UiOptions::default().path()), ("/ui?kind=button&limit=3".into(), "/ui".into()));
         let typo = serde_json::json!({ "kind": ["cube"] });

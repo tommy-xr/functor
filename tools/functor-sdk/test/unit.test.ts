@@ -234,14 +234,14 @@ test("summaries ask for the projection given", async () => {
   await client.sceneSummary({ kinds: ["cube", "model"], limit: 5 });
   await client.traceSummary({ entries: ["a&b"], fields: [] });
   await client.ui({ kinds: ["button"] });
-  await client.physics({ tags: ["ball"], limit: 2 });
+  await client.physics({ tags: ["tile,3", "ball"], limit: 2 });
   await client.scene();
   assert.deepEqual(paths, [
     "/scene/summary",
     "/scene/summary?kind=cube,model&limit=5",
     "/trace/summary?entry=a%26b",
     "/ui?kind=button",
-    "/physics?tag=ball&limit=2",
+    "/physics?tag=tile%2C3,ball&limit=2",
     "/scene",
   ]);
 });

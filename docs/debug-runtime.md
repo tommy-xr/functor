@@ -412,14 +412,18 @@ The physics world by the tags the game gave its bodies, never the engine's handl
     "rotation": [0.0, 0.0, 0.0, 1.0], "velocity": [0.0, 0.0, 0.0], "sleeping": true}]},
  "contacts": {"total": 1, "truncated": false, "items": [
    {"a": "ball", "b": "ground", "sensor": false}]},
- "unsupported": ["contacts.point", "contacts.normal", "contacts.impulse"]}
+ "unsupported": ["contacts.point", "contacts.normal", "contacts.impulse",
+                 "contacts without a dynamic body"]}
 ```
 
 - `kind` is `dynamic`, `kinematic`, `fixed` or `character`; a `character` also has
   `grounded`. Bodies are in tag order, contacts by their two tags.
-- `contacts` are the pairs touching as of the last step. One that bounced off between two
-  reads is not there: step a frame at a time, or have the game keep it from
-  `Physics.events`.
+- `contacts` are the pairs the last step found touching (solid ones from just before they
+  meet). One that came and went between two reads is not there: have the game keep it
+  from `Physics.events`.
+- **At least one of a pair is `dynamic`.** The solver pairs no others, here or in
+  `Physics.events`: a `character` in a fixed sensor, or on a floor, is not a contact. Use
+  `grounded`, or compare positions.
 - `unsupported` names what this read cannot tell, rather than guess it.
 
 ### `POST /input`
