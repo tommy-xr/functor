@@ -981,6 +981,24 @@ measured, but moving it off the render thread does not change FPS. Tagging
 trades the untagged 85–120 FPS swing for a steady 97 FPS; neither holds the
 rate.
 
+### Both eyes at once (multiview, experimental)
+
+The APK can draw a frame for both eyes with one set of draw calls
+(`GL_OVR_multiview2`) instead of once per eye. Off by default; read once at
+startup:
+
+```sh
+adb shell setprop debug.functor.multiview 1        # 0 (default) = one eye after the other
+adb shell am force-stop dev.functor.runner         # then launch / `functor run vr`
+```
+
+So far only a frame of `Model.static` models draws this way: any other drawn
+node, a shadow-casting light, fog, a sky, a portal, a render target,
+passthrough, environment depth or one of the shell's own overlays, and that
+frame draws once per eye as before. A pinned foveation level keeps the outer
+edge of each eye sharper this way. Every 300 frames logcat prints how many
+drew both eyes at once.
+
 ### Terrain vertex budget (#731)
 
 Quest 3, release APKs: `main` at `b9d7a3cf` (protocol 17) vs #731 (protocol

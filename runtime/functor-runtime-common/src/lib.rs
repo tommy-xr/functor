@@ -107,6 +107,7 @@ pub mod functor_lang_producer;
 pub mod functor_lang_test;
 pub mod microphone;
 pub mod model;
+pub mod multiview;
 pub mod nav;
 pub mod part_eval;
 pub mod net;

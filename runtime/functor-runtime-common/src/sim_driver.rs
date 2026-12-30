@@ -729,6 +729,7 @@ mod tests {
         let request = || FrameRequest {
             time: FrameTime { dts: 0.0, tts: 0.0 },
             alpha: 0.0,
+            paused: false,
             ui: false,
             webview: false,
             audio_scene: false,

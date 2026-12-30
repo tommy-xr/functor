@@ -218,6 +218,9 @@ pub struct RenderContext<'a> {
     /// [`Frame::fog_cull_distance`](crate::Frame::fog_cull_distance): terrain
     /// skips patches wholly past it.
     pub fog_cull_distance: Option<f32>,
+    /// Set while both eyes are drawn at once ([`crate::multiview`]): what
+    /// moves the left eye's clip positions, the ones drawn, to the right's.
+    pub other_eye: Option<Matrix4<f32>>,
     /// Unique per constructed context ([`next_pass_serial`]). Lights, shadow,
     /// fog, camera and the view/projection every draw receives are constant
     /// for a context, so [`PassUniforms`] uploads them once per program.

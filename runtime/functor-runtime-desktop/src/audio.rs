@@ -12,6 +12,9 @@
 //! spread to stereo with the shared `spatialize` gain + an equal-power pan via a
 //! `Panned` source — the same model the wasm backend uses (we don't use rodio's
 //! `SpatialSink`, whose pan law is too gentle to localize).
+//!
+//! A hidden run without `--audio` is silent: it opens no device (macOS can keep the system awake
+//! for one whose process was killed), but `playThen` still completes on time.
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -19,7 +22,7 @@ use std::io::{BufReader, Cursor};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::Sender;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use functor_runtime_common::asset::AssetCache;
 use functor_runtime_common::audio::{
@@ -27,7 +30,7 @@ use functor_runtime_common::audio::{
     SceneUpdate,
 };
 use rodio::source::Source;
-use rodio::{Decoder, OutputStream, OutputStreamHandle, Sink};
+use rodio::{Decoder, OutputStream, OutputStreamHandle, PlayError, Sink};
 
 /// Per-channel `[left, right]` gains, stored as f32 bits so the frame loop can
 /// update a live voice's pan/volume while it plays on rodio's thread.
@@ -110,9 +113,8 @@ struct LoopVoice {
 
 /// Holds the audio device.
 pub struct AudioPlayer {
-    // The stream must stay alive for anything to play; held though otherwise unused.
-    _stream: OutputStream,
-    handle: OutputStreamHandle,
+    // `None` in a silent run. The stream must stay alive for anything to play.
+    output: Option<(OutputStream, OutputStreamHandle)>,
     completion_tx: Sender<u64>,
     listener: Listener,
     // Live soundscape voices, keyed for cross-frame reconciliation. Lives in the
@@ -129,28 +131,45 @@ pub struct AudioPlayer {
 }
 
 impl AudioPlayer {
-    /// Open the default output device. `None` when there is no device (headless
-    /// / CI) — the runner then simply drops audio commands. `completion_tx`
-    /// carries finished `playThen` tokens back to the main loop.
-    pub fn new(completion_tx: Sender<u64>, asset_cache: Arc<AssetCache>) -> Option<AudioPlayer> {
-        match OutputStream::try_default() {
-            Ok((stream, handle)) => Some(AudioPlayer {
-                _stream: stream,
-                handle,
-                completion_tx,
-                listener: Listener {
-                    position: [0.0, 0.0, 0.0],
-                    forward: [0.0, 0.0, 1.0],
-                    up: [0.0, 1.0, 0.0],
-                },
-                voices: HashMap::new(),
-                warned_paths: RefCell::new(HashSet::new()),
-                asset_cache,
-            }),
-            Err(e) => {
-                eprintln!("[audio] no output device, audio disabled: {e}");
-                None
+    /// Open the default output device, or none when `silent`. `None` when there
+    /// is no device (CI) — the runner then simply drops audio commands.
+    /// `completion_tx` carries finished `playThen` tokens back to the main loop.
+    pub fn new(
+        silent: bool,
+        completion_tx: Sender<u64>,
+        asset_cache: Arc<AssetCache>,
+    ) -> Option<AudioPlayer> {
+        let output = if silent {
+            None
+        } else {
+            match OutputStream::try_default() {
+                Ok(output) => Some(output),
+                Err(e) => {
+                    eprintln!("[audio] no output device, audio disabled: {e}");
+                    return None;
+                }
             }
+        };
+        Some(AudioPlayer {
+            output,
+            completion_tx,
+            listener: Listener {
+                position: [0.0, 0.0, 0.0],
+                forward: [0.0, 0.0, 1.0],
+                up: [0.0, 1.0, 0.0],
+            },
+            voices: HashMap::new(),
+            warned_paths: RefCell::new(HashSet::new()),
+            asset_cache,
+        })
+    }
+
+    /// A sink on the device; in a silent run, one nothing pulls from, so a
+    /// missing or undecodable soundscape file is still reported.
+    fn new_sink(&self) -> Result<Sink, PlayError> {
+        match &self.output {
+            Some((_, handle)) => Sink::try_new(handle),
+            None => Ok(Sink::new_idle().0),
         }
     }
 
@@ -204,7 +223,7 @@ impl AudioPlayer {
         };
         // Buffered so the decoded samples can be cloned and looped forever.
         let looped = source.buffered().repeat_infinite();
-        let sink = match Sink::try_new(&self.handle) {
+        let sink = match self.new_sink() {
             Ok(sink) => sink,
             Err(e) => {
                 eprintln!("[audio] sink: {e}");
@@ -268,7 +287,14 @@ impl AudioPlayer {
             record_one_shot(&cmd, false);
             return;
         };
-        let sink = match Sink::try_new(&self.handle) {
+        if self.output.is_none() {
+            record_one_shot(&cmd, true);
+            if let Some(token) = token {
+                complete_after(source, token, self.completion_tx.clone());
+            }
+            return;
+        }
+        let sink = match self.new_sink() {
             Ok(sink) => sink,
             Err(e) => {
                 eprintln!("[audio] sink: {e}");
@@ -335,6 +361,18 @@ impl AudioPlayer {
     }
 }
 
+/// Report `token` once `source` would have finished playing.
+fn complete_after(source: impl Source<Item = i16> + Send + 'static, token: u64, tx: Sender<u64>) {
+    let start = Instant::now();
+    std::thread::spawn(move || {
+        // Counted: not every container states its length.
+        let rate = source.sample_rate() as f64 * source.channels() as f64;
+        let length = Duration::from_secs_f64(source.count() as f64 / rate);
+        std::thread::sleep(length.saturating_sub(start.elapsed()));
+        let _ = tx.send(token);
+    });
+}
+
 /// Record `path` as a failed asset and report whether this is the FIRST failure
 /// for it (so the caller logs once and stays quiet thereafter). The `contains`
 /// guard matters: a missing soundscape voice is re-`decode`d every frame, so the
@@ -363,6 +401,29 @@ mod tests {
         // A different path warns on its own first failure.
         assert!(first_failure(&warned, "other.ogg"));
         assert!(!first_failure(&warned, "other.ogg"));
+    }
+
+    /// A silent player opens no device, yet a one-shot counts as played, and
+    /// `playThen` completes no sooner than the sound's length.
+    #[test]
+    fn silent_play_then_completes_after_the_sounds_length() {
+        let wav = functor_runtime_common::microphone::wav(&[0; 1600], 8000); // 0.2 s
+        let cache = Arc::new(AssetCache::new());
+        cache.replace_uploaded("beep.wav", wav);
+        let (tx, rx) = std::sync::mpsc::channel();
+        let player = AudioPlayer::new(true, tx, cache).unwrap();
+        assert!(player.output.is_none());
+        let start = Instant::now();
+        player.handle(AudioCommand::PlayOneShot {
+            token: Some(7),
+            sound: "beep.wav".to_string(),
+            gain: 1.0,
+            position: None,
+        });
+        let counts = functor_runtime_common::audio::one_shot_counts();
+        assert_eq!((counts.played, counts.dropped), (1, 0));
+        assert_eq!(rx.recv_timeout(Duration::from_secs(10)), Ok(7));
+        assert!(start.elapsed() >= Duration::from_millis(200));
     }
 
     /// A sound under a mounted prefix (not on disk) loads through the

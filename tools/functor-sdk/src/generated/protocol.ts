@@ -3,7 +3,8 @@
 
 /**
  * One-shots the shell has taken from the game since launch (`GET
- * /state.audio`): `played` was handed to the output device, `dropped` didn't (no
+ * /state.audio`): `played` was handed to the output device (or, in a
+ * hidden run, played silently), `dropped` didn't (no
  * device, a missing or undecodable file). `recent` names the last few,
  * oldest first. Seeks and rewinds restore frames without re-running their
  * effects, so these stay put across one.

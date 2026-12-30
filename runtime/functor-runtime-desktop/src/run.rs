@@ -1003,9 +1003,16 @@ pub struct Args {
     /// never captures the cursor, so a run doesn't steal input from the user.
     /// A hidden window keeps a valid GL context and framebuffer, so rendering,
     /// --capture-frame, and the debug server's /capture all work unchanged.
+    /// Audio is silent without `--audio`, though `Effect.playThen` still
+    /// completes on time.
     /// Implied by --capture-frame. (With --headless there is no window at all.)
     #[arg(long, conflicts_with = "headless")]
     hidden: bool,
+
+    /// Play sound in a `--hidden` run, for one somebody watches (the desktop
+    /// app streams its game view from one).
+    #[arg(long, conflicts_with = "headless")]
+    audio: bool,
 
     /// Pointer policy selected by the project's `functor.json`.
     #[arg(long, value_enum, default_value_t = CursorPolicyArg::Captured)]
@@ -2865,13 +2872,17 @@ Escape releases while captured"
         // capture) runs record the fixed clip instead of real hardware.
         let mut mic = mic::DesktopMic::new(args.hidden || args.capture_frame.is_some());
 
-        // Audio device, owned by the host (survives hot reload). `None` when no
-        // device is available — audio commands are then drained and dropped.
+        // Audio device, owned by the host (survives hot reload); a hidden run
+        // without `--audio` plays silently, opening none. `None` when no device is available — audio commands are then drained and dropped.
         // `playThen` completions come back over this channel and are reported to
         // the game before the next tick (like net results). The player is `mut`
         // so the listener can be updated from each frame's camera.
         let (audio_tx, audio_rx) = std::sync::mpsc::channel::<u64>();
-        let mut audio_player = audio::AudioPlayer::new(audio_tx, asset_cache.clone());
+        let mut audio_player = audio::AudioPlayer::new(
+            hidden && !args.audio,
+            audio_tx,
+            asset_cache.clone(),
+        );
 
         // Xreal head tracking: a background thread owns the TCP stream +
         // sensor fusion; the loop reads the latest orientation each frame and

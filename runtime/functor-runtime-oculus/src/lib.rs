@@ -59,6 +59,7 @@ mod aaudio;
 mod audio;
 mod battery;
 mod link;
+mod multiview;
 mod environment_depth;
 mod passthrough;
 mod panel;
@@ -207,13 +208,14 @@ fn init_egl() -> EglContext {
 /// geometry — which is exactly a terrain vista.
 const FOVEATION_LEVEL: xr::sys::FoveationLevelFB = xr::sys::FoveationLevelFB::HIGH;
 
-/// Build and attach a foveation profile to every eye: `level` pins the game's
+/// Build and attach a foveation profile to every swapchain: `level` pins the game's
 /// `Xr.foveation`, `None` restores the default (HIGH, dynamic, so the runtime
 /// lowers it while the GPU has headroom). Profiles can change at any time.
 fn apply_foveation(
     instance: &xr::Instance,
     session: &xr::Session<xr::OpenGlEs>,
     eyes: &[EyeTarget],
+    shared: Option<&multiview::SharedTarget>,
     level: Option<FoveationLevel>,
 ) {
     use xr::sys::{FoveationDynamicFB as Dynamic, FoveationLevelFB as Level};
@@ -232,6 +234,9 @@ fn apply_foveation(
         Ok(profile) => {
             for (eye, target) in ["left", "right"].iter().zip(eyes.iter()) {
                 attach_foveation(instance, &target.swapchain, &profile, eye);
+            }
+            if let Some(shared) = shared {
+                attach_foveation(instance, &shared.swapchain, &profile, "shared");
             }
             let source = if level.is_some() {
                 "fixed, from settings"
@@ -435,23 +440,23 @@ impl EyeTarget {
     }
 }
 
-fn create_eye_target(
-    gl: &glow::Context,
+/// A swapchain of `layers` images of `view`'s size, and whether it can be
+/// read back.
+fn create_swapchain(
     session: &xr::Session<xr::OpenGlEs>,
     view: &xr::ViewConfigurationView,
-) -> EyeTarget {
-    let width = view.recommended_image_rect_width;
-    let height = view.recommended_image_rect_height;
+    layers: u32,
+) -> xr::Result<(xr::Swapchain<xr::OpenGlEs>, bool)> {
     let create = |usage_flags| {
         session.create_swapchain(&xr::SwapchainCreateInfo {
             create_flags: xr::SwapchainCreateFlags::EMPTY,
             usage_flags,
             format: COLOR_FORMAT,
             sample_count: 1,
-            width,
-            height,
+            width: view.recommended_image_rect_width,
+            height: view.recommended_image_rect_height,
             face_count: 1,
-            array_size: 1,
+            array_size: layers,
             mip_count: 1,
         })
     };
@@ -460,17 +465,24 @@ fn create_eye_target(
     // unstartable on a runtime that cannot provide it: rendering remains
     // available and `/capture` reports 503 instead.
     let base_usage = xr::SwapchainUsageFlags::COLOR_ATTACHMENT | xr::SwapchainUsageFlags::SAMPLED;
-    let (swapchain, capture_supported) =
-        match create(base_usage | xr::SwapchainUsageFlags::TRANSFER_SRC) {
-            Ok(swapchain) => (swapchain, true),
-            Err(xr::sys::Result::ERROR_FEATURE_UNSUPPORTED) => {
-                log::warn!(
-                    "OpenXR runtime does not support transfer-source swapchains; capture disabled"
-                );
-                (create(base_usage).expect("create swapchain"), false)
-            }
-            Err(error) => panic!("create swapchain: {error}"),
-        };
+    match create(base_usage | xr::SwapchainUsageFlags::TRANSFER_SRC) {
+        Ok(swapchain) => Ok((swapchain, true)),
+        Err(xr::sys::Result::ERROR_FEATURE_UNSUPPORTED) => {
+            log::warn!(
+                "OpenXR runtime does not support transfer-source swapchains; capture disabled"
+            );
+            Ok((create(base_usage)?, false))
+        }
+        Err(error) => Err(error),
+    }
+}
+
+fn create_eye_target(
+    gl: &glow::Context,
+    session: &xr::Session<xr::OpenGlEs>,
+    view: &xr::ViewConfigurationView,
+) -> EyeTarget {
+    let (swapchain, capture_supported) = create_swapchain(session, view, 1).expect("create swapchain");
     let images = swapchain.enumerate_images().expect("swapchain images");
 
     let mut eye = EyeTarget {
@@ -480,8 +492,8 @@ fn create_eye_target(
         depth: Vec::new(),
         requested_samples: 1,
         samples: 1,
-        width,
-        height,
+        width: view.recommended_image_rect_width,
+        height: view.recommended_image_rect_height,
         capture_supported,
     };
     eye.set_samples(gl, 1, None);
@@ -1907,12 +1919,18 @@ pub fn android_main(app: AndroidApp) {
         .iter()
         .map(|v| create_eye_target(&gl, &session, v))
         .collect();
+    // Launch-time opt-in, like `debug.functor.pipelined`: frames that can be
+    // drawn for both eyes at once go to this target, the rest to `eyes`.
+    let mut shared = (system_property("debug.functor.multiview").as_deref() == Some("1"))
+        .then(|| multiview::SharedTarget::new(&gl, &egl_ctx, &session, &view_config_views))
+        .flatten();
+    let mut shared_frames = 0_u32;
     // Foveation attaches per swapchain, so it has to happen after the eye
     // targets exist. A dynamic profile lets the runtime scale the level with
     // GPU load rather than pinning the worst case all the time; a game's
     // `settings` may pin a level instead (applied on change, below).
     if foveation_available {
-        apply_foveation(&instance, &session, &eyes, None);
+        apply_foveation(&instance, &session, &eyes, shared.as_ref(), None);
     } else {
         log::info!("fixed foveated rendering unavailable on this runtime");
     }
@@ -2659,7 +2677,7 @@ pub fn android_main(app: AndroidApp) {
             one_shots = std::mem::take(&mut fresh.audio_commands);
             let foveation = fresh.settings.as_ref().and_then(|settings| settings.xr.foveation);
             if foveation_available && foveation != applied_foveation {
-                apply_foveation(&instance, &session, &eyes, foveation);
+                apply_foveation(&instance, &session, &eyes, shared.as_ref(), foveation);
                 applied_foveation = foveation;
             }
             stages.sim_ns += fresh.sim_ns;
@@ -2771,6 +2789,12 @@ images cannot be posed"
             for eye in &mut eyes {
                 eye.set_samples(&gl, msaa, msrtt);
             }
+            if let Some(shared) = &mut shared {
+                shared.set_samples(&gl, msaa, msrtt);
+                if !shared.matches(eyes[0].samples) {
+                    log::warn!("multiview off: unavailable at this game's MSAA");
+                }
+            }
             let missing = if msrtt.is_none() && msaa > 1 {
                 " (GL_EXT_multisampled_render_to_texture unavailable)"
             } else {
@@ -2823,26 +2847,30 @@ images cannot be posed"
             one_shots,
             snapshot.audio_scene.as_ref(),
         );
-        let fallback_lod_projection = lod_camera.projection_matrix(1.0);
-        let mut lod_view_projections = [fallback_lod_projection * lod_camera.view_matrix(); 2];
-        let mut lod_frustum_count = 0;
-        let mut lod_projection_scale = 0.0_f32;
-        let mut lod_viewport_height = 1.0_f32;
-        for (slot, (eye, view)) in eyes.iter().zip(views.iter()).take(2).enumerate() {
-            let eye_camera = tracking_reference
+        let eye_camera = |view: &xr::View| {
+            let camera = tracking_reference
                 .map(|reference| {
                     frame
                         .camera
                         .compose_tracked_view(reference, tracking_pose_from_view(view))
                 })
                 .unwrap_or_else(|| frame.camera.clone());
-            let eye_projection = eye_camera.projection_matrix_from_fov_angles(
+            let projection = camera.projection_matrix_from_fov_angles(
                 view.fov.angle_left,
                 view.fov.angle_right,
                 view.fov.angle_down,
                 view.fov.angle_up,
             );
-            lod_view_projections[slot] = eye_projection * eye_camera.view_matrix();
+            (camera, projection)
+        };
+        let fallback_lod_projection = lod_camera.projection_matrix(1.0);
+        let mut lod_view_projections = [fallback_lod_projection * lod_camera.view_matrix(); 2];
+        let mut lod_frustum_count = 0;
+        let mut lod_projection_scale = 0.0_f32;
+        let mut lod_viewport_height = 1.0_f32;
+        for (slot, (eye, view)) in eyes.iter().zip(views.iter()).take(2).enumerate() {
+            let (camera, eye_projection) = eye_camera(view);
+            lod_view_projections[slot] = eye_projection * camera.view_matrix();
             lod_frustum_count += 1;
             lod_projection_scale = lod_projection_scale.max(eye_projection.y.y.abs());
             lod_viewport_height = lod_viewport_height.max(eye.height as f32);
@@ -2975,7 +3003,68 @@ images cannot be posed"
             None
         };
 
-        for (index, (eye, view)) in eyes.iter_mut().zip(views.iter()).enumerate() {
+        let overlaid = reload_look.is_some() || panel.is_some() || wrist.is_some() || ring.is_some() || mark.is_some();
+        let render_eye = |camera: &functor_runtime_common::Camera, projection: &Matrix4<f32>, width, height| {
+            functor_runtime_common::render_frame_with_projection(
+                &gl,
+                "#version 300 es",
+                asset_cache.clone(),
+                &scene_context,
+                &shadow_map,
+                &frame,
+                camera,
+                projection,
+                &lod_camera,
+                &lod_view_projections[..lod_frustum_count],
+                lod_projection_scale,
+                lod_viewport_height,
+                terrain_frame_id,
+                None,
+                frame_time.clone(),
+                Viewport::new(width, height),
+                functor_runtime_common::DebugRenderMode::Default,
+            )
+        };
+
+        // Both eyes at once, for a frame with nothing that needs drawing per
+        // eye; else, below, one after the other.
+        let other_eye = shared
+            .as_ref()
+            .filter(|shared| {
+                views.len() == 2
+                    && shared.matches(eyes[0].samples)
+                    && (captured_eyes.is_none() || shared.capture_supported)
+                    && !overlaid
+                    && visitor.is_none()
+                    && depth_image.is_none()
+                    && EnvironmentDepthSource::stand_in(debug.config) == EnvironmentDepthSource::None
+                    && functor_runtime_common::multiview::supports(&frame)
+            })
+            .and_then(|_| {
+                let [left, right] = [&views[0], &views[1]].map(|view| {
+                    let (camera, projection) = eye_camera(view);
+                    [projection, camera.view_matrix()]
+                });
+                functor_runtime_common::multiview::other_eye(left, right)
+            });
+        let at_once = shared.as_mut().filter(|_| other_eye.is_some());
+        if let Some(target) = at_once {
+            let (camera, projection) = eye_camera(&views[0]);
+            let (width, height) = (target.width, target.height);
+            scene_context.set_environment_depth_source(EnvironmentDepthSource::None);
+            scene_context.set_other_eye(other_eye);
+            let drawn = target.draw(
+                &gl,
+                || render_eye(&camera, &projection, width, height),
+                captured_eyes.as_mut(),
+            );
+            scene_context.set_other_eye(None);
+            capture_error = drawn.err();
+            shared_frames += 1;
+        }
+
+        let each_eye = if other_eye.is_some() { &mut [][..] } else { &mut eyes[..] };
+        for (index, (eye, view)) in each_eye.iter_mut().zip(views.iter()).enumerate() {
             use glow::HasContext;
             let image_index = eye.swapchain.acquire_image().expect("acquire") as usize;
             eye.swapchain
@@ -2986,19 +3075,7 @@ images cannot be posed"
                 gl.disable(glow::SCISSOR_TEST);
                 gl.enable(glow::DEPTH_TEST);
             }
-            let camera = tracking_reference
-                .map(|reference| {
-                    frame
-                        .camera
-                        .compose_tracked_view(reference, tracking_pose_from_view(view))
-                })
-                .unwrap_or_else(|| frame.camera.clone());
-            let projection = camera.projection_matrix_from_fov_angles(
-                view.fov.angle_left,
-                view.fov.angle_right,
-                view.fov.angle_down,
-                view.fov.angle_up,
-            );
+            let (camera, projection) = eye_camera(view);
             // This eye's layer of the device depth, else the stand-in room.
             scene_context.set_environment_depth_source(match (&depth_image, tracking_reference) {
                 (Some(image), Some(reference)) => {
@@ -3006,25 +3083,7 @@ images cannot be posed"
                 }
                 _ => EnvironmentDepthSource::stand_in(debug.config),
             });
-            functor_runtime_common::render_frame_with_projection(
-                &gl,
-                "#version 300 es",
-                asset_cache.clone(),
-                &scene_context,
-                &shadow_map,
-                &frame,
-                &camera,
-                &projection,
-                &lod_camera,
-                &lod_view_projections[..lod_frustum_count],
-                lod_projection_scale,
-                lod_viewport_height,
-                terrain_frame_id,
-                None,
-                frame_time.clone(),
-                Viewport::new(eye.width, eye.height),
-                functor_runtime_common::DebugRenderMode::Default,
-            );
+            render_eye(&camera, &projection, eye.width, eye.height);
             if let Some(over) = visitor {
                 unsafe {
                     gl.bind_framebuffer(glow::FRAMEBUFFER, Some(eye.framebuffers[image_index]));
@@ -3044,7 +3103,7 @@ images cannot be posed"
             // Head-locked over the game, placed from the head center so both
             // eyes agree on their depth.
             let eye_in_head = tracked_center
-                .filter(|_| reload_look.is_some() || panel.is_some() || wrist.is_some() || ring.is_some() || mark.is_some())
+                .filter(|_| overlaid)
                 .and_then(|center| tracking_pose_from_view(view).relative_to(center));
             if let Some(eye_in_head) = eye_in_head {
                 let fov = [view.fov.angle_left, view.fov.angle_right, view.fov.angle_down, view.fov.angle_up];
@@ -3143,7 +3202,13 @@ images cannot be posed"
         let projection_views: Vec<_> = views
             .iter()
             .zip(eyes.iter())
-            .map(|(view, eye)| {
+            .enumerate()
+            .map(|(index, (view, eye))| {
+                // Together, each eye is a layer of the shared swapchain.
+                let (swapchain, layer) = match &shared {
+                    Some(shared) if other_eye.is_some() => (&shared.swapchain, index as u32),
+                    _ => (&eye.swapchain, 0),
+                };
                 let rect = xr::Rect2Di {
                     offset: xr::Offset2Di { x: 0, y: 0 },
                     extent: xr::Extent2Di {
@@ -3156,7 +3221,8 @@ images cannot be posed"
                     .fov(view.fov)
                     .sub_image(
                         xr::SwapchainSubImage::new()
-                            .swapchain(&eye.swapchain)
+                            .swapchain(swapchain)
+                            .image_array_index(layer)
                             .image_rect(rect),
                     )
             })
@@ -3204,6 +3270,10 @@ images cannot be posed"
                 timings.sim_wait_ms
             );
             audio.log();
+            if shared.is_some() {
+                log::info!("multiview: {shared_frames} frames drew both eyes at once");
+                shared_frames = 0;
+            }
             debug.stages = Some(timings);
         }
 

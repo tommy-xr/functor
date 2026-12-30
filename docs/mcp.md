@@ -429,7 +429,8 @@ in [the code-runner note](mcp-unsafe-sdk-code.md).
 
 - **`hidden`** (default) creates a real GL context in a window that is never
   shown and never takes focus. Rendering happens, so **`capture_frame` returns
-  pixels**. Needs a display/GPU.
+  pixels**. Needs a display/GPU. Audio is silent, but one-shots count as played and
+  `Effect.playThen` completes on time.
 - **`headless`** creates no GL context at all — no display, no GPU, ideal for CI
   or a remote box. `get_state`, `get_scene`, `send_input`, and `step` all work
   (the game's `draw` is pure data), but there is nothing to read back:
