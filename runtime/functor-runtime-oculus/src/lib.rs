@@ -881,6 +881,8 @@ const BUILD_LABEL: &str = match option_env!("FUNCTOR_BUILD_LABEL") {
 
 #[derive(Default)]
 struct DebugLoopState {
+    /// Preloads from the last pipelined snapshot, for the next frame.
+    preloads: Vec<functor_runtime_common::asset::preload::PreloadCommand>,
     frame_count: u64,
     /// `/state.rendered_frames`: frames ended with layers (not dozes, invalid
     /// tracking, or `should_render == false`).
@@ -1119,6 +1121,7 @@ fn launch(
             Start::Load => {
                 clock.restart();
                 // Now, not at the request: the old game draws until here.
+                debug.preloads.clear();
                 scene_context.forget_unloaded_remote(asset_cache);
             }
             Start::Reset => clock.reset(),
@@ -2119,7 +2122,6 @@ pub fn android_main(app: AndroidApp) {
     // Pipelined only (see the desktop loop): step in lockstep with the sim
     // while render-derived feedback or a debug driver is active.
     let mut lockstep = true;
-    let mut preloads = Vec::new();
     let mut heightmap_mirror = functor_runtime_common::sim_driver::HeightmapMirror::default();
     let mut fused_room_mirror = functor_runtime_common::sim_driver::FusedRoomMirror::default();
     let mut shown: Option<SimSnapshot> = None;
@@ -2589,9 +2591,9 @@ pub fn android_main(app: AndroidApp) {
         let pushed_progress = sim.is_threaded().then(|| progress.clone());
         sim.post(move |g| g.push_asset_progress(progress));
         let mut feedback = false;
-        preloads.extend(sim.drain_preloads());
+        debug.preloads.extend(sim.drain_preloads());
         let assets_started = Instant::now();
-        let settled = scene_context.drive_preloads(&asset_cache, std::mem::take(&mut preloads));
+        let settled = scene_context.drive_preloads(&asset_cache, std::mem::take(&mut debug.preloads));
         let assets_ns = assets_started.elapsed().as_nanos() as u64;
         for token in settled {
             sim.post(move |g| g.preload_push_settled(token));
@@ -2664,7 +2666,7 @@ pub fn android_main(app: AndroidApp) {
             game_mic.dispatch(&mut fresh, || debug.voice.game_microphone(Instant::now()));
             caps = fresh.caps;
             feedback |= !fresh.preload_commands.is_empty() || fresh.terrain_pending;
-            preloads.append(&mut fresh.preload_commands);
+            debug.preloads.append(&mut fresh.preload_commands);
             scene_context.queue_terrain_requests(std::mem::take(&mut fresh.terrain_requests));
             record.set_sim(fresh.sim_ns, &fresh.stages);
             // Actuate the frame's pulses once, as its snapshot arrives; an

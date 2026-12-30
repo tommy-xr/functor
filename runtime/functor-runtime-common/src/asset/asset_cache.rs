@@ -25,8 +25,8 @@ pub struct AssetProgress {
 
 #[derive(Default)]
 struct ProgressState {
-    /// Every path a load was ever started for (`total`).
-    started: HashSet<String>,
+    /// Start revision per path. Pipelines share it until eviction or project change.
+    started: HashMap<String, u64>,
     /// Paths whose bytes loaded AND decoded (`loaded`).
     loaded: HashSet<String>,
     /// Byte-load failures, keyed by path (BTreeMap for stable order).
@@ -128,7 +128,7 @@ impl AssetCache {
                 || state.failed.contains_key(path)
                 || state.idle.contains(path)
         };
-        state.started.iter().all(settled).then_some(state.revision)
+        state.started.keys().all(settled).then_some(state.revision)
     }
 
     /// Every asset path with loaded bytes — the set the asset hot-reload
@@ -209,7 +209,7 @@ impl AssetCache {
     pub(crate) fn forget_unloaded_remote(&self) -> Vec<String> {
         let unloaded: Vec<String> = {
             let progress = self.progress.lock().unwrap();
-            let remote = progress.started.iter().filter(|path| crate::io::is_remote_path(path));
+            let remote = progress.started.keys().filter(|path| crate::io::is_remote_path(path));
             remote.filter(|path| !progress.loaded.contains(*path)).cloned().collect()
         };
         for path in &unloaded {
@@ -302,7 +302,7 @@ impl AssetCache {
     /// fires.
     pub fn is_unsettled(&self, path: &str) -> bool {
         let progress = self.progress.lock().unwrap();
-        progress.started.contains(path)
+        progress.started.contains_key(path)
             && !progress.loaded.contains(path)
             && !progress.failed.contains_key(path)
     }
@@ -323,7 +323,7 @@ impl AssetCache {
         let bytes_cache = self.bytes_cache.clone();
 
         let self_arc = Arc::clone(self);
-        self.start_progress(asset_path);
+        let generation = self.start_progress(asset_path);
 
         // Check cache
         if let Some(cached_bytes) = self.bytes_cache.lock().unwrap().get(&asset_path_owned) {
@@ -338,7 +338,7 @@ impl AssetCache {
             let future = async move {
                 // Pushed projects (`functor run vr`) pre-seed this cache: resolve a .gltf's files here too.
                 let bytes = super::gltf_externals::embed_externals(&asset_path_owned, bytes).await;
-                decode(decoder, self_arc, asset_path_owned, bytes).await
+                decode(decoder, self_arc, asset_path_owned, generation, bytes).await
             };
             let handle = Arc::new(AssetHandle::new(future, Arc::new(default_asset)));
             // Cache the handle like the cold path below does — without this,
@@ -360,7 +360,7 @@ impl AssetCache {
             let bytes = match load_bytes_async2(asset_path_owned.clone()).await {
                 Ok(bytes) => bytes,
                 Err(e) => {
-                    self_arc.count_decoded(&asset_path_owned, Some(&e));
+                    self_arc.count_decoded(&asset_path_owned, generation, Some(&e));
                     return Err(e);
                 }
             };
@@ -381,7 +381,7 @@ impl AssetCache {
             // .gltf bytes stay in `bytes_cache` (and so in the hot-reload watch set) either way.
             let bytes = super::gltf_externals::embed_externals(&asset_path_owned, bytes).await;
 
-            decode(pipeline.decoder(), self_arc, asset_path_owned, bytes).await
+            decode(pipeline.decoder(), self_arc, asset_path_owned, generation, bytes).await
         };
 
         let handle = Arc::new(AssetHandle::new(bytes_future, Arc::new(default_asset)));
@@ -393,21 +393,26 @@ impl AssetCache {
 impl AssetCache {
     /// Note a load of `path` starting: counted in `progress()` from now, and
     /// in flight for [`AssetCache::settled_revision`] until it settles.
-    fn start_progress(&self, path: &str) {
+    fn start_progress(&self, path: &str) -> u64 {
         let mut progress = self.progress.lock().unwrap();
-        progress.idle.remove(path);
-        if progress.started.insert(path.to_string()) {
-            progress.revision += 1;
+        if !progress.idle.remove(path) {
+            if let Some(&generation) = progress.started.get(path) {
+                return generation;
+            }
         }
+        progress.revision += 1;
+        let generation = progress.revision;
+        progress.started.insert(path.to_string(), generation);
+        generation
     }
 
     /// Count `path`'s finished load as loaded, or failed with `error`.
-    /// Not a path forgotten meanwhile: it would count past the total.
+    /// An earlier project may still be decoding the same URL.
     /// One path can load through several pipelines, but counts once: as loaded
     /// if any of them loaded it, in either order.
-    fn count_decoded(&self, path: &str, error: Option<&String>) {
+    fn count_decoded(&self, path: &str, generation: u64, error: Option<&String>) {
         let mut progress = self.progress.lock().unwrap();
-        if !progress.started.contains(path) {
+        if progress.started.get(path) != Some(&generation) || progress.idle.contains(path) {
             return;
         }
         match error {
@@ -432,11 +437,12 @@ async fn decode<T: Send + 'static>(
     pipeline: Arc<dyn AssetPipeline<T>>,
     cache: Arc<AssetCache>,
     path: String,
+    generation: u64,
     bytes: Vec<u8>,
 ) -> Result<Arc<T>, String> {
     if !cache.background || cfg!(target_arch = "wasm32") {
         let decoded = pipeline.process(bytes, &cache, AssetPipelineContext {});
-        cache.count_decoded(&path, None);
+        cache.count_decoded(&path, generation, None);
         return Ok(Arc::new(decoded));
     }
     let (done, decoded) = futures::channel::oneshot::channel();
@@ -450,14 +456,14 @@ async fn decode<T: Send + 'static>(
         // or a pass drawing the fallback would be retained as settled.
         let error = decoded.as_ref().err().cloned();
         let _ = done.send(decoded);
-        cache.count_decoded(&path, error.as_ref());
+        cache.count_decoded(&path, generation, error.as_ref());
     });
     match decoded.await {
         Ok(decoded) => decoded.map(Arc::new),
         // Never run: no decode worker could start.
         Err(_) => {
             let error = "no asset decode thread could start".to_string();
-            counting.count_decoded(&counted, Some(&error));
+            counting.count_decoded(&counted, generation, Some(&error));
             Err(error)
         }
     }
@@ -727,14 +733,14 @@ mod tests {
     fn a_path_loaded_and_failed_counts_as_loaded_in_either_order() {
         for failure_first in [true, false] {
             let cache = AssetCache::new();
-            cache.start_progress("a.png");
+            let generation = cache.start_progress("a.png");
             let error = "404".to_string();
             let mut outcomes = [Some(&error), None];
             if !failure_first {
                 outcomes.reverse();
             }
             for outcome in outcomes {
-                cache.count_decoded("a.png", outcome);
+                cache.count_decoded("a.png", generation, outcome);
             }
             let progress = cache.progress();
             assert_eq!((progress.loaded, progress.failed.len(), progress.total), (1, 0, 1));
@@ -864,7 +870,7 @@ mod tests {
             Arc::new(AssetHandle::new(std::future::pending::<Result<Arc<usize>, String>>(), Arc::new(0))),
         );
         cache.load_asset_with_pipeline(pipeline.clone(), v3);
-        cache.progress.lock().unwrap().started.insert(v3.to_string());
+        cache.progress.lock().unwrap().started.insert(v3.to_string(), 0);
         // The game switches to v2: v1 goes once it has gone unrequested.
         let mut released = Vec::new();
         for _ in 0..=SUPERSEDED_AFTER_SWEEPS {
@@ -932,12 +938,27 @@ mod tests {
     }
 
     #[test]
+    fn a_discarded_decode_cannot_settle_the_next_project() {
+        let cache = AssetCache::new();
+        let url = "https://example.org/glove.glb";
+        let old = cache.start_progress(url);
+        assert_eq!(cache.forget_unloaded_remote(), [url]);
+        let new = cache.start_progress(url);
+        cache.count_decoded(url, old, None);
+        cache.count_decoded(url, old, Some(&"late failure".to_string()));
+        assert_eq!(cache.settled_revision(), None);
+        assert_eq!(cache.progress(), AssetProgress { total: 1, ..Default::default() });
+        cache.count_decoded(url, new, None);
+        assert_eq!(cache.progress().loaded, 1);
+    }
+
+    #[test]
     fn settled_revision_moves_with_every_load_and_eviction() {
         let cache = AssetCache::new();
         let start = cache.settled_revision().expect("nothing loading");
-        cache.start_progress("a.png");
+        let generation = cache.start_progress("a.png");
         assert_eq!(cache.settled_revision(), None, "a started load is unsettled");
-        cache.count_decoded("a.png", None);
+        cache.count_decoded("a.png", generation, None);
         let loaded = cache.settled_revision().expect("settled");
         assert_ne!(loaded, start);
         // Eviction moves the revision; an evicted path no one requests again
@@ -947,9 +968,9 @@ mod tests {
         cache.evict("a.png");
         let evicted = cache.settled_revision().expect("not requested again");
         assert!(evicted > loaded);
-        cache.start_progress("a.png");
+        let generation = cache.start_progress("a.png");
         assert_eq!(cache.settled_revision(), None, "re-requested: loading");
-        cache.count_decoded("a.png", None);
+        cache.count_decoded("a.png", generation, None);
         let reloaded = cache.settled_revision().unwrap();
         assert!(reloaded > evicted);
         // Likewise new uploaded bytes no one draws.
@@ -964,7 +985,7 @@ mod tests {
         cache.replace_uploaded("delete.png", vec![2]);
         {
             let mut progress = cache.progress.lock().unwrap();
-            progress.started.insert("delete.png".to_string());
+            progress.started.insert("delete.png".to_string(), 0);
             progress.loaded.insert("delete.png".to_string());
         }
 
@@ -1084,7 +1105,7 @@ mod tests {
             .lock()
             .unwrap()
             .started
-            .insert(pending.clone());
+            .insert(pending.clone(), 0);
         pipeline.cache(
             &pending,
             Arc::new(AssetHandle::new(

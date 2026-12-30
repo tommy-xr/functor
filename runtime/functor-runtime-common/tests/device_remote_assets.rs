@@ -73,6 +73,25 @@ fn answer(stream: &mut TcpStream) {
 }
 
 #[test]
+fn a_truncated_glb_without_content_length_is_not_cached() {
+    let (_alone, _) = device();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/short.glb", listener.local_addr().unwrap());
+    std::thread::spawn(move || {
+        let (mut first, _) = listener.accept().unwrap();
+        let _ = first.read(&mut [0; 4096]);
+        first.write_all(b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n").unwrap();
+        first.write_all(&minimal_glb()[..24]).unwrap();
+        drop(first);
+        let (mut retry, _) = listener.accept().unwrap();
+        let _ = retry.read(&mut [0; 4096]);
+        answer(&mut retry);
+    });
+    assert!(App::launch().load(&url).is_err());
+    assert_eq!(App::launch().load(&url), Ok(0));
+}
+
+#[test]
 fn a_url_model_downloads_once_then_loads_offline() {
     let (_alone, dir) = device();
     let before = entries(dir).len();

@@ -217,7 +217,10 @@ fn verify_magic(url: &str, bytes: &[u8]) -> Result<(), String> {
         .unwrap_or("")
         .to_ascii_lowercase();
     let ok = match ext.as_str() {
-        "glb" => bytes.starts_with(b"glTF"),
+        "glb" => bytes.starts_with(b"glTF")
+            && bytes.get(8..12).is_some_and(|size| {
+                u32::from_le_bytes(size.try_into().unwrap()) as usize == bytes.len()
+            }),
         // A .gltf is JSON: first non-whitespace byte is '{' (some exporters
         // prefix a UTF-8 BOM — skip it, it's still JSON).
         "gltf" => bytes
@@ -462,7 +465,7 @@ mod remote {
 
         // glb magic + enough padding that the head-of-body error path (if hit)
         // is readable.
-        const GLB: &[u8] = b"glTF2000fake-binary-payload";
+        const GLB: &[u8] = b"glTF\x02\0\0\0\x10\0\0\0test";
 
         /// One test drives the whole flow (install → pending → resolve → disk
         /// cache hit) because the fetcher is process-global state and the cache
@@ -606,6 +609,7 @@ mod remote {
         #[test]
         fn magic_verification_by_extension() {
             assert!(verify_magic("https://x/a.glb", GLB).is_ok());
+            assert!(verify_magic("https://x/a.glb", &GLB[..GLB.len() - 1]).is_err());
             assert!(verify_magic("https://x/a.glb?v=2", GLB).is_ok());
             assert!(verify_magic("https://x/a.glb", b"<html>").is_err());
             assert!(verify_magic("https://x/a.gltf", b"  {\"asset\":{}}").is_ok());
