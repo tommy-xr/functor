@@ -948,6 +948,7 @@ fn check_impl(
         brand_ops: HashMap::new(),
         pending_ops: Vec::new(),
         pending_negations: Vec::new(),
+        negation_floats: Vec::new(),
         pending_eq: Vec::new(),
     };
 
@@ -1564,6 +1565,9 @@ struct Checker<'s> {
     pending_ops: Vec<PendingOp>,
     /// Unary `-` operands still unsolved when seen, deferred the same way.
     pending_negations: Vec<(Type, Span)>,
+    /// The variables that would be floats already if those operands were, in
+    /// inference order: read by [`Self::record_operand`].
+    negation_floats: Vec<Type>,
     /// `==`/`!=` nodes whose operand type was still unsolved when they were
     /// seen: equality types the same either way (it answers `bool`), so
     /// nothing about INFERENCE is deferred — only the host-opacity verdict,
@@ -3645,6 +3649,13 @@ is {other}"
             } else {
                 self.fresh()
             };
+            let [l, r] = [&lhs, &rhs].map(|side| match self.is_negation_float(side) {
+                true => Type::Float,
+                false => side.clone(),
+            });
+            if !may_be_branded(op, &l, &r) {
+                self.negation_floats.extend([lhs.clone(), rhs.clone(), result.clone()]);
+            }
             self.pending_ops.push(PendingOp {
                 op,
                 lhs,
@@ -3679,6 +3690,9 @@ is {other}"
         }
         if matches!(ty, Type::Var(_)) {
             if any_declared {
+                if !self.is_negation_float(&ty) {
+                    self.negation_floats.push(ty.clone());
+                }
                 self.pending_negations.push((ty.clone(), span));
                 return ty;
             }
@@ -3693,29 +3707,20 @@ is {other}"
         Type::Float
     }
 
-    /// The type of a value about to be read as a record. No brand is one, so
-    /// here a deferred negation is a float, with whatever that settles in the
-    /// operators since: `(-x * 2.0).len` is refused like `(-1.0 * 2.0).len`.
-    fn record_operand(&mut self, ty: &Type, span: Span) -> Type {
+    /// Whether `ty` is a float if every deferred negation is.
+    fn is_negation_float(&self, ty: &Type) -> bool {
         let ty = self.zonk(ty);
-        if self.pending_negations.is_empty() || !matches!(ty, Type::Var(_)) {
-            return ty;
+        matches!(ty, Type::Var(_)) && self.negation_floats.iter().any(|f| self.zonk(f) == ty)
+    }
+
+    /// The type of a value about to be read as a record. No brand is one, so
+    /// here a deferred negation is a float: `(-x * 2.0).len` is refused like
+    /// `(-1.0 * 2.0).len`.
+    fn record_operand(&mut self, ty: &Type, span: Span) -> Type {
+        if self.is_negation_float(ty) {
+            self.unify(ty, &Type::Float, span, "unary `-`");
         }
-        let mut floats: Vec<Type> =
-            self.pending_negations.iter().map(|(ty, _)| self.zonk(ty)).collect();
-        for node in &self.pending_ops {
-            let sides = [&node.lhs, &node.rhs].map(|side| self.zonk(side));
-            let read = |side: &Type| if floats.contains(side) { Type::Float } else { side.clone() };
-            if !may_be_branded(node.op, &read(&sides[0]), &read(&sides[1])) {
-                floats.extend(sides);
-                floats.push(self.zonk(&node.result));
-            }
-        }
-        if floats.contains(&ty) {
-            self.unify(&ty, &Type::Float, span, "unary `-`");
-            return Type::Float;
-        }
-        ty
+        self.zonk(ty)
     }
 
     /// Resolve an arithmetic node against the declared unit operators.
@@ -3811,6 +3816,7 @@ is {other}"
     fn flush_pending_ops(&mut self) {
         let mut nodes = std::mem::take(&mut self.pending_ops);
         let negations = std::mem::take(&mut self.pending_negations);
+        self.negation_floats.clear();
         loop {
             let before = nodes.len();
             nodes.retain(|node| !self.resolve_op(node, false));

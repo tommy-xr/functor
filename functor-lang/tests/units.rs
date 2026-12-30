@@ -707,8 +707,13 @@ fn an_unannotated_negation_is_a_float_unless_something_says_otherwise() {
         assert_eq!(diags.len(), 1, "{body}: {diags:?}");
         assert!(diags[0].contains("on float, not a record"), "{body}: {diags:?}");
     }
-    // …and nothing else is refused: only one branch runs.
-    clean("let pick = (a, b) => if -b == 1.0 then a * 2.0 else a.size");
+    // …and nothing else is refused: these run, one branch at a time.
+    for body in [
+        "if -y == 1.0 then x * 2.0 else x.size",
+        "let p = x * 2.0 in if -x == 5.0 then p.size else p",
+    ] {
+        clean(&format!("let f = (x, y) => {body}"));
+    }
     // A negation does not settle a node it says nothing about.
     let diags = check_src(&format!("{PX}{SUB}let f = (x, y, z) => (x + y, -z)\n"));
     assert_eq!(diags.len(), 1, "{diags:?}");
