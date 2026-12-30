@@ -4,7 +4,7 @@ Every diagnostic carries a stable code. Key on the code: messages change freely.
 
 - `functor --json build` / `test`: `code` on each `diagnostic` event
   ([cli-output.md](cli-output.md)), and on an `error` event about the program.
-- `functor-lang check`, `run` and the rest: `file:line:col: error[code]: message`.
+- `functor-lang check`, `ir`, `run`, `trace` and `parse`: `file:line:col: error[code]: message`.
 - Editors: the language server's `code` field, and `code` in the web editor's analysis.
 
 A code names what is wrong, not which pass noticed. Codes are never renamed or
