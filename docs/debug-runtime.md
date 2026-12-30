@@ -344,7 +344,7 @@ whose lists all have one shape:
 Nodes come depth-first, the 3D scene before the sprite layers; `path` is the child
 indices from the root. Without `kind` they are what draws: shapes, `model`, `terrain`
 and `instanced` (with `instances`, its copies, and as `name` the first thing it copies). `name`
-is a model's file or label, or a text's first 80 characters. What is inside an
+is a model's file or label, or a text; over 200 characters it is cut, with `…`. What is inside an
 `instanced` or `resident` node or a render target is not listed or counted. The render loop hands over a pointer; the
 walk runs on the connection's thread.
 
@@ -360,9 +360,10 @@ walk runs on the connection's thread.
 the order they ran, `draw` last. `fields=result` adds each one's
 `result` as structure, and `fields=bindings` its `bindings`, a list of the same shape
 and limit: `{name, file, start, site, count, preview}`. Each of the two is held to
-64 KiB, so a large one never costs the page its calls: a larger `result` is
-`{"$truncated": why}` and `bindings` says `truncated`, as it does when the recorder
-itself stopped early. An `entry` that did not run, or does not exist, matches
+64 KiB, and a page's detail to 256 KiB of its own, so it never costs the page its
+calls: a `result` without room is `{"$truncated": why}` and `bindings` says
+`truncated`, as it does when the recorder itself stopped early. `provenance` is cut
+at 200 characters, with `…`. An `entry` that did not run, or does not exist, matches
 nothing.
 
 ### `POST /input`

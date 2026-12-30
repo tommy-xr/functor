@@ -1379,10 +1379,15 @@ export type TraceInvocationSummary = { entry: string,
 /**
  * Which of the frame's `count` calls of `entry` this is, from 0.
  */
-index: number, count: number, provenance: string, result_preview: string, 
+index: number, count: number, 
+/**
+ * What caused the call: its first 200 characters, then `…`.
+ */
+provenance: string, result_preview: string, 
 /**
  * The returned value as structure, with `fields=result`; `{"$truncated":
- * why}` in place of one over 64 KiB, or past the whole trace's budget.
+ * why}` in place of one over 64 KiB, or past the page's 256 KiB of detail
+ * or the whole trace's budget.
  */
 result?: JsonValue, 
 /**

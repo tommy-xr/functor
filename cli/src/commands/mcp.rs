@@ -5413,6 +5413,7 @@ fn summary_query(
     lists: &[(&str, &Option<Vec<String>>)],
     limit: Option<u32>,
 ) -> Option<String> {
+    let asked = summary || limit.is_some() || lists.iter().any(|(_, names)| names.is_some());
     let mut query = "summary=1".to_string();
     for (key, names) in lists {
         if let Some(names) = names.as_ref().filter(|names| !names.is_empty()) {
@@ -5422,7 +5423,7 @@ fn summary_query(
     if let Some(limit) = limit {
         query += &format!("&limit={limit}");
     }
-    (summary || query != "summary=1").then_some(query)
+    asked.then_some(query)
 }
 
 /// A submitted-code call's options object, which may hold only `keys`; `{}`
@@ -8341,6 +8342,8 @@ mod tests {
     #[test]
     fn summary_options_are_optional_and_named() {
         assert_eq!(SceneSummaryOptions::default().query(false), None, "the whole scene stays the default");
+        let none = SceneSummaryOptions { kinds: Some(vec![]), limit: None };
+        assert_eq!(none.query(false).as_deref(), Some("summary=1"), "an empty option still asks for a summary");
         assert_eq!(SceneSummaryOptions::default().query(true).as_deref(), Some("summary=1"));
         let trace = TraceSummaryOptions { entries: Some(vec!["a&b".into()]), fields: Some(vec![]), limit: None };
         assert_eq!(trace.query(false).as_deref(), Some("summary=1&entry=a%26b"), "encoded; an empty list is none");

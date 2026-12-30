@@ -20,7 +20,7 @@ use functor_lang::project::SourceMap;
 use functor_lang::value::Value;
 use functor_lang::{Session, Span};
 
-use crate::bounded_read::{bounded_field, Page, PageBuilder, ReadQuery};
+use crate::bounded_read::{bounded_text, DetailBudget, Page, PageBuilder, ReadQuery};
 use crate::functor_lang_prelude::FunctorHost;
 use crate::functor_lang_producer::{JournalEntry, Provenance};
 
@@ -446,10 +446,12 @@ pub struct TraceInvocationSummary {
     /// Which of the frame's `count` calls of `entry` this is, from 0.
     pub index: u64,
     pub count: u64,
+    /// What caused the call: its first 200 characters, then `…`.
     pub provenance: String,
     pub result_preview: String,
     /// The returned value as structure, with `fields=result`; `{"$truncated":
-    /// why}` in place of one over 64 KiB, or past the whole trace's budget.
+    /// why}` in place of one over 64 KiB, or past the page's 256 KiB of detail
+    /// or the whole trace's budget.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub result: Option<serde_json::Value>,
@@ -483,20 +485,36 @@ pub fn summarize_trace(doc: &str, query: &str) -> Result<TraceSummary, String> {
     let doc: serde_json::Value = serde_json::from_str(doc).map_err(|error| format!("trace: {error}"))?;
     let text = |value: &serde_json::Value| value.as_str().unwrap_or_default().to_string();
     let number = |value: &serde_json::Value| value.as_u64().unwrap_or_default();
+    let calls: Vec<_> = doc["invocations"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|call| {
+            entries.as_ref().is_none_or(|entries| entries.contains(&call["entry"].as_str().unwrap_or_default()))
+        })
+        .collect();
     let mut invocations = PageBuilder::new(limit);
-    for call in doc["invocations"].as_array().into_iter().flatten() {
-        if entries.as_ref().is_some_and(|entries| !entries.contains(&call["entry"].as_str().unwrap_or_default())) {
-            continue;
-        }
+    for call in &calls {
         invocations.push_with(|| TraceInvocationSummary {
             entry: text(&call["entry"]),
             index: number(&call["index"]),
             count: number(&call["count"]),
-            provenance: text(&call["provenance"]),
+            // It holds the whole message, such as an HTTP body.
+            provenance: bounded_text(call["provenance"].as_str().unwrap_or_default()),
             result_preview: text(&call["result_preview"]),
-            result: fields.contains(&"result").then(|| bounded_field(call["result_json"].clone())),
-            bindings: fields.contains(&"bindings").then(|| {
-                let mut bindings = PageBuilder::nested(limit);
+            result: None,
+            bindings: None,
+        });
+    }
+    let mut invocations = invocations.finish();
+    let mut detail = DetailBudget::new();
+    // The page is the first of `calls`, so they line up.
+    for (item, call) in invocations.items.iter_mut().zip(&calls) {
+        if fields.contains(&"result") {
+            item.result = Some(detail.field(call["result_json"].clone()));
+        }
+        if fields.contains(&"bindings") {
+            let mut bindings = detail.page(limit, |bindings| {
                 for binding in call["bindings"].as_array().into_iter().flatten() {
                     bindings.push_with(|| TraceBindingSummary {
                         name: text(&binding["name"]),
@@ -507,17 +525,16 @@ pub fn summarize_trace(doc: &str, query: &str) -> Result<TraceSummary, String> {
                         preview: text(&binding["preview"]),
                     });
                 }
-                let mut bindings = bindings.finish();
-                bindings.truncated |= call["truncated"] == true;
-                bindings
-            }),
-        });
+            });
+            bindings.truncated |= call["truncated"] == true;
+            item.bindings = Some(bindings);
+        }
     }
     Ok(TraceSummary {
         paused: doc["paused"] == true,
         frame: doc["frame"].as_u64(),
         tts: doc["tts"].as_f64(),
-        invocations: invocations.finish(),
+        invocations,
     })
 }
 
@@ -596,6 +613,17 @@ mod tests {
         let bindings = |call: usize| calls.items[call].bindings.as_ref().unwrap();
         assert_eq!((bindings(0).total, bindings(0).truncated), (1000, true));
         assert_eq!((bindings(1).total, bindings(1).truncated), (5, true), "the recorder's own cap shows");
+
+        // Nor do a huge message, or many results that each fit.
+        for call in huge["invocations"].as_array_mut().unwrap() {
+            call["provenance"] = "z".repeat(300 * 1024).into();
+            call["result_json"] = "x".repeat(60 * 1024).into();
+        }
+        let calls = summarize_trace(&huge.to_string(), "summary=1&fields=result").unwrap().invocations;
+        assert_eq!((calls.items.len(), calls.truncated), (5, false));
+        assert!(calls.items[0].provenance.ends_with("z…"));
+        assert!(calls.items[3].result.as_ref().unwrap().is_string());
+        assert_eq!(calls.items[4].result, Some(serde_json::json!({ "$truncated": "page detail budget" })));
 
         assert!(summarize_trace(&doc, "summary=1&fields=values").unwrap_err().contains("result, bindings"));
         let running = summarize_trace(r#"{"paused":false,"sources":[],"invocations":[]}"#, "summary=1").unwrap();

@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use cgmath::{Matrix4, SquareMatrix};
 use serde::Serialize;
 
-use crate::bounded_read::{Page, PageBuilder, ReadQuery};
+use crate::bounded_read::{bounded_text, Page, PageBuilder, ReadQuery};
 use crate::debug_protocol::MirrorSnapshot;
 use crate::scene3d::{ModelHandle, Scene3D, SceneObject, Shape};
 use crate::source_pick::children;
@@ -55,7 +55,6 @@ const DRAWN: [&str; 13] = [
     "terrain", "instanced",
 ];
 const WRAPPERS: [&str; 7] = ["material", "group", "opacity", "cells", "cast_shadows", "resident", "facing"];
-const MAX_NAME_CHARS: usize = 80;
 
 /// Each name is in [`DRAWN`] or [`WRAPPERS`].
 fn kind(obj: &SceneObject) -> &'static str {
@@ -88,7 +87,7 @@ fn name(obj: &SceneObject) -> Option<String> {
         }
         _ => return None,
     };
-    Some(name.chars().take(MAX_NAME_CHARS).collect())
+    Some(bounded_text(name))
 }
 
 /// The first thing `obj` draws, wrappers looked through.
