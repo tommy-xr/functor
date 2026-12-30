@@ -358,7 +358,9 @@ a teaching error. Rays and contacts report the body's tag.
 `Scene.heightmap(grid) |> Scene.scaleXYZ(w, h, d)`: both build their mesh from
 one index and sample function, so a ball rests on what is drawn. It is a
 `Physics.trimesh` underneath, so the section above applies: fixed or kinematic,
-one-sided, built once per value, reused by rewinds and re-declarations.
+one-sided, built once per value, reused by rewinds and re-declarations. Being
+one-sided, ground that rises past a body's centre (an edit to the heights, say)
+leaves the body below it, falling: lift the body too, with `Physics.reset`.
 
 `Physics.heightfield` is the other source of heights: an image, through a
 `Terrain.t`, streamed and drawn with levels of detail. A grid the game computes

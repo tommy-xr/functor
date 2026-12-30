@@ -148,8 +148,9 @@ let trimesh : (triangles) => shape
 /// It is a `Physics.trimesh` in every other way: `Physics.fixed` or
 /// `Physics.kinematic` only, solid from above and open from below, and built
 /// once per value, so keep it in a top-level `let` and re-declare that. Each
-/// call copies the grid and builds its collision structure, so heights that
-/// change every frame cost that every frame. A ray's `triangle` counts two per
+/// call copies the grid, and changed heights build a new collision structure.
+/// Ground that rises past a body's centre leaves the body below it, falling:
+/// lift the body too, with `Physics.reset`. A ray's `triangle` counts two per
 /// cell, along each row. Give small, fast bodies `Physics.continuous`.
 ///
 /// ```functor

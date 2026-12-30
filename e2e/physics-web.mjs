@@ -95,6 +95,11 @@ try {
   for (const { seen, now } of [here, there]) {
     // Lying on the floor on its head: half its 0.2 m thickness up, or a little more.
     expect(now[1].tag === "hammer" && now[1].at.y > 0.05 && now[1].at.y < 0.3, "the hammer lies on the floor");
+    const [dish, { x, y, z }] = [now[2].at, now[2].velocity];
+    expect(
+      now[2].tag === "marble" && near([dish.x, dish.y, dish.z, x, y, z], [0, 0.2, -6, 0, 0, 0], () => 10),
+      "the marble rests at the bottom of its dish",
+    );
     const brick = Object.fromEntries(seen.filter(({ tag }) => tag === "brick").map((s) => [s.step, s]));
     expect(brick[RESET].at.x < 2 && brick[RESET].velocity.x > 2.9, "the brick flies until its reset");
     expect([31, 32, 33, 60].every((n) => fallen(brick[n])), "and from then on only falls from its tee");

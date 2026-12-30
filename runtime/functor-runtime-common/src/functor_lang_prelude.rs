@@ -6978,31 +6978,28 @@ fn height_grid(rows: &Value, what: &str, usage: &str) -> Result<HeightGrid, Stri
     let Value::List(rows) = rows else {
         return Err(format!("usage: {usage}"));
     };
-    let mut cols = 0;
-    let mut heights = Vec::new();
+    // Every length first, so nothing is reserved for a grid that isn't one.
+    let mut grid: Vec<&[Value]> = Vec::with_capacity(rows.len());
     for (r, row) in rows.iter().enumerate() {
         let Value::List(row) = row else {
             return Err(format!("{what} rows must be lists of numbers, got {}", row.kind_name()));
         };
-        if r == 0 {
-            cols = row.len();
-            heights.reserve(rows.len() * cols);
-        } else if row.len() != cols {
+        let cols = grid.first().map_or(row.len(), |first| first.len());
+        if row.len() != cols {
             return Err(format!(
                 "{what} rows must all have the same length: row 0 has {cols} heights, row {r} has {}",
                 row.len()
             ));
         }
-        for h in row.iter() {
-            match h {
-                Value::Number(n) if (*n as f32).is_finite() => heights.push(*n as f32),
-                Value::Number(n) => return Err(format!("expected a finite number, got {n}")),
-                other => return Err(format!("expected a number, got {}", other.kind_name())),
-            }
-        }
+        grid.push(row);
     }
+    let cols = grid.first().map_or(0, |first| first.len());
     if rows.len() < 2 || cols < 2 {
         return Err(format!("usage: {usage}"));
+    }
+    let mut heights = Vec::with_capacity(rows.len() * cols);
+    for h in grid.into_iter().flatten() {
+        heights.push(num(h, Span::new(0, 0)).map_err(|e| e.message)? as f32);
     }
     Ok(HeightGrid { rows: rows.len(), cols, heights })
 }
@@ -14225,6 +14222,8 @@ triangles: Bytes.fromU32le([0.0, 1.0, 2.0]) })"
                 "Physics.heightmap rows must all have the same length: row 0 has 2 heights, row 1 has 1",
             ),
             ("Physics.heightmap(1.0, 1.0, 1.0, [[0.0, 1.0], [0.0, 0.0 / 0.0]])", "expected a finite number"),
+            // A face too steep for f32 would leave a hole.
+            ("Physics.heightmap(1.0, 1.0, 1.0, [[0.0, 0.0, 1e20], [0.0, 0.0, 1e20]])", "cell (0, 1)"),
             ("Physics.dynamic(Physics.tag(\"a\"), Physics.heightmap(1.0, 1.0, 1.0, [[0.0, 1.0], [0.0, 1.0]]))", "can't be dynamic"),
         ] {
             let error = fail_message(&format!("let main = () => {call}"));
