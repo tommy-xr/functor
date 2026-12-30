@@ -102,8 +102,7 @@ fn escape_css(css: &str, out: &mut String) {
 }
 
 impl HtmlNode {
-    /// Serialize the tree to an HTML string — the shared wire format for both
-    /// shells. Handler slots become `data-fn-click` / `data-fn-input`
+    /// Serialize the tree to an HTML string, for the web. Handler slots become `data-fn-click` / `data-fn-input`
     /// attributes so events can be routed back by walking the bubble chain.
     pub fn to_html(&self) -> String {
         let mut out = String::new();

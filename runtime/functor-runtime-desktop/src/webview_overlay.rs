@@ -653,7 +653,7 @@ impl WorkerState {
                 // latch) after the first character. Remember the focused
                 // element's handler slot — the stable identity across
                 // rebuilds — and re-focus the matching node below.
-                let focused_slot = self.doc.as_ref().and_then(focused_input_slot);
+                let focused = self.doc.as_ref().and_then(focused_input);
                 let viewport =
                     Viewport::new(self.view_w, self.view_h, scale, ColorScheme::Dark);
                 let mut doc = HtmlDocument::from_html(
@@ -693,8 +693,12 @@ impl WorkerState {
                 // its `data-fn-input` slot), caret at the end — the
                 // documented controlled-input semantics ("an update that
                 // transforms the text resets the cursor to the end"). A
-                // vanished slot (the input left the tree) just drops focus.
-                if let Some(id) = focused_slot.and_then(|slot| find_input_by_slot(&doc, slot)) {
+                // vanished slot (the input left the tree) or a disabled input
+                // just drops focus.
+                let refocus = focused
+                    .and_then(|(slot, nth)| inputs_with_slot(&doc, slot).get(nth).copied())
+                    .filter(|&id| !is_disabled(&doc, id));
+                if let Some(id) = refocus {
                     doc.set_focus_to(id);
                     let mut sink = EventCollector { events: Vec::new() };
                     let mut driver = EventDriver::new(&mut doc as &mut dyn Document, &mut sink);
@@ -983,18 +987,19 @@ fn focused_editable(doc: &BaseDocument) -> bool {
         .is_some_and(|el| el.text_input_data().is_some())
 }
 
-/// The `data-fn-input` slot of the focused element — the stable identity
-/// used to restore focus across document rebuilds. Walks up the parent
+/// The `data-fn-input` slot of the focused element, and which of the inputs
+/// sharing that slot it is — the stable identity used to restore focus across
+/// document rebuilds. Walks up the parent
 /// chain defensively: blitz focuses the pointer hit-test's node, which can
 /// be a descendant of the slot-stamped `<input>` rather than the element
 /// itself.
-fn focused_input_slot(doc: &BaseDocument) -> Option<u32> {
+fn focused_input(doc: &BaseDocument) -> Option<(u32, usize)> {
     let input = LocalName::from("data-fn-input");
     let mut current = doc.get_focussed_node_id();
     while let Some(id) = current {
         let node = doc.get_node(id)?;
         if let Some(slot) = node.attr(input.clone()).and_then(|v| v.parse::<u32>().ok()) {
-            return Some(slot);
+            return Some((slot, inputs_with_slot(doc, slot).iter().position(|&input| input == id)?));
         }
         current = node.parent;
     }
@@ -1007,21 +1012,22 @@ fn is_disabled(doc: &BaseDocument, node_id: usize) -> bool {
     })
 }
 
-/// Find the element carrying `data-fn-input="slot"` — the re-focus target
-/// after a rebuild ([`focused_input_slot`]'s inverse) — unless it is disabled.
-fn find_input_by_slot(doc: &BaseDocument, slot: u32) -> Option<usize> {
+/// The elements carrying `data-fn-input="slot"`, in document order: more than
+/// one when they share an `Attr.onInput` value.
+fn inputs_with_slot(doc: &BaseDocument, slot: u32) -> Vec<usize> {
     let input = LocalName::from("data-fn-input");
+    let mut found = Vec::new();
     let mut stack = vec![doc.root_node().id];
     while let Some(id) = stack.pop() {
         let Some(node) = doc.get_node(id) else {
             continue;
         };
         if node.attr(input.clone()).and_then(|v| v.parse::<u32>().ok()) == Some(slot) {
-            return (!is_disabled(doc, id)).then_some(id);
+            found.push(id);
         }
-        stack.extend(node.children.iter().copied());
+        stack.extend(node.children.iter().rev().copied());
     }
-    None
+    found
 }
 
 /// Whether `node_id` or any ancestor carries a webview handler attribute —
@@ -1280,6 +1286,26 @@ mod tests {
             vec![vec![], vec![], vec![], vec![5], vec![], vec![]],
             vec![(false, vec![]), (false, vec![])],
         ));
+    }
+
+    /// Two inputs with one `Attr.onInput` value: focus stays on the one it was
+    /// on, or goes when that one is disabled.
+    #[test]
+    fn focus_stays_with_its_own_input_when_two_share_a_slot() {
+        let page = |off: [&str; 2]| {
+            let [a, b] = off.map(|off| format!("<input value=\"\" data-fn-input=\"0\" {off}>"));
+            format!("<style>html,body{{margin:0}}input{{display:block;width:200px;height:30px;padding:0;border:0}}</style>{a}{b}")
+        };
+        for (y, on, off) in [(15.0, ["", "disabled"], ["disabled", ""]), (45.0, ["disabled", ""], ["", "disabled"])] {
+            let mut state = WorkerState::new();
+            let show = |state: &mut WorkerState, html: String| {
+                state.run_cycle(vec![input(Some(&html), PointerState::default(), vec![])]).unwrap().wants_keyboard
+            };
+            show(&mut state, page(["", ""]));
+            state.run_cycle([true, false].map(|down| input(None, hover(50.0, y, down), vec![])).into());
+            assert!(show(&mut state, page(on)), "the other one is disabled");
+            assert!(!show(&mut state, page(off)), "its own is disabled");
+        }
     }
 
     #[test]
