@@ -782,6 +782,16 @@ pub trait GameProducer {
     /// text overlay drawn on top of the frame.
     fn ui(&self) -> crate::ui::View;
 
+    /// Whether each slot of [`GameProducer::ui`] takes its event, and of
+    /// [`GameProducer::webview`]: one past the end does not, as every slot of a
+    /// producer that drops them.
+    fn open_ui_slots(&self) -> Vec<bool> {
+        Vec::new()
+    }
+    fn open_webview_slots(&self) -> Vec<bool> {
+        Vec::new()
+    }
+
     /// The game's HTML/CSS webview tree (`webview model`), or `None` when the
     /// game defines no `webview`. The shell renders it above the frame: blitz
     /// composited as a GL texture natively, a real DOM overlay on wasm.

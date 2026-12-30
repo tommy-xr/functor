@@ -2051,7 +2051,7 @@ pub enum DebugRequest {
     Mirror(Sender<Option<MirrorSnapshot>>),
     Trace(Sender<String>),
     /// `GET /ui`: the last drawn `ui` and `webview`.
-    Ui(Sender<(crate::ui::View, Option<crate::webview::HtmlNode>)>),
+    Ui(Sender<crate::ui_controls::UiTrees>),
     /// `GET /frames`: the newest `last` frames (all when `None`).
     Frames(Option<usize>, Sender<crate::frame_telemetry::FramesReport>),
     Spikes(Sender<crate::frame_telemetry::SpikesReport>),

@@ -7237,6 +7237,11 @@ fn disable_ui_handler(slot: u32) {
     })
 }
 
+/// Whether each of `handlers` takes its event.
+pub fn open_slots(handlers: &[UiHandler]) -> Vec<bool> {
+    handlers.iter().map(|handler| !matches!(handler, UiHandler::Disabled)).collect()
+}
+
 /// Drain the handlers the just-finished `ui(model)` evaluation registered.
 /// Call it after EVERY evaluation — including a failed one, whose partial
 /// table must not leak into the next frame's slots.

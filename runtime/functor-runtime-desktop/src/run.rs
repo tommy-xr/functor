@@ -1691,7 +1691,7 @@ fn service_debug_request(
             }));
         }
         debug_server::DebugRequest::Ui(resp) => sim.post(move |g| {
-            let _ = resp.send((g.ui(), g.webview()));
+            let _ = resp.send(functor_runtime_common::ui_controls::UiTrees::of(g));
         }),
         debug_server::DebugRequest::Trace(resp) => {
             // The paused-inspector trace (visual-debugger PR2). Paused-ness is a

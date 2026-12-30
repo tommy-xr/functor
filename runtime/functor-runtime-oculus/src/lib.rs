@@ -1339,7 +1339,7 @@ fn service_debug_request(
             }));
         }
         DebugRequest::Ui(response) => sim.post(move |g| {
-            let _ = response.send((g.ui(), g.webview()));
+            let _ = response.send(functor_runtime_common::ui_controls::UiTrees::of(g));
         }),
         DebugRequest::Trace(response) => {
             let paused = clock.is_paused();

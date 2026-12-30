@@ -1597,6 +1597,14 @@ impl GameProducer for FunctorLangEmbeddedGame {
         self.last_frame.clone()
     }
 
+    fn open_ui_slots(&self) -> Vec<bool> {
+        crate::functor_lang_prelude::open_slots(&self.ui_handlers)
+    }
+
+    fn open_webview_slots(&self) -> Vec<bool> {
+        crate::functor_lang_prelude::open_slots(&self.webview_handlers)
+    }
+
     fn ui(&self) -> View {
         match &self.loading {
             Some(Loading { screen: Some(screen), .. }) => screen.ui(),
@@ -1827,6 +1835,58 @@ let draw = (model, tts, alpha) =>
       Vec3.make(0.0, 0.0, 0.0)),
     Scene.cube())
 "#;
+
+    /// `GET /ui`: each enabled control takes the event it names, and each
+    /// disabled one refuses it, however the view was put together.
+    #[test]
+    fn the_controls_listed_are_the_ones_that_work() {
+        use crate::ui::{UiEvent, UiEventKind};
+        use crate::ui_controls::{list, UiQuery, UiTrees};
+        const GAME: &str = r#"
+type Msg = | Add | Buy | Speed(v: float) | Name(s: string) | Page
+let init = { adds: 0.0, buys: 0.0, speed: 0.0, name: "", pages: 0.0 }
+let tick = (m, dt, tts) => m
+let update = (m, msg) =>
+  match msg with
+  | Add => { m with adds: m.adds + 1.0 }
+  | Buy => { m with buys: m.buys + 1.0 }
+  | Speed(v) => { m with speed: v }
+  | Name(s) => { m with name: s }
+  | Page => { m with pages: m.pages + 1.0 }
+let ui = (m) =>
+  let add = Ui.button("add", Add) in
+  let buy = Ui.button("buy", Buy) in
+  Ui.column([add, buy, Ui.disabled(true, buy), Ui.slider(0.0, 5.0, m.speed, Speed), Ui.textInput(m.name, Name)])
+let webview = (m) => Html.button([Attr.onClick(Page)], [Html.text("page")])
+let draw = (m, tts) =>
+  Frame.create(Camera3D.lookAt(Vec3.make(0.0, 0.0, -5.0), Vec3.make(0.0, 0.0, 0.0)), Scene.cube())
+"#;
+        let mut game = embedded(GAME);
+        let time = frame_time(0.0, 0.1);
+        game.tick(time.clone());
+        game.render(time.clone());
+        let controls = list(&UiTrees::of(&game), UiQuery::parse("").unwrap()).controls.items;
+        let enabled: Vec<_> = controls.iter().map(|control| (control.slot, control.enabled)).collect();
+        // `buy` is shown twice, and disabling one disables the slot they share.
+        assert_eq!(enabled, [(0, true), (1, false), (1, false), (2, true), (3, true), (0, true)]);
+        for control in controls {
+            let kind = match control.kind {
+                "slider" => UiEventKind::SliderChanged(4.0),
+                "text_input" => UiEventKind::TextChanged("kit".into()),
+                _ => UiEventKind::Clicked,
+            };
+            let event = UiEvent { slot: control.slot, kind };
+            match control.event {
+                "ui_event" => game.ui_event(event),
+                _ => game.webview_event(event),
+            }
+        }
+        game.tick(time);
+        assert_eq!(
+            game.state_json(),
+            serde_json::json!({ "adds": 1.0, "buys": 0.0, "speed": 4.0, "name": "kit", "pages": 1.0 })
+        );
+    }
 
     /// The headset's `POST /pick`: the model, time and alpha of the last frame
     /// drawn, not `init`'s, and a hand's aim from the sample. The running game

@@ -244,6 +244,19 @@ test("summaries ask for the projection given", async () => {
   ]);
 });
 
+test("a control ui() lists is one input() takes", async () => {
+  const button = { event: "webview_event", slot: 3, kind: "button", enabled: true };
+  const sent: unknown[] = [];
+  const http = {
+    getJson: async () => ({ controls: { total: 1, truncated: false, items: [button] } }),
+    postText: async (_path: string, body: unknown) => sent.push(body),
+  };
+  const client = new FunctorClient(http as unknown as HttpClient);
+  const { event, slot } = (await client.ui()).controls.items[0]!;
+  await client.input({ type: event, slot, kind: "Clicked" });
+  assert.deepEqual(sent, [{ type: "webview_event", slot: 3, kind: "Clicked" }]);
+});
+
 test("isKeyDown maps bare digit input to serialized Num key names", async () => {
   const client = new FunctorClient({
     getJson: async () => ({ input: { held_keys: ["Num1"] } }),

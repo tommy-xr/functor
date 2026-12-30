@@ -1439,27 +1439,27 @@ export type UiControl = {
  * `ui_event`, or `webview_event` for one in the `webview`, whose slots are
  * its own.
  */
-event: string, slot: number, 
+event: "ui_event" | "webview_event", slot: number, 
 /**
  * `button`, `slider` or `text_input`: it takes `Clicked`, `SliderChanged`
  * or `TextChanged`. In a `webview`, whatever has `Attr.onClick` is a
  * `button`, and `Attr.onInput` a `text_input`.
  */
-kind: string, 
+kind: "button" | "slider" | "text_input", 
 /**
- * A button's text. In a `webview`, the element's `aria-label`, text,
- * `title` or `placeholder`, whichever comes first. At most 200 characters,
- * then `…`; so is `text`.
+ * A button's text. In a `webview`, the element's `aria-label`, text (a
+ * button's), `title` or `placeholder`, whichever comes first. At most 200
+ * characters, then `…`; so is `text`.
  */
 label?: string, 
 /**
- * `false` under `Ui.disabled`, which refuses its event. In a `webview`, for
- * an element with the `disabled` attribute, though an injected event still
- * arrives.
+ * `false` when its event would be refused, as under `Ui.disabled`. In a
+ * `webview`, also in a form element with the `disabled` attribute, which
+ * the runtime itself does not enforce.
  */
 enabled: boolean, 
 /**
- * What a `text_input` holds.
+ * What a `text_input` holds; absent when its element doesn't say.
  */
 text?: string, 
 /**

@@ -2091,6 +2091,14 @@ impl Game for FunctorLangGame {
         self.sim_wait_ns += wait_ns;
     }
 
+    fn open_ui_slots(&self) -> Vec<bool> {
+        functor_runtime_common::functor_lang_prelude::open_slots(&self.ui_handlers)
+    }
+
+    fn open_webview_slots(&self) -> Vec<bool> {
+        functor_runtime_common::functor_lang_prelude::open_slots(&self.webview_handlers)
+    }
+
     fn ui(&self) -> View {
         match &self.boot {
             Some(boot) => boot.screen.ui(),

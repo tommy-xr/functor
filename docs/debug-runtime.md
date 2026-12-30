@@ -371,8 +371,8 @@ nothing.
 
 ### `GET /ui` (protocol v72)
 
-What a player could press, without pixels: the controls of the last drawn `ui` tree,
-then those of the `webview`. A [bounded read](#bounded-reads-protocol-v71), with
+The controls a game offers, without pixels: those of the last drawn `ui` tree, then
+those of the `webview`. A [bounded read](#bounded-reads-protocol-v71), with
 `?limit=` and `?kind=button,slider,text_input`.
 
 ```jsonc
@@ -387,12 +387,15 @@ then those of the `webview`. A [bounded read](#bounded-reads-protocol-v71), with
 `{"TextChanged": s}`. Slots are numbered anew each frame, so read them again after the UI
 changes.
 
-- `enabled` is `false` under `Ui.disabled`, which refuses the event.
+- `enabled` is `false` when the event would be refused, as under `Ui.disabled`.
 - A slider has no `label`: the game writes one beside it, as text.
 - In a `webview`, an element with `Attr.onClick` is a `button` and one with
-  `Attr.onInput` a `text_input`. `label` is its `aria-label`, text, `title` or
-  `placeholder`. `enabled` is `false` with the `disabled` attribute, though
-  an injected event still arrives.
+  `Attr.onInput` a `text_input`. `label` is its `aria-label`, text (a
+  button's), `title` or `placeholder`. `enabled` is also `false` in a form element with
+  the `disabled` attribute, but only a browser enforces that: an injected event still
+  arrives, and so does a click on desktop.
+- It lists what the game declares, not what is visible: CSS can hide an element, and a
+  headset draws neither tree, though both take events there.
 - Widgets drawn into a texture (`Frame.withUiTarget`) take no input and are not listed.
 
 ### `POST /input`
