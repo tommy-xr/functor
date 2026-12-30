@@ -38,7 +38,7 @@ use functor_runtime_common::jobs::JobProgram;
 use functor_runtime_common::data_watch::{self, DataWatch};
 use functor_runtime_common::events::{self, RuntimeEvent};
 use functor_runtime_common::functor_lang_prelude::{
-    audio_scene_of, frame_value, html_node_value, take_ui_handlers, view_value, EffectRunner,
+    audio_scene_of, frame_value, html_node_value, take_ui_handlers, take_webview_handlers, view_value, EffectRunner,
     EffectTree, FunctorHost, NetEventKind, RealEffects, UiHandler,
 };
 use functor_runtime_common::functor_lang_producer::{
@@ -2026,8 +2026,8 @@ impl Game for FunctorLangGame {
             ) {
                 Ok(value) => match html_node_value(&value) {
                     Some(node) => {
+                        self.webview_handlers = take_webview_handlers(node);
                         self.last_webview = Some(node.clone());
-                        self.webview_handlers = take_ui_handlers();
                     }
                     None => {
                         let _ = take_ui_handlers();

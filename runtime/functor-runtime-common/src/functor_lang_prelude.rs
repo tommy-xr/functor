@@ -7195,7 +7195,8 @@ fn http_response_effect_value(result: &crate::net::HttpResult) -> EffectValue {
 pub enum UiHandler {
     Msg(Value),
     Tagger(Value),
-    /// The widget sits under `Ui.disabled(true, …)`: an event for it is
+    /// The widget sits under `Ui.disabled(true, …)`, or its `webview` element
+    /// is disabled ([`take_webview_handlers`]): an event for it is
     /// refused, whatever its source (a click, `POST /input`, a replay).
     Disabled,
 }
@@ -7249,6 +7250,23 @@ pub fn open_slots(session: &functor_lang::Session, update: &str, handlers: &[UiH
 /// table must not leak into the next frame's slots.
 pub fn take_ui_handlers() -> Vec<UiHandler> {
     UI_HANDLERS.with(|h| std::mem::take(&mut *h.borrow_mut()))
+}
+
+/// [`take_ui_handlers`] for the evaluation that made `webview`. A slot whose
+/// every element is disabled refuses its events, as under `Ui.disabled`. (One
+/// `Attr.onClick` value can be on several elements.)
+pub fn take_webview_handlers(webview: &HtmlNode) -> Vec<UiHandler> {
+    let mut handlers = take_ui_handlers();
+    let (mut enabled, mut disabled) = (Vec::new(), Vec::new());
+    webview.for_each_slot(&mut |slot, is_disabled| {
+        if is_disabled { &mut disabled } else { &mut enabled }.push(slot)
+    });
+    for slot in disabled.into_iter().filter(|slot| !enabled.contains(slot)) {
+        if let Some(handler) = handlers.get_mut(slot as usize) {
+            *handler = UiHandler::Disabled;
+        }
+    }
+    handlers
 }
 
 /// Drop whatever handlers the just-finished `draw` evaluation registered

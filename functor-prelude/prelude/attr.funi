@@ -19,6 +19,10 @@ let id : (string) => t
 /// dashes. Executable, navigating, document-embedding, and runtime-reserved
 /// names (`on*`, `href`, `action`, `formaction`, `srcdoc`, and `data-fn-*`) are
 /// refused.
+///
+/// `Attr.attr("disabled", "")` works as in a browser: a button, input, select or
+/// textarea with it, or in a `fieldset` with it, takes no clicks, focus or
+/// edits, nor does anything inside one. An injected event is refused too.
 let attr : (string, string) => t
 /// Set the controlled value of an `Html.input`.
 let value : (string) => t

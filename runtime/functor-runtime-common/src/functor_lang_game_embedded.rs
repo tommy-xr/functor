@@ -26,7 +26,7 @@ use functor_lang::project::SourceMap;
 use functor_lang::{Session, Value};
 
 use crate::functor_lang_prelude::{
-    audio_scene_of, frame_value, html_node_value, now_ms, take_ui_handlers, view_value,
+    audio_scene_of, frame_value, html_node_value, now_ms, take_ui_handlers, take_webview_handlers, view_value,
     EffectRunner, EffectTree, FunctorHost, NetEventKind, RealEffects, UiHandler,
 };
 use crate::functor_lang_producer::{
@@ -1552,8 +1552,8 @@ impl GameProducer for FunctorLangEmbeddedGame {
             ) {
                 Ok(value) => match html_node_value(&value) {
                     Some(node) => {
+                        self.webview_handlers = take_webview_handlers(node);
                         self.last_webview = Some(node.clone());
-                        self.webview_handlers = take_ui_handlers();
                     }
                     None => {
                         let _ = take_ui_handlers();
@@ -1893,6 +1893,62 @@ let draw = (m, tts) =>
         deaf.render(frame_time(0.0, 0.1));
         let controls = list(&UiTrees::of(&deaf), UiQuery::parse("").unwrap()).controls.items;
         assert!(controls.len() == 7 && controls.iter().all(|control| !control.enabled), "nothing receives them");
+    }
+
+    /// A disabled control in the webview refuses its event, and `GET /ui` says
+    /// so. A slot also shown on an enabled control still works from there.
+    #[test]
+    fn a_disabled_webview_control_refuses_its_event() {
+        use crate::ui::{UiEvent, UiEventKind};
+        use crate::ui_controls::{list, UiQuery, UiTrees};
+        const GAME: &str = r#"
+type Msg = | Hit(name: string) | Typed(text: string)
+let init = { hits: [], locked: true }
+let tick = (m, dt, tts) => m
+let update = (m, msg) =>
+  match msg with
+  | Hit("unlock") => { m with locked: false }
+  | Hit(name) => { m with hits: List.append([name], m.hits) }
+  | Typed(text) => { m with hits: List.append([text], m.hits) }
+let webview = (m) =>
+  let off = if m.locked then [Attr.attr("disabled", "")] else [] in
+  let shared = Attr.onClick(Hit("shared")) in
+  Html.div([Attr.onClick(Hit("page"))], [
+    Html.button(List.append(off, [Attr.onClick(Hit("buy"))]), [
+      Html.span([Attr.onClick(Hit("inside"))], [Html.text("Buy")])]),
+    Html.input(List.append(off, [Attr.onInput(Typed)])),
+    Html.element("fieldset", off, [
+      Html.element("legend", [], [Html.button([Attr.onClick(Hit("legend"))], [])]),
+      Html.button([Attr.onClick(Hit("fenced"))], []),
+      Html.div([Attr.onClick(Hit("div"))], []),
+      Html.button([shared], [])]),
+    Html.button([shared], []),
+    Html.button([Attr.onClick(Hit("unlock"))], [Html.text("unlock")])])
+let draw = (m, tts) =>
+  Frame.create(Camera3D.lookAt(Vec3.make(0.0, 0.0, -5.0), Vec3.make(0.0, 0.0, 0.0)), Scene.cube())
+"#;
+        let mut game = embedded(GAME);
+        let time = frame_time(0.0, 0.1);
+        // Use every control listed, `unlock` last.
+        let mut use_all = |game: &mut FunctorLangEmbeddedGame| {
+            game.render(time.clone());
+            let controls = list(&UiTrees::of(game), UiQuery::parse("").unwrap()).controls.items;
+            for control in &controls {
+                let kind = match control.kind {
+                    "text_input" => UiEventKind::TextChanged("typed".into()),
+                    _ => UiEventKind::Clicked,
+                };
+                game.webview_event(UiEvent { slot: control.slot, kind });
+            }
+            controls.iter().map(|control| control.enabled).collect::<Vec<_>>()
+        };
+        // page, buy, inside, typed, legend, fenced, div, shared twice, unlock.
+        let enabled = use_all(&mut game);
+        assert_eq!(enabled, [true, false, false, false, true, false, true, false, true, true]);
+        // `shared` is one slot: its event arrives for both, by the enabled one.
+        assert_eq!(game.state_json()["hits"], serde_json::json!(["page", "legend", "div", "shared", "shared"]));
+        assert!(use_all(&mut game).iter().all(|enabled| *enabled), "unlocked");
+        assert_eq!(game.state_json()["hits"].as_array().unwrap().len(), 5 + 9);
     }
 
     /// The headset's `POST /pick`: the model, time and alpha of the last frame

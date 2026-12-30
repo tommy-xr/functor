@@ -146,12 +146,21 @@ for (const [name, url] of await pages("captured")) {
   await expectModel(page, (m) => m.name === "Ada" && m.keys === keys, `${name}: a Ui.textInput is typed in`);
   await page.locator("#webview input").click();
   await page.keyboard.type("Bob", { delay: 150 });
-  await page.locator("#webview button").click();
+  await page.locator("#webview button", { hasText: "web" }).click();
   await expectModel(
     page,
     (m) => m.title === "Bob" && m.webHits === 1 && m.keys === keys,
     `${name}: the webview's field and button work`
   );
+  // The browser swallows the first click; the second reaches the runtime.
+  const off = page.locator("#webview button", { hasText: "off" });
+  await off.click({ force: true });
+  await off.evaluate((button) => {
+    button.disabled = false;
+    button.click();
+  });
+  await sleep(300);
+  check((await model(page)).webHits === 1, `${name}: a disabled webview button is refused`);
   await shot(page, `${name} desktop`);
 
   {
