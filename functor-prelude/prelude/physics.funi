@@ -483,8 +483,8 @@ type motion = { pose: Camera3D.mappedPose, velocity: Vec3.t, angularVelocity: Ve
 /// step, after reconcile, so no frame, live, replayed or rewound, shows the
 /// body moved but still carrying its old velocity or spin. It also drops the
 /// forces and impulses queued for the body before it; a command queued after
-/// it applies on top. The step then runs as usual, so gravity acts once
-/// before `draw` reads the body.
+/// it applies on top. The step then runs as usual, so by the time `draw` reads
+/// the body, gravity has acted on it.
 ///
 /// Like `Physics.teleport` it leaves the declaration alone: declare the body
 /// as before and it isn't moved back. Dynamic bodies only (others warn; move

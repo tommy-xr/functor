@@ -37,6 +37,14 @@ fn close(a: &[f32], b: &[f32]) -> bool {
     a.iter().zip(b).all(|(a, b)| (a - b).abs() < 1e-5)
 }
 
+/// On the tee, turned as asked, and not moving or spinning.
+fn assert_at_rest(w: &World) {
+    let (at, turned) = w.body_transform("crate").unwrap();
+    assert!(close(&at, &TEE) && close(&turned, &TILTED), "{at:?} {turned:?}");
+    assert_eq!(w.body_velocity("crate"), Some([0.0; 3]));
+    assert_eq!(w.body_angular_velocity("crate"), Some([0.0; 3]));
+}
+
 /// The crate thrown and tumbling, two steps in.
 fn tumbling(body: &Body) -> World {
     let mut w = World::new([0.0; 3]);
@@ -60,10 +68,7 @@ fn a_moving_body_is_at_rest_at_the_pose_after_one_step() {
     assert_eq!(w.body_transform("crate"), before, "nothing applies until a step runs");
     w.step_frame(FIXED_DT);
     for _ in 0..3 {
-        let (at, turned) = w.body_transform("crate").unwrap();
-        assert!(close(&at, &TEE) && close(&turned, &TILTED), "{at:?} {turned:?}");
-        assert_eq!(w.body_velocity("crate"), Some([0.0; 3]));
-        assert_eq!(w.body_angular_velocity("crate"), Some([0.0; 3]));
+        assert_at_rest(&w);
         // The unchanged declaration doesn't take it back.
         w.reconcile(&floating(crate_()));
         w.step_frame(FIXED_DT);
@@ -98,10 +103,7 @@ fn it_wins_over_a_declaration_changed_in_the_same_frame() {
         w.queue_command(reset([0.0; 3], [0.0; 3]));
         w.reconcile(&floating(next));
         w.step_frame(FIXED_DT);
-        let (at, turned) = w.body_transform("crate").unwrap();
-        assert!(close(&at, &TEE) && close(&turned, &TILTED), "{at:?} {turned:?}");
-        assert_eq!(w.body_velocity("crate"), Some([0.0; 3]));
-        assert_eq!(w.body_angular_velocity("crate"), Some([0.0; 3]));
+        assert_at_rest(&w);
     }
 }
 

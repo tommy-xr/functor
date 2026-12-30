@@ -4111,9 +4111,7 @@ up must not be parallel to forward",
         |pose: FunctorLangMappedPose, body: FunctorLangBody| {
             const WHAT: &str = "Physics.atPose";
             rotatable(WHAT, &body)?;
-            let (position, rotation) = pose.0.to_position_rotation().ok_or_else(|| {
-                format!("{WHAT}: forward and up must be non-zero and not parallel")
-            })?;
+            let (position, rotation) = rigid_pose(&pose.0, "Physics.atPose:")?;
             Ok(FunctorLangBody(body.0.at(position).facing(canonical_quaternion(rotation))))
         },
     );
@@ -4216,7 +4214,7 @@ up must not be parallel to forward",
                 ));
             };
             let span = Span::new(0, 0);
-            let vector = |name: &str| record_vec3(fields, name, WHAT);
+            let vector = |name: &str| record_vec3(&volume, name, WHAT);
             let number = |name: &str| {
                 finite_record_number(fields, name, "volume", WHAT, span).map_err(|e| e.message)
             };
@@ -4379,12 +4377,8 @@ filter Physics.SweepFixed, Physics.SweepNotKinematic or Physics.SweepAll",
             .ok_or_else(|| {
                 format!("{WHAT}: the filter must be Physics.SweepFixed, Physics.SweepNotKinematic or Physics.SweepAll")
             })?;
-            let pose = |p: &FunctorLangMappedPose, which: &str| {
-                p.0.to_position_rotation().ok_or_else(|| {
-                    format!("{WHAT}: {which}'s forward and up must be non-zero and not parallel")
-                })
-            };
-            let (from, to) = (pose(&from, "fromPose")?, pose(&to, "toPose")?);
+            let from = rigid_pose(&from.0, "Physics.sweep: fromPose's")?;
+            let to = rigid_pose(&to.0, "Physics.sweep: toPose's")?;
             let hit = physics::with_world(physics::active_world(), |w| w.sweep(&shape.0, from, to, filter)).flatten();
             Ok::<_, String>(crate::input::option_value(hit.map(sweep_hit_value)))
         },
@@ -4456,25 +4450,21 @@ filter Physics.SweepFixed, Physics.SweepNotKinematic or Physics.SweepAll",
         "Physics.reset(tag, { pose, velocity, angularVelocity })",
         |tag: std::rc::Rc<str>, state: Value| {
             const WHAT: &str = "Physics.reset";
-            let Value::Record(fields) = &state else {
+            if !matches!(state, Value::Record(_)) {
                 return Err(format!(
                     "{WHAT}: expected a {{ pose, velocity, angularVelocity }} record, got {}",
                     state.kind_name()
                 ));
-            };
-            let pose = record_field(fields, "pose", WHAT)?;
-            let (position, rotation) = crate::mapped_pose_from_value(pose)
-                .map_err(|e| format!("{WHAT}: {e}"))?
-                .to_position_rotation()
-                .ok_or_else(|| {
-                    format!("{WHAT}: the pose's forward and up must be non-zero and not parallel")
-                })?;
+            }
+            let pose = crate::mapped_pose_from_value(cells::field(&state, "pose", WHAT)?)
+                .map_err(|e| format!("{WHAT}: {e}"))?;
+            let (position, rotation) = rigid_pose(&pose, "Physics.reset:")?;
             Ok(FunctorLangEffect(EffectTree::Physics(physics::PhysicsCommand::Reset {
                 tag: tag.to_string(),
                 position,
                 rotation,
-                velocity: record_vec3(fields, "velocity", WHAT)?,
-                angular_velocity: record_vec3(fields, "angularVelocity", WHAT)?,
+                velocity: record_vec3(&state, "velocity", WHAT)?,
+                angular_velocity: record_vec3(&state, "angularVelocity", WHAT)?,
             })))
         },
     );
@@ -6973,21 +6963,21 @@ Vec3.make(x, y, z)"
     }
 }
 
-/// A record argument's field.
-fn record_field<'a>(fields: &'a [(String, Value)], name: &str, what: &str) -> Result<&'a Value, String> {
-    let field = fields.iter().find(|(f, _)| f == name);
-    field.map(|(_, value)| value).ok_or_else(|| format!("{what}: missing `{name}`"))
+/// A record argument's `Vec3` field, finite as the f32s the world uses.
+fn record_vec3(record: &Value, name: &str, what: &str) -> Result<[f32; 3], String> {
+    let field = cells::field(record, name, what)?;
+    let v = cells::point(field, &format!("{what} {name}"), Span::new(0, 0))?;
+    if v.iter().all(|n| n.is_finite()) {
+        Ok(v)
+    } else {
+        Err(format!("{what}: `{name}` must be finite"))
+    }
 }
 
-/// A record argument's `Vec3` field, finite as the f32s the world uses.
-fn record_vec3(fields: &[(String, Value)], name: &str, what: &str) -> Result<[f32; 3], String> {
-    let field = record_field(fields, name, what)?;
-    let (x, y, z) =
-        vec3_of(field, &format!("{what} {name}"), Span::new(0, 0)).map_err(|e| e.message)?;
-    if ![x, y, z].iter().all(|n| n.is_finite()) {
-        return Err(format!("{what}: `{name}` must be finite"));
-    }
-    Ok([x, y, z])
+/// A pose argument as position and rotation; `whose` starts the error.
+fn rigid_pose(pose: &crate::MappedTrackingPose, whose: &str) -> Result<physics::RigidPose, String> {
+    pose.to_position_rotation()
+        .ok_or_else(|| format!("{whose} forward and up must be non-zero and not parallel"))
 }
 
 /// Extract a duration in seconds — timing functions accept ONLY Duration
@@ -13976,8 +13966,8 @@ translation-only; use Physics.at with an unrotated Scene.terrain"
             (reset(&flat, "Vec3.make(0.0, 0.0, 0.0)"), "forward and up must be non-zero and not parallel"),
             (reset(&onto, "0.0"), "Physics.reset velocity: expected a Vec3, got a bare number"),
             ("let main = () => Physics.reset(\"ball\", 1.0)".to_string(), "expected a { pose, velocity, angularVelocity } record"),
-            (format!("let main = () => Physics.reset(\"ball\", {{ pose: {onto} }})"), "missing `velocity`"),
-            ("let main = () => Physics.reset(\"ball\", { velocity: 1.0 })".to_string(), "missing `pose`"),
+            (format!("let main = () => Physics.reset(\"ball\", {{ pose: {onto} }})"), "Physics.reset has no `velocity`"),
+            ("let main = () => Physics.reset(\"ball\", { velocity: 1.0 })".to_string(), "Physics.reset has no `pose`"),
         ] {
             let error = fail_message(&src);
             assert!(error.contains(needle), "`{src}`: got {error}");

@@ -13,26 +13,38 @@ let tee = {
   up: { x: 0.0, y: 1.0, z: 0.0 }
 }
 
-type Seen = { step: float, tag: string, at: Input.point3, forward: Input.point3, velocity: Input.point3 }
-type Model = { step: float, seen: List<Seen> }
-let init: Model = { step: 0.0, seen: [] }
+// A body as `tick` reads it: step N's is what step N - 1 left.
+type Seen = {
+  step: float,
+  tag: string,
+  at: Input.point3,
+  forward: Input.point3,
+  up: Input.point3,
+  velocity: Input.point3
+}
+// `now` is this step's, `seen` those of `kept`.
+type Model = { step: float, now: List<Seen>, seen: List<Seen> }
+let init: Model = { step: 0.0, now: [], seen: [] }
 
-let watched = [("brick", brickTag, [29.0, 30.0, 31.0, 32.0, 33.0, 60.0])]
+let watched = [("brick", brickTag)]
+let kept = [29.0, 30.0, 31.0, 32.0, 33.0, 60.0]
 
-// `tick` runs before the step, so step N's reads are what step N - 1 left.
 let look = (step: float): List<Seen> =>
   watched |> List.map((entry) =>
-    let (name, tag, steps) = entry in
-    if not (steps |> List.any((s) => s == step)) then []
-    else
-      match Physics.pose(tag) with
-      | Option.None => []
-      | Option.Some(pose) =>
-        [{ step: step, tag: name, at: pose.position, forward: pose.forward, velocity: Physics.linearVelocity(tag) }])
+    let (name, tag) = entry in
+    match Physics.pose(tag) with
+    | Option.None => []
+    | Option.Some(pose) =>
+      [{ step: step, tag: name, at: pose.position, forward: pose.forward, up: pose.up, velocity: Physics.linearVelocity(tag) }])
     |> List.flatten
 
 let tick = (m: Model, dt: float, tts: float) =>
-  let next = { step: m.step + 1.0, seen: m.seen |> List.append(look(m.step)) } in
+  let now = look(m.step) in
+  let next = {
+    step: m.step + 1.0,
+    now: now,
+    seen: if kept |> List.any((s) => s == m.step) then m.seen |> List.append(now) else m.seen
+  } in
   if m.step == 1.0 then
     (next, Effect.batch([
       Physics.setVelocity(brickTag, v(3.0, 4.0, 0.0)),

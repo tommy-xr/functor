@@ -392,7 +392,7 @@ respawn, a re-tee, a new throw.
 - **Whole or not at all.** It applies after reconcile, before the first
   substep, so a frame shows the old motion or the reset, never a moved body
   that still carries its old velocity or spin. It is one entry in the recorded
-  command list, so replay, rewind and forward ghosts land the same way.
+  command list, so replay and rewind land the same way.
 - **On a frame that takes no step** it stays queued, through a hot reload too
   (queued commands belong to the world). A declaration changed in the same
   frame, or a body the reload rebuilt, takes the reset last.
