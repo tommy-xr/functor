@@ -155,17 +155,17 @@ try {
   };
 
   await startLinked();
-  const askedAt = [];
-  for (let { tts } = await client(late); askedAt.length < 8; { tts } = await advance(late, 0.25)) {
-    const sent = await drain();
-    if (!sent.length) continue;
-    askedAt.push(tts);
-    assert.deepEqual(sent, [ask(askedAt.length)]);
-    await deliver("message", MASTER, 1, servers(askedAt.length));
+  assert.deepEqual(await drain(), [ask(1)]);
+  const TICK = 1 / 64; // exact in binary, so the clock lands on each deadline
+  const waits = [0.25, 0.5, 1, 2, 4, 8, 8];
+  for (const [i, wait] of waits.entries()) {
+    await deliver("message", MASTER, 1, servers(i + 1));
+    await advance(late, wait - TICK);
+    assert.deepEqual(await drain(), [], `asked again before ${wait} s`);
+    await advance(late, TICK);
+    assert.deepEqual(await drain(), [ask(i + 2)], `didn't ask again after ${wait} s`);
   }
-  const gaps = askedAt.slice(1).map((tts, i) => tts - askedAt[i]);
-  console.log(`  seconds between asks: ${gaps.join(", ")}`);
-  assert.deepEqual(gaps, [0.25, 0.5, 1, 2, 4, 8, 8]);
+  console.log(`  asked again after exactly ${waits.join(", ")} s`);
   await stop(late);
 
   console.log("▸ late replies");

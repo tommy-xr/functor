@@ -833,7 +833,7 @@ let step = (event: Event, r: Retry): Retry =>
       if r.phase != Joining || n != r.attempt then r            // a late answer
       else if r.failures >= 9.0 then { r with phase: GivenUp }  // the tenth in a row
       else wait(r)
-  | Dropped => if r.phase == Joined then wait(r) else r
+  | Dropped => if r.phase == Joined then { r with phase: Waiting(r.now + 0.25) } else r
 
 // No network needed: an answer to an earlier attempt changes nothing.
 expect forall (n in Gen.int(1.0, 9.0), age in Gen.int(1.0, 9.0)) =>
