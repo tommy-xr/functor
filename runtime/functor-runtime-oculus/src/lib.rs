@@ -1529,6 +1529,8 @@ desktop runtime's --headless/--debug-port path"
             };
             // Files the device lacks are asked of this host, if any (before
             // the load reads them).
+            let previous = device_files.session();
+            let already_changed = debug.audio_session_changed;
             let unpaired = host.session.is_none();
             debug.audio_session_changed |= device_files.begin(host.session) || unpaired;
             // The load job evaluates off the frame: the loading screen draws
@@ -1553,6 +1555,12 @@ desktop runtime's --headless/--debug-port path"
                     if let Some((superseded, ..)) = debug.pending_load.replace((response, landed, name)) {
                         let _ = superseded.send(Err("superseded by a newer /load-project".to_string()));
                     }
+                }
+                // A compile error does not supersede the earlier load.
+                Err(message) if debug.pending_load.is_some() => {
+                    device_files.begin(previous);
+                    debug.audio_session_changed = already_changed;
+                    let _ = response.send(Err(message));
                 }
                 done => {
                     let result = launch(done.map(|(status, _)| status), Start::Load, session, sim, clock, debug, scene_context, passthrough, environment_depth);

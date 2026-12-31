@@ -352,6 +352,7 @@ pub struct Player {
     listener: Listener,
     sounds: HashMap<String, Load>,
     at_capacity: bool,
+    released_before: u64,
     /// The decode thread's inbox (path and ticket) and its results. It ends
     /// with the inbox.
     decodes: mpsc::Sender<(String, u64)>,
@@ -391,7 +392,12 @@ fn decoder(cache: Arc<AssetCache>, limit: usize) -> (mpsc::Sender<(String, u64)>
             let reader = crate::storage::project_reader();
             let mut read = false;
             let sound = caught(|| {
-                let bytes = sound_bytes(&cache, reader.as_deref(), &name)?;
+                // The headset reader resolves uploads under the entry directory.
+                // A same-named root upload must not mask a nested sound.
+                let bytes = match reader.as_deref() {
+                    Some(files) => crate::io::read_local_asset(&name, Some(files))?,
+                    None => sound_bytes(&cache, None, &name)?,
+                };
                 read = true;
                 Sound::decode(&name, bytes, limit.saturating_sub(used))
             });
@@ -440,6 +446,7 @@ pub fn player(asset_cache: Arc<AssetCache>) -> (Player, Mixer) {
         listener: Listener::from_eye_target_up([0.0; 3], [0.0, 0.0, 1.0], [0.0, 1.0, 0.0]),
         sounds: HashMap::new(),
         at_capacity: false,
+        released_before: 0,
         decodes,
         decoded,
         waiting: Vec::new(),
@@ -459,11 +466,17 @@ pub fn player(asset_cache: Arc<AssetCache>) -> (Player, Mixer) {
 impl Player {
     /// The `playThen` tokens that finished since the last call.
     pub fn finished(&mut self) -> Vec<u64> {
-        if self.at_capacity && !self.ended.is_empty() {
-            self.retry_full();
+        let mut tokens = Vec::new();
+        while let Ok(voice) = self.ended.pop() {
+            if let Some(token) = self.live.remove(&voice.id).flatten() {
+                tokens.push(token);
+            }
+            self.released_before = self.next_id;
+            if self.at_capacity {
+                self.retry_full();
+            }
         }
-        let ended = std::iter::from_fn(|| self.ended.pop().ok());
-        ended.filter_map(|voice| self.live.remove(&voice.id).flatten()).collect()
+        tokens
     }
 
     /// Back from a pause: what it left waiting, and the `one_shots` queued
@@ -471,12 +484,15 @@ impl Player {
     /// `playThen`, so those still play.
     pub fn resumed(&mut self, one_shots: Vec<AudioCommand>) {
         self.waiting.extend(one_shots);
+        let mut kept = 0;
         self.waiting.retain(|command| {
             let AudioCommand::PlayOneShot { token, .. } = command;
-            if token.is_none() {
+            if token.is_none() || kept == MAX_VOICES {
                 record_one_shot(command, false);
+                return false;
             }
-            token.is_some()
+            kept += 1;
+            true
         });
     }
 
@@ -530,6 +546,7 @@ impl Player {
         if self.at_capacity {
             self.retry_full();
         }
+        self.released_before = self.next_id;
         self.sounds.remove(path);
         self.warned.remove(path);
         let stale = self.voices.iter().filter(|(_, voice)| voice.source.sound == path);
@@ -703,7 +720,9 @@ impl Player {
                                     sound == name
                                 })
                         });
-                        if self.sounds.len() < before {
+                        // A voice can finish after the decoder measured usage
+                        // but before its refusal reaches the player.
+                        if self.sounds.len() < before || ticket < self.released_before {
                             self.sounds.remove(&path);
                             self.sound(&path);
                             continue;
@@ -1060,20 +1079,37 @@ mod tests {
 
     #[test]
     fn a_replacement_can_retry_after_the_old_voice_finishes() {
-        let (mut player, _, cache) = playing(&[("a.wav", wav(&[0.1; 800], 1, RATE))]);
+        let _guard = ONE_SHOTS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let (mut player, mut mixer, cache) = playing(&[("a.wav", wav(&[0.1; 800], 1, RATE))]);
         (player.decodes, player.decoded) = decoder(cache, 800);
-        player.sound("a.wav");
+        one_shots(&mut player, vec![AudioCommand::play_one_shot("a.wav".into())]);
         settle(&mut player, None);
-        let Load::Ready(old) = player.sound("a.wav") else { panic!("not decoded") };
         player.evict_asset("a.wav");
         player.sound("a.wav");
-        settle(&mut player, None);
-        assert!(matches!(player.sound("a.wav"), Load::Full));
-        drop(old);
-        player.retry_full();
-        player.sound("a.wav");
+        // Hold the refusal until the old voice has already finished.
+        let refused = player.decoded.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert!(matches!(refused.2, DecodeResult::Full));
+        render(&mut mixer, 900);
+        player.finished();
+        let (tx, rx) = mpsc::channel();
+        tx.send(refused).unwrap();
+        let original = std::mem::replace(&mut player.decoded, rx);
+        player.land_decodes();
+        player.decoded = original;
         settle(&mut player, None);
         assert!(matches!(player.sound("a.wav"), Load::Ready(_)));
+    }
+
+    #[test]
+    fn paused_completions_are_bounded() {
+        let _guard = ONE_SHOTS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let (mut player, _, _) = playing(&[]);
+        let before = one_shot_counts();
+        for id in 0..MAX_VOICES + 1 {
+            player.resumed(vec![AudioCommand::play_one_shot_token(id as u64, "a.wav".into())]);
+        }
+        assert_eq!(player.waiting.len(), MAX_VOICES);
+        assert_eq!(one_shot_counts().dropped, before.dropped + 1);
     }
 
     #[test]

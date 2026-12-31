@@ -127,7 +127,7 @@ impl DeviceFiles {
     /// missing; the store stays. Whether it was another.
     pub fn begin(&self, session: Option<ProjectSession>) -> bool {
         let mut state = self.lock();
-        let another = state.session.as_ref().map(|s| s.id) != session.as_ref().map(|s| s.id);
+        let another = state.session != session;
         if another {
             state.pending.clear();
             state.ready.clear();
