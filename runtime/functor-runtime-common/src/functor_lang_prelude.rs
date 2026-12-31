@@ -13233,16 +13233,30 @@ Anim.clip(\"walk\", tts)"
     }
 
     #[test]
-    fn bundled_animator_executes_against_anim_host() {
-        let sources = vec![(
-            std::path::PathBuf::from("game.fun"),
-            "let main =\n\
-             Animator.pose(\n\
-               Animator.play(\"run\", 2.0, Animator.start(\"idle\", 0.0)),\n\
-               1.0,\n\
-               2.5)"
-                .to_string(),
-        )];
+    fn bundled_animator_freezes_an_interrupted_fade_and_bounds_repeated_interruptions() {
+        let src = r#"
+            let idle = Animator.start("idle", 0.0)
+            let run = Animator.play("run", 2.0, idle)
+            let walk = Animator.play("walk", 2.5, run)
+            let jump = Animator.play("jump", 3.0, walk)
+            let before = Animator.pose(run, 1.0, 2.5)
+            let at = Animator.pose(walk, 1.0, 2.5)
+            let later = Animator.pose(walk, 1.0, 2.75)
+            let again = Animator.pose(jump, 1.0, 3.0)
+            let replay = Animator.pose(walk, 1.0, 2.75)
+            let settled = Animator.pose(jump, 1.0, 4.25)
+            let cut = Animator.pose(walk, 0.0, 2.5)
+            let same = Animator.pose(Animator.play("walk", 2.7, walk), 1.0, 2.75)
+            let replaced = Animator.pose(Animator.play("jump", 2.5, walk), 1.0, 2.5)
+            let replacement = Animator.pose(Animator.play("jump", 2.5, walk), 1.0, 2.75)
+            let resumed = Animator.play("run", 5.0, jump)
+            let normal = Animator.pose(resumed, 1.0, 5.5)
+            let restart = Animator.pose(Animator.play("walk", 5.5, resumed), 1.0, 5.5)
+            let third = Animator.pose(Animator.play("fall", 3.5, jump), 1.0, 3.5)
+            let rapid = Animator.play("walk", 2.0001, run)
+            let tiny = Animator.pose(Animator.play("jump", 2.0002, rapid), 1.0, 2.0002)
+        "#;
+        let sources = vec![(std::path::PathBuf::from("game.fun"), src.to_string())];
         let project = functor_lang::project::load_sources_with_bundled_modules(
             sources,
             &functor_prelude::bundled_modules(),
@@ -13255,19 +13269,40 @@ Anim.clip(\"walk\", tts)"
         );
         let session = functor_lang::Session::load(&project.module, &mut FunctorHost)
             .unwrap_or_else(|failure| panic!("session loads: {}", failure.error.message));
-        let value = session.global("main").expect("entry value");
-        let AnimExpr::Blend(entries) = anim_of(&value, "test", Span::new(0, 0)).expect("Anim") else {
-            panic!("mid-transition Animator pose should be a blend");
+        let pose = |name| {
+            let value = session.global(name).expect("pose binding");
+            anim_of(&value, "test", Span::new(0, 0)).expect("Anim").clone()
         };
-        assert_eq!(entries.len(), 2);
-        assert!(
-            matches!(&entries[0], (AnimExpr::Clip { name, playhead }, weight)
-                if name == "idle" && (*playhead - 2.5).abs() < 1e-6 && (*weight - 0.5).abs() < 1e-6)
-        );
-        assert!(
-            matches!(&entries[1], (AnimExpr::Clip { name, playhead }, weight)
-                if name == "run" && (*playhead - 0.5).abs() < 1e-6 && (*weight - 0.5).abs() < 1e-6)
-        );
+        let clip = |name: &str, playhead| AnimExpr::Clip { name: name.into(), playhead };
+        let before = AnimExpr::Blend(vec![(clip("idle", 2.5), 0.5), (clip("run", 0.5), 0.5)]);
+        assert_eq!(pose("before"), before);
+        assert_eq!(pose("at"), before);
+        assert_eq!(pose("replaced"), before);
+        assert_eq!(pose("replacement"), AnimExpr::Blend(vec![
+            (before.clone(), 0.84375), (clip("jump", 0.25), 0.15625),
+        ]));
+        // Outer weight advances, but neither outgoing playhead does.
+        assert_eq!(pose("later"), AnimExpr::Blend(vec![
+            (before, 0.84375), (clip("walk", 0.25), 0.15625),
+        ]));
+        assert_eq!(pose("replay"), pose("later"));
+        assert_eq!(pose("same"), pose("later"));
+        // Dropping idle and normalizing leaves a 1:2 ratio.
+        assert_eq!(pose("again"), AnimExpr::Blend(vec![
+            (clip("run", 0.5), 1.0 / 3.0), (clip("walk", 0.5), 2.0 / 3.0),
+        ]));
+        assert_eq!(pose("third"), AnimExpr::Blend(vec![
+            (clip("walk", 0.5), 1.0 / 3.0), (clip("jump", 0.5), 2.0 / 3.0),
+        ]));
+        let AnimExpr::Blend(pair) = pose("tiny") else { panic!("expected a frozen pair") };
+        assert_eq!(pair.len(), 2);
+        assert!(pair.iter().all(|(_, w)| (*w - 0.5).abs() < 1e-6));
+        assert_eq!(pose("restart"), pose("normal"));
+        assert_eq!(pose("settled"), clip("jump", 1.25));
+        assert_eq!(pose("cut"), clip("walk", 0.0));
+        assert_eq!(pose("normal"), AnimExpr::Blend(vec![
+            (clip("jump", 2.5), 0.5), (clip("run", 0.5), 0.5),
+        ]));
     }
 
     // The full pose algebra composes through pipes and lands on the Model
