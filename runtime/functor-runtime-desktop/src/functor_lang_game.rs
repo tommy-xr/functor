@@ -2134,6 +2134,10 @@ impl Game for FunctorLangGame {
         functor_runtime_common::functor_lang_prelude::value_to_json(&self.model)
     }
 
+    fn state_fields(&self, names: &[String]) -> serde_json::Value {
+        functor_runtime_common::functor_lang_prelude::state_fields(&self.model, names)
+    }
+
     fn pointing_at(&mut self) -> Option<String> {
         let frame = self.recorder.shown_frame();
         functor_runtime_common::functor_lang_producer::pointing_at(

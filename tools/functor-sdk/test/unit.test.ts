@@ -19,6 +19,17 @@ import {
 } from "../src/index.js";
 import { runtimeFlags } from "../src/server.js";
 
+test("Node can drive the SDK directly from source", {
+  skip: !process.features.typescript,
+}, async () => {
+  // This test runs from dist/test. Import the checkout, bypassing dist/src.
+  const source = new URL("../../src/index.ts", import.meta.url);
+  const sdk = await import(source.href);
+  // Keep the appended /state path in the fragment so fetch reads a fixed response.
+  const game = await sdk.FunctorRunner.connect('data:application/json,{"frame":42}#');
+  assert.equal((await game.state()).frame, 42);
+});
+
 // Pure unit tests — no runtime required, always run.
 
 test("findRepoRoot walks up to the cargo workspace root", () => {
@@ -414,18 +425,19 @@ test("stepUntil is bounded and explains exhaustion", async () => {
 test("step resolves only once its queued step has run", async () => {
   // The runtime can answer one `/state` before it runs the step.
   const pending = [1, 0];
-  let polls = 0;
+  const polls: string[] = [];
   const http = {
     async postText() {
       return "ok";
     },
-    async getJson() {
-      return { pending_steps: pending[polls++] };
+    async getJson(path: string) {
+      polls.push(path);
+      return { pending_steps: pending.shift() };
     },
   } as unknown as HttpClient;
 
   await new FunctorClient(http).step();
-  assert.equal(polls, 2, "step waits out the queued step");
+  assert.deepEqual(polls, ["/state?model=0", "/state?model=0"]);
 });
 
 test("pressKey always releases the key after a failed step", async () => {

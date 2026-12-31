@@ -1632,6 +1632,10 @@ impl GameProducer for FunctorLangEmbeddedGame {
         crate::functor_lang_prelude::value_to_json(&self.model)
     }
 
+    fn state_fields(&self, names: &[String]) -> serde_json::Value {
+        crate::functor_lang_prelude::state_fields(&self.model, names)
+    }
+
     fn pointing_at(&mut self) -> Option<String> {
         let frame = self.recorder.shown_frame();
         crate::functor_lang_producer::pointing_at(&self.session, &self.names, &self.model, frame, &mut self.reporter)
@@ -2575,6 +2579,33 @@ let draw = (m, tts) => Frame.create(Camera3D.lookAt(Vec3.make(0.0, 0.0, -5.0), s
             Box::new(NativePlatform),
         )
         .expect("loads")
+    }
+
+    #[test]
+    fn state_fields_project_the_live_record_without_debug_text_or_pointing() {
+        use crate::debug_protocol::StateModel;
+        let source = BOOT.replace("{ spin: 0.0 }", "{ spin: 0.0, cells: [1.0, 2.0] }")
+            .replace("{ spin: model.spin + dt }", "{ model with spin: model.spin + dt }");
+        let mut game = embedded(&format!("{source}\nlet pointingAt = (model) => Option.Some(\"panel\")\n"));
+        game.tick(frame_time(0.5, 0.5));
+        let fields = StateModel::Fields(vec!["spin".into(), "missing".into()]);
+        assert_eq!(fields.read(&mut game), (serde_json::json!({"spin": 0.5}), String::new(), None));
+        assert_eq!(StateModel::Omit.read(&mut game), (serde_json::Value::Null, String::new(), None));
+        let (full, debug, pointing) = StateModel::Full.read(&mut game);
+        assert_eq!(full, serde_json::json!({"spin": 0.5, "cells": [1.0, 2.0]}));
+        assert!(!debug.is_empty());
+        assert_eq!(pointing.as_deref(), Some("panel"));
+    }
+
+    #[test]
+    fn state_fields_skip_a_failing_hook_even_for_a_non_record() {
+        use crate::debug_protocol::StateModel;
+        let mut game = embedded(&format!("{BOOT}\nlet pointingAt = (model) => model.missing\n"));
+        game.model = Value::Number(3.0);
+        assert_eq!(StateModel::Fields(vec!["spin".into()]).read(&mut game).0, serde_json::Value::Null);
+        assert!(game.step_errors().unwrap().state().last.is_empty());
+        StateModel::Full.read(&mut game);
+        assert_eq!(game.step_errors().unwrap().state().last[0].entry, "pointingAt");
     }
 
     /// The embedded producer (Quest, web) answers `pointingAt` for the model

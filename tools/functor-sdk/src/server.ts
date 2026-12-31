@@ -4,8 +4,8 @@ import { createConnection } from "node:net";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { StringDecoder } from "node:string_decoder";
 
-import { HttpClient } from "./client.js";
-import { FunctorClient } from "./game.js";
+import { HttpClient } from "./client.ts";
+import { FunctorClient } from "./game.ts";
 import type { LaunchOptions, WaitForOptions } from "./types.js";
 
 /** Resolve once a TCP connection to `host:port` succeeds, or throw on timeout.
@@ -217,19 +217,28 @@ export function runtimeFlags(
  * ```
  */
 export class FunctorRunner extends FunctorClient implements AsyncDisposable {
+  /** The debug server's actual TCP port (with dynamic allocation — the
+   * default — this is the OS-assigned port parsed from the runtime's own
+   * "listening" line, not the requested one). */
+  readonly port: number;
+  private readonly child: ChildProcess | undefined;
+  private readonly logLines: string[];
+  /** Shared with the spawn-time 'error' listener (attached before the
+   * runner exists), so a spawn failure is visible however early it lands. */
+  private readonly spawnErrorRef: { current?: Error };
+
   private constructor(
     http: HttpClient,
-    /** The debug server's actual TCP port (with dynamic allocation — the
-     * default — this is the OS-assigned port parsed from the runtime's own
-     * "listening" line, not the requested one). */
-    public readonly port: number,
-    private readonly child: ChildProcess | undefined,
-    private readonly logLines: string[],
-    /** Shared with the spawn-time 'error' listener (attached before the
-     * runner exists), so a spawn failure is visible however early it lands. */
-    private readonly spawnErrorRef: { current?: Error },
+    port: number,
+    child: ChildProcess | undefined,
+    logLines: string[],
+    spawnErrorRef: { current?: Error },
   ) {
     super(http);
+    this.port = port;
+    this.child = child;
+    this.logLines = logLines;
+    this.spawnErrorRef = spawnErrorRef;
   }
 
   /** Recent stdout/stderr from the spawned runtime (ring buffer). */

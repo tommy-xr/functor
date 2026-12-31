@@ -143,11 +143,9 @@ enum Command {
         #[arg(value_enum)]
         environment: Option<Environment>,
     },
-    /// Run the project's inline `expect` tests headlessly under the engine
-    /// prelude — no GPU, no window. Typechecks first (like `build`), then
-    /// evaluates every `expect` in the entry and its sibling modules,
-    /// reporting each failure at its source location. Exits non-zero if any
-    /// expect fails. E.g. `functor -d examples/platformer test`.
+    /// Typecheck, then run all inline `expect` tests headlessly. Without
+    /// --play, also run the project's replays/*.json in filename order
+    /// against the selected entry. Any failure exits non-zero.
     Test {
         /// Then play the game headlessly with random input (the keys and
         /// mouse it reads) and HTTP requests that fail, answer nonsense or
@@ -791,13 +789,14 @@ async fn run(args: &Args) -> io::Result<()> {
                 match play {
                     true => commands::play_test::execute(
                         &project,
+                        &loaded,
                         &working_directory_str,
                         *games,
                         replay.as_deref(),
                         gif.as_deref(),
                         &project_flags(args, &working_directory_str),
                     ),
-                    false => Ok(()),
+                    false => commands::play_test::committed(&project, &loaded, &working_directory_str),
                 }
             }
             Command::Fuzz {
