@@ -1197,6 +1197,7 @@ impl Drop for ConnectReservation {
 #[derive(Clone)]
 pub struct FunctorMcp {
     pub(super) http: reqwest::Client,
+    direct: reqwest::Client,
     sessions: Arc<Mutex<Registry>>,
     /// The prelude API reference, generated on first use. The `.funi` sources
     /// are embedded in this binary, so it cannot change while we run.
@@ -1587,17 +1588,16 @@ impl FunctorMcp {
     pub fn new() -> Self {
         Self {
             http: reqwest::Client::builder()
-                // A redirect could replay a command outside its launch.
-                .redirect(reqwest::redirect::Policy::custom(|attempt| {
-                    if attempt.previous().iter().any(|u| u.path().starts_with(LAUNCH_PATH_PREFIX)) {
-                        attempt.stop()
-                    } else {
-                        reqwest::redirect::Policy::default().redirect(attempt)
-                    }
-                }))
                 .timeout(REQUEST_TIMEOUT)
                 .build()
                 .expect("failed to build the MCP HTTP client"),
+            // Only the loopback listener may answer for a launched child.
+            direct: reqwest::Client::builder()
+                .no_proxy()
+                .redirect(reqwest::redirect::Policy::none())
+                .timeout(REQUEST_TIMEOUT)
+                .build()
+                .expect("failed to build the launch HTTP client"),
             sessions: Arc::new(Mutex::new(Registry::default())),
             docs: Arc::new(OnceLock::new()),
             node: Arc::default(),
@@ -2071,7 +2071,7 @@ may still be running, and this server no longer tracks them.",
                 })
             };
             let alive = if let Ok(endpoint) = current {
-                self.http
+                self.runtime_http(&endpoint)
                     .get(format!("{endpoint}/state"))
                     .timeout(Duration::from_secs(2))
                     .send()
@@ -3413,10 +3413,14 @@ that session is not consuming its traffic"
         (self.sessions.lock().expect("mcp registry poisoned")).refuse_exited(url)
     }
 
+    fn runtime_http(&self, url: &str) -> &reqwest::Client {
+        if url.contains(LAUNCH_PATH_PREFIX) { &self.direct } else { &self.http }
+    }
+
     async fn get(&self, url: &str, path: &str) -> Result<String, String> {
         self.refuse_exited(url)?;
         let response = self
-            .http
+            .runtime_http(url)
             .get(format!("{url}{path}"))
             .send()
             .await
@@ -3427,7 +3431,7 @@ that session is not consuming its traffic"
     async fn post(&self, url: &str, path: &str, body: String) -> Result<String, String> {
         self.refuse_exited(url)?;
         let response = self
-            .http
+            .runtime_http(url)
             .post(format!("{url}{path}"))
             .body(body)
             .send()
@@ -3454,7 +3458,7 @@ that session is not consuming its traffic"
             return DeliveryOutcome::NotApplied(error);
         }
         let response = match self
-            .http
+            .runtime_http(url)
             .post(format!("{url}/net/deliver"))
             .body(body)
             .send()
@@ -3479,7 +3483,7 @@ that session is not consuming its traffic"
     async fn post_binary(&self, url: &str, path: &str, body: Vec<u8>) -> Result<String, String> {
         self.refuse_exited(url)?;
         let response = self
-            .http
+            .runtime_http(url)
             .post(format!("{url}{path}"))
             .header("content-type", "application/octet-stream")
             .body(body)
@@ -3492,7 +3496,7 @@ that session is not consuming its traffic"
     async fn post_advance(&self, url: &str, body: String) -> Result<String, AdvanceRequestError> {
         self.refuse_exited(url).map_err(AdvanceRequestError::Rejected)?;
         let response = self
-            .http
+            .runtime_http(url)
             .post(format!("{url}/time"))
             .body(body)
             .send()
@@ -3732,7 +3736,7 @@ runtime, restart both the runtime and this MCP server before reconnecting."
         self.refuse_exited(url)?;
         let query = wanted.map_or_else(String::new, |frame| format!("?frame={frame}"));
         let response = self
-            .http
+            .runtime_http(url)
             .post(format!("{url}/capture{query}"))
             .send()
             .await
@@ -4717,13 +4721,6 @@ Rebuild that runtime from this version of Functor."
         launch_id: &str,
     ) -> Result<(SocketAddr, Value), String> {
         let deadline = Instant::now() + LAUNCH_TIMEOUT;
-        // Discovery must come directly from the reported address, even if
-        // a redirect would lead to the correct child.
-        let direct = reqwest::Client::builder()
-            .timeout(REQUEST_TIMEOUT)
-            .redirect(reqwest::redirect::Policy::none())
-            .build()
-            .map_err(|e| e.to_string())?;
         // Only the address the child reports is polled: a guessed one could be
         // answered by some other process.
         let mut address = None;
@@ -4742,7 +4739,7 @@ Rebuild that runtime from this version of Functor."
                 (self.sessions.lock().expect("mcp registry poisoned")).refuse_taken(&serving)?;
                 // Retry while the listener starts. An HTTP response must identify this child.
                 let probe = async {
-                    let Ok(response) = direct.get(format!("{serving}/")).send().await else {
+                    let Ok(response) = self.direct.get(format!("{serving}/")).send().await else {
                         return Ok(None);
                     };
                     let body = read_body("/", response).await?;
