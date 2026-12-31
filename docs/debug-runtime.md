@@ -182,6 +182,11 @@ address can still use unscoped paths.
 
 ### `model` in `GET /state`
 
+On desktop and Quest (protocol v75), `GET /state?fields=score,lives` reads
+only those top-level record fields. Missing names are omitted. A non-record
+model gives `null`. Like `?model=0`, this skips `pointingAt` and leaves
+`model_debug` empty. Combining `fields` with `model=0` returns HTTP 400.
+
 `model` is the structured view — a total, lossy JSON view of the live model,
 and the default thing to read. (`model_debug` is the Rust-`Debug` pretty-print:
 the human/eyeball view, strictly more faithful exactly where `model` is lossy —

@@ -14,7 +14,7 @@ use serde::de::DeserializeOwned;
 
 use crate::debug_protocol::{
     self, CaptureError, DebugRequest, InputCommand, LoadHost, ProjectAssetPaths, ProjectSources, FRAME_HEADER, STEP_ERROR_HEADER,
-    RewindCommand, RuntimeState, TimeRequest,
+    RewindCommand, RuntimeState, StateModel, TimeRequest,
 };
 use crate::frame_stream;
 use crate::function_profile::{self, ProfileCommand};
@@ -288,9 +288,8 @@ fn handle_launch(mut stream: TcpStream, tx: &mpsc::Sender<DebugRequest>, launch:
                 .spawn(move || stream_frames(stream, &tx, &query, cors_origin.as_deref()));
         }
         ("GET", "/state") => {
-            // `?model=0`: a cheap poll that never serializes the model.
-            let model = match query_number::<u8>(query, "model") {
-                Ok(model) => model != Some(0),
+            let model = match state_model(query) {
+                Ok(model) => model,
                 Err(error) => {
                     respond_text(&mut stream, cors_origin, 400, "Bad Request", &error);
                     return Some(());
@@ -1432,6 +1431,27 @@ fn capture(
     Some(())
 }
 
+fn state_model(query: &str) -> Result<StateModel, String> {
+    let model = query_number::<u8>(query, "model")?;
+    let mut fields = query.split('&').filter_map(|pair| {
+        let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
+        (key == "fields").then_some(value)
+    });
+    let Some(raw) = fields.next() else {
+        return Ok(if model == Some(0) { StateModel::Omit } else { StateModel::Full });
+    };
+    if model == Some(0) || fields.next().is_some() {
+        return Err("give fields once and without model=0".into());
+    }
+    // URLSearchParams escapes the comma. Record identifiers cannot contain one.
+    let decoded = debug_protocol::percent_decode(raw)?;
+    let names: Vec<_> = decoded.split(',').map(String::from).collect();
+    if names.iter().any(String::is_empty) {
+        return Err("fields needs comma-separated names".into());
+    }
+    Ok(StateModel::Fields(names))
+}
+
 /// `key=N` from a query (`None` when absent): `GET /frames`' `last`,
 /// `GET /input-log`'s `from`, `GET /state`'s `model`.
 fn query_number<T: std::str::FromStr>(query: &str, key: &str) -> Result<Option<T>, String> {
@@ -2465,9 +2485,18 @@ Content-Length: {}\r\n\r\n{body}",
             server.join().unwrap();
             (model, client.join().unwrap())
         };
-        assert_eq!(get("/state").0, Some(true));
-        assert_eq!(get("/state?model=1").0, Some(true));
-        assert_eq!(get("/state?model=0").0, Some(false));
+        assert_eq!(get("/state").0, Some(StateModel::Full));
+        assert_eq!(get("/state?model=1").0, Some(StateModel::Full));
+        assert_eq!(get("/state?model=0").0, Some(StateModel::Omit));
+        assert_eq!(
+            get("/state?fields=score%2Cplayer%5Fid").0,
+            Some(StateModel::Fields(vec!["score".into(), "player_id".into()]))
+        );
+        for query in ["fields=", "fields=x,,y", "fields=%xx", "fields=a&fields=b", "model=0&fields=a"] {
+            let (model, response) = get(&format!("/state?{query}"));
+            assert_eq!(model, None);
+            assert!(response.starts_with("HTTP/1.1 400 "), "{response}");
+        }
         let (model, response) = get("/state?model=no");
         assert_eq!(model, None);
         assert!(response.starts_with("HTTP/1.1 400 "), "{response}");

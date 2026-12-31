@@ -837,6 +837,11 @@ pub trait GameProducer {
         serde_json::Value::Null
     }
 
+    /// Selected top-level record fields, without serializing the other values.
+    fn state_fields(&self, _names: &[String]) -> serde_json::Value {
+        serde_json::Value::Null
+    }
+
     /// How many times the live model has been REPLACED since the program
     /// loaded (the debug server's `GET /state` `model_revision`, protocol
     /// v10) — every entry point's return and every effect or network fold,

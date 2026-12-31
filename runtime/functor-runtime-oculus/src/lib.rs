@@ -1198,7 +1198,7 @@ fn service_debug_request(
                 debug.pending_capture = Some((frame, response));
             }
         }
-        DebugRequest::State(with_model, response) => {
+        DebugRequest::State(selection, response) => {
             let width = eyes
                 .iter()
                 .try_fold(0_u32, |total, eye| total.checked_add(eye.width))
@@ -1261,7 +1261,7 @@ fn service_debug_request(
             // Replies from the sim side, after every call queued before it.
             sim.post(move |g| {
                 // Before `errors`, which a failing hook adds to.
-                let pointing_at = if with_model { g.pointing_at() } else { None };
+                let (model, model_debug, pointing_at) = selection.read(g);
                 let _ = response.send(RuntimeState {
                     // Recorded steps (what `/rewind` takes) where the game
                     // records history; else the shell's tick count.
@@ -1277,16 +1277,8 @@ fn service_debug_request(
                     clock: functor_runtime_common::protocol::clock_state(g, paused, paused_by),
                     viewport: RuntimeViewport::new(width, height),
                     views,
-                    model: if with_model {
-                        g.state_json()
-                    } else {
-                        serde_json::Value::Null
-                    },
-                    model_debug: if with_model {
-                        g.state_debug()
-                    } else {
-                        String::new()
-                    },
+                    model,
+                    model_debug,
                     input,
                     sim_thread: Some(sim_thread),
                     pointer: None,

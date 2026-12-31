@@ -866,6 +866,17 @@ pub fn value_to_json(value: &Value) -> serde_json::Value {
     value_to_json_at(value, 0)
 }
 
+/// Project a native debug read before converting any unrequested values.
+pub fn state_fields(model: &Value, names: &[String]) -> serde_json::Value {
+    let Value::Record(fields) = model else { return serde_json::Value::Null };
+    serde_json::Value::Object(
+        fields.iter()
+            .filter(|(key, _)| names.contains(key))
+            .map(|(key, value)| (key.clone(), value_to_json_at(value, 1)))
+            .collect(),
+    )
+}
+
 /// `depth` is the JSON-container depth this node is emitted at: lists and
 /// records place children one container deeper (as a host value does its
 /// numbers), tuples and variants two (the sigil object wrapping the args array).
@@ -16011,6 +16022,20 @@ size: Vec3.make(1.0, 1.0, 1.0), force: Vec3.make(0.0, 0.0, 0.0), turbulence: 0.0
         );
         assert!(built.is_reload_safe_snapshot());
         assert!(!closures.is_reload_safe_snapshot());
+    }
+
+    #[test]
+    fn state_fields_never_visits_an_unselected_value() {
+        struct Unread;
+        impl HostData for Unread {
+            fn type_name(&self) -> &'static str { panic!("formatted an unselected field") }
+            fn as_any(&self) -> &dyn std::any::Any { panic!("converted an unselected field") }
+        }
+        let model = Value::Record(Rc::new(vec![
+            ("cells".into(), Value::HostData(Rc::new(Unread))),
+            ("score".into(), Value::Number(7.0)),
+        ]));
+        assert_eq!(state_fields(&model, &["score".into()]), serde_json::json!({"score": 7.0}));
     }
 
     /// The lossy model-JSON walker (`GET /state` `model`, v4): plain data
