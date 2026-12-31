@@ -1,5 +1,5 @@
-export { HttpClient, HttpError } from "./client.js";
-export { DEFAULT_STEP_DT, FunctorClient, stepAll, waitFor } from "./game.js";
+export { HttpClient, HttpError } from "./client.ts";
+export { DEFAULT_STEP_DT, FunctorClient, stepAll, waitFor } from "./game.ts";
 export {
   entryRoleFile,
   findRepoRoot,
@@ -8,6 +8,6 @@ export {
   parseListeningPort,
   resolveEntryArgs,
   waitForPort,
-} from "./server.js";
-export type { EntryRoleSpec } from "./server.js";
+} from "./server.ts";
+export type { EntryRoleSpec } from "./server.ts";
 export type * from "./types.js";

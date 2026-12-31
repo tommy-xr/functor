@@ -48,7 +48,22 @@ started by submitted code can outlive it. Use it only with a trusted MCP client.
 The architecture, bounds, cleanup, and hosted-service threat boundary are documented in
 [`docs/mcp-unsafe-sdk-code.md`](../../docs/mcp-unsafe-sdk-code.md).
 
+## Run from a checkout
+
+With Node 22.18+, run this from the repository root without installing or
+building the SDK. Start a game with `--debug-port 8077` first.
+
+```sh
+node --input-type=module <<'JS'
+import { FunctorRunner } from "./tools/functor-sdk/src/index.ts";
+const game = await FunctorRunner.connect("http://127.0.0.1:8077");
+console.log((await game.state()).frame);
+JS
+```
+
 ## Install & build
+
+For the compiled package (Node 20.4+), run
 
 ```sh
 cd tools/functor-sdk
