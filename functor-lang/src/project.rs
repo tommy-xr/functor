@@ -622,8 +622,8 @@ impl ProjectError {
 }
 
 /// The `.fun` files of the project rooted at `entry_path`: the entry first,
-/// then its loadable sibling `.fun` files in name order. (Subdirectories are not
-/// scanned — a directory is one flat module space.) Siblings whose stem isn't a
+/// then its siblings and any declared source directories in manifest order.
+/// Each directory is flat and sorted by file name. Siblings whose stem isn't a
 /// valid module identifier — editor temp files like `.#game.fun`, or `2d.fun` —
 /// are skipped (see [`scan_project_dir`]); the watcher and dev server both go
 /// through here, so they ignore those files too.
@@ -646,27 +646,77 @@ fn scan_project_dir(entry_path: &Path) -> std::io::Result<(Vec<PathBuf>, Vec<Pat
         Some(p) if !p.as_os_str().is_empty() => p.to_path_buf(),
         _ => PathBuf::from("."),
     };
-    let mut siblings: Vec<PathBuf> = std::fs::read_dir(dir)?
-        .filter_map(|entry| entry.ok())
-        .map(|entry| entry.path())
-        .filter(|path| {
-            // `.fun` implementations and `.funi` interface files both load.
-            matches!(
-                path.extension().and_then(|e| e.to_str()),
-                Some("fun" | "funi")
-            ) && path.is_file()
-                && path.file_name() != entry_path.file_name()
-        })
-        .collect();
-    siblings.sort();
-
-    let (kept_siblings, skipped): (Vec<PathBuf>, Vec<PathBuf>) = siblings
-        .into_iter()
-        .partition(|path| is_loadable_stem(path));
-
     let mut kept = vec![entry_path.to_path_buf()];
-    kept.extend(kept_siblings);
+    let mut skipped = Vec::new();
+    scan_modules(&dir, Some(entry_path), &mut kept, &mut skipped)?;
+    #[cfg(feature = "manifest")]
+    for source in source_dirs(&dir)? {
+        scan_modules(&source, None, &mut kept, &mut skipped)?;
+    }
     Ok((kept, skipped))
+}
+
+fn scan_modules(
+    dir: &Path,
+    entry: Option<&Path>,
+    kept: &mut Vec<PathBuf>,
+    skipped: &mut Vec<PathBuf>,
+) -> std::io::Result<()> {
+    let start = kept.len();
+    for item in std::fs::read_dir(dir)? {
+        let item = item?;
+        let path = item.path();
+        if !matches!(path.extension().and_then(|e| e.to_str()), Some("fun" | "funi"))
+            || entry.is_some_and(|e| e.file_name() == path.file_name())
+            || !path.is_file()
+        {
+            continue;
+        }
+        // Existing sibling links still work. Shared roots never follow links to other files.
+        if entry.is_none() && item.file_type()?.is_symlink() {
+            return Err(std::io::Error::other(format!("shared source {} is a symlink", path.display())));
+        }
+        if is_loadable_stem(&path) {
+            kept.push(path);
+        } else {
+            skipped.push(path);
+        }
+    }
+    kept[start..].sort();
+    Ok(())
+}
+
+// Resolve relative to the manifest even when the entry is in src/. Keep explicitly
+// shared sources within the project or a sibling directory, including through links.
+#[cfg(feature = "manifest")]
+fn source_dirs(dir: &Path) -> std::io::Result<Vec<PathBuf>> {
+    use std::io::Error;
+    let entry_dir = dir.canonicalize()?;
+    let Some(root) = entry_dir.ancestors().find(|p| p.join("functor.json").is_file()) else {
+        return Ok(Vec::new());
+    };
+    let file = root.join("functor.json");
+    let json: serde_json::Value = serde_json::from_slice(&std::fs::read(&file)?)
+        .map_err(|e| Error::other(format!("{}: {e}", file.display())))?;
+    let Some(sources) = json.get("sources") else { return Ok(Vec::new()) };
+    let invalid = || Error::other(format!("{}: sources must be an array of relative directory names", file.display()));
+    let mut dirs = Vec::new();
+    let boundary = root.parent().unwrap_or(root);
+    for source in sources.as_array().ok_or_else(invalid)? {
+        let name = source.as_str().ok_or_else(invalid)?;
+        if name.is_empty() || Path::new(name).is_absolute() {
+            return Err(invalid());
+        }
+        let path = root.join(name).canonicalize()
+            .map_err(|e| Error::other(format!("sources: {name}: {e}")))?;
+        if !path.is_dir() || path == boundary || !path.starts_with(boundary) {
+            return Err(Error::other(format!("sources: {name} must be a directory in the project or a sibling")));
+        }
+        if path != entry_dir && !dirs.contains(&path) {
+            dirs.push(path);
+        }
+    }
+    Ok(dirs)
 }
 
 /// Whether a path's file stem is a valid module identifier (so it can load as a
@@ -855,8 +905,8 @@ if it is a customized module",
                 format!(
                     "module name `{module}` (from {}) is already taken by {} — module names \
 come from file names, capitalized",
-                    file_name(path),
-                    file_name(&previous.path)
+                    path.display(),
+                    previous.path.display()
                 ),
             ));
         }

@@ -2483,3 +2483,30 @@ fn hovering_an_impure_external_shows_its_read_classes() {
     );
     assert_eq!(hover("T.pure").as_deref(), Some("T.pure : () => float"));
 }
+
+#[cfg(feature = "manifest")]
+#[test]
+fn shared_sources_are_flat_and_follow_the_entry_on_disk() {
+    use functor_lang::project::project_files;
+    let scratch = Scratch::new("shared", &[("common.fun", "let answer = 42")]);
+    let game = scratch.dir.join("game");
+    fs::create_dir_all(game.join("src")).unwrap();
+    let shared = scratch.dir.join("shared");
+    fs::create_dir(&shared).unwrap();
+    fs::rename(&scratch.entry, shared.join("common.fun")).unwrap();
+    fs::write(shared.join("bad-name.fun"), "broken").unwrap();
+    fs::write(shared.join("ignore.txt"), "broken").unwrap();
+    let entry = game.join("src/game.fun");
+    fs::write(&entry, "let init = Common.answer").unwrap();
+    let manifest = game.join("functor.json");
+    fs::write(&manifest, r#"{"entry":"src/game.fun","sources":["../shared","../shared","src"]}"#).unwrap();
+    assert_eq!(project_files(&entry).unwrap(), [entry.clone(), shared.join("common.fun").canonicalize().unwrap()]);
+    let load = || functor_lang::project::load(&entry);
+    load().unwrap_or_else(|e| panic!("{}", e.render()));
+    fs::write(shared.join("game.fun"), "let x = 0").unwrap();
+    assert!(load().err().unwrap().message.contains("already taken"));
+    for bad in [r#"["../missing"]"#, r#"["../.."]"#, r#"["/"]"#, "true", "[42]"] {
+        fs::write(&manifest, format!(r#"{{"sources":{bad}}}"#)).unwrap();
+        assert!(project_files(&entry).unwrap_err().to_string().contains("sources"));
+    }
+}

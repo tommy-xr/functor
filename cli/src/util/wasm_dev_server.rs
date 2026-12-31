@@ -1,4 +1,5 @@
 use std::io;
+use std::path::{Path, PathBuf};
 
 use warp::{http::Response, Filter};
 
@@ -79,27 +80,30 @@ pub(crate) fn render_functor_lang_index(
         .replace("\"__FUNCTOR_LANG_ENTRY_MODULE__\"", &module_literal)
 }
 
-/// The project's file list as URLs relative to the served directory (entry
-/// first, then sibling `.fun`/`.funi` files) — the same set the desktop
-/// producer links (`functor_lang::project::project_files`), made relative so the web
-/// runtime fetches each from the dev server's filesystem route. Falls back to
-/// just the entry if the directory can't be scanned.
-pub(crate) fn project_file_urls(working_directory: &str, entry: &str) -> Vec<String> {
-    let entry_path = std::path::Path::new(working_directory).join(entry);
-    let paths = match functor_lang::project::project_files(&entry_path) {
-        Ok(paths) => paths,
-        Err(_) => return vec![entry.to_string()],
-    };
-    let root = std::path::Path::new(working_directory);
-    paths
-        .iter()
-        .map(|p| {
-            p.strip_prefix(root)
-                .unwrap_or(p)
-                .to_string_lossy()
-                .replace('\\', "/")
-        })
-        .collect()
+// The browser sees one flat module space. Only the selected source files get
+// URLs alongside the entry. Never expose a shared directory as an asset root.
+pub(crate) struct WebSources {
+    pub urls: Vec<String>,
+    pub shared: Vec<(String, PathBuf)>,
+}
+
+pub(crate) fn project_file_urls(working_directory: &str, entry: &str) -> io::Result<WebSources> {
+    let root = Path::new(working_directory);
+    let entry_path = root.join(entry);
+    let mut urls = Vec::new();
+    let mut shared = Vec::new();
+    for path in functor_lang::project::project_files(&entry_path)? {
+        let public = entry_path.with_file_name(path.file_name().unwrap());
+        let url = public.strip_prefix(root).unwrap_or(&public).to_string_lossy().replace('\\', "/");
+        if path != public {
+            if public.exists() || urls.contains(&url) {
+                return Err(io::Error::other(format!("duplicate source URL: {url}")));
+            }
+            shared.push((url.clone(), path));
+        }
+        urls.push(url);
+    }
+    Ok(WebSources { urls, shared })
 }
 
 impl WasmDevServer {
@@ -115,16 +119,17 @@ impl WasmDevServer {
         prefix: &str,
         module: &str,
     ) -> Result<(), io::Error> {
-        let files = project_file_urls(working_directory, entry);
+        let files = project_file_urls(working_directory, entry)?;
         Self::serve(
             working_directory,
-            render_functor_lang_index(entry, &files, mouse_capture, cursor, prefix, module)
+            render_functor_lang_index(entry, &files.urls, mouse_capture, cursor, prefix, module)
                 .into_bytes(),
+            files.shared,
         )
         .await
     }
 
-    async fn serve(working_directory: &str, index_html: Vec<u8>) -> Result<(), io::Error> {
+    async fn serve(working_directory: &str, index_html: Vec<u8>, shared: Vec<(String, PathBuf)>) -> Result<(), io::Error> {
         let wd = working_directory.to_owned();
 
         // Define routes for each file
@@ -173,7 +178,21 @@ impl WasmDevServer {
             .boxed();
 
         // Route to serve files from the specified working directory
-        let route_filesystem = warp::fs::dir(wd);
+        let mut route_filesystem = warp::fs::dir(wd).boxed();
+        for (url, path) in shared {
+            let name = format!("/{}", url.trim_start_matches("./"));
+            let module = warp::path::full()
+                .and_then(move |p: warp::path::FullPath| {
+                    std::future::ready(if p.as_str() == name {
+                        Ok(())
+                    } else {
+                        Err(warp::reject::not_found())
+                    })
+                })
+                .untuple_one()
+                .and(warp::fs::file(path));
+            route_filesystem = module.or(route_filesystem).unify().boxed();
+        }
 
         // Combine all routes. `no-store` on everything: this is a dev server,
         // and the index page + `.fun` source are re-generated per run — without

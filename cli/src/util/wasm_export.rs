@@ -78,10 +78,10 @@ pub fn export_functor_lang_wasm(
     // Every module baked into the index's file list must be fetchable from
     // the bundle — a listed-but-uncopied module 404s at load time, a broken
     // bundle. Validate BEFORE the destructive wipe below, and fail loud.
-    let files = project_file_urls(working_directory, entry);
-    let unbundleable: Vec<&str> = files
+    let files = project_file_urls(working_directory, entry)?;
+    let unbundleable: Vec<&str> = files.urls
         .iter()
-        .filter(|f| !in_bundle(root, f))
+        .filter(|f| !files.shared.iter().any(|(url, _)| url == *f) && !in_bundle(root, f))
         .map(|f| f.as_str())
         .collect();
     if !unbundleable.is_empty() {
@@ -124,10 +124,15 @@ name {RESERVED_ROOT:?} at the project root): {} — rename or move them",
         .collect();
     copy_project(root, &out, true, &skip, &mut stats)?;
 
+    for (url, source) in &files.shared {
+        stats.bytes += std::fs::copy(source, out.join(url))?;
+        stats.files += 1;
+    }
+
     // The runtime files go in last so nothing in the project can shadow them.
     std::fs::write(
         out.join("index.html"),
-        render_functor_lang_index(entry, &files, mouse_capture, cursor, prefix, module),
+        render_functor_lang_index(entry, &files.urls, mouse_capture, cursor, prefix, module),
     )?;
     std::fs::write(out.join("scrubber.js"), SCRUBBER_JS)?;
     std::fs::write(out.join("page-glue.js"), PAGE_GLUE_JS)?;
@@ -316,6 +321,22 @@ mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
         }
+    }
+
+    #[test]
+    fn shared_modules_ship_beside_the_entry_without_other_files() {
+        let dir = TestDir::new("shared");
+        dir.write("game/functor.json", r#"{"sources":["../shared"]}"#);
+        dir.write("game/src/game.fun", "let init = Common.answer");
+        dir.write("shared/common.fun", "let answer = 42");
+        dir.write("shared/private.txt", "skip");
+        let root = dir.path().join("game");
+        let wd = root.to_str().unwrap();
+        let files = project_file_urls(wd, "src/game.fun").unwrap();
+        assert_eq!(files.urls, ["src/game.fun", "src/common.fun"]);
+        let export = export_functor_lang_wasm(wd, "src/game.fun", false, "visible", "", "", &[]).unwrap();
+        assert_eq!(fs::read_to_string(export.out_dir.join("src/common.fun")).unwrap(), "let answer = 42");
+        assert!(!export.out_dir.join("src/private.txt").exists());
     }
 
     #[test]

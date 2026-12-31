@@ -4033,6 +4033,22 @@ mod tests {
         (root.to_string_lossy().into_owned(), project)
     }
 
+    #[test]
+    fn shared_modules_reach_the_headset_and_refresh_on_edit() {
+        let (root, _) = loaded_project("shared-push", "let init = 0");
+        let root = std::path::PathBuf::from(root);
+        let entry = root.join("game.fun");
+        std::fs::create_dir(root.join("shared")).unwrap();
+        std::fs::write(root.join("functor.json"), r#"{"sources":["shared"]}"#).unwrap();
+        for n in [1, 2] {
+            let source = format!("let x = {n}");
+            std::fs::write(root.join("shared/common.fun"), &source).unwrap();
+            let files = super::read_project_files(&entry).unwrap();
+            assert_eq!(files, [("game.fun".into(), "let init = 0".into()), ("common.fun".into(), source)]);
+        }
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
     const MODULE_ROLE_SRC: &str = "let init = { n: 0.0 }\n\
 let tick = (m, dt, tts) => m\n\
 let draw = (m, tts) => Frame.create(Camera3D.lookAt(Vec3.make(0.0, 0.0, 5.0), \

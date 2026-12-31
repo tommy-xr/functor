@@ -240,6 +240,14 @@ it to load it as a module`) and the rest of the project loads normally. So
 a hyphenated file contributes nothing; rename it to make its definitions
 visible.
 
+To share code across engine projects, add `"sources": ["../shared"]` to
+`functor.json`. Paths are relative to the manifest, even for an entry in
+`src/`. Use a directory in the project or a sibling tree. Each directory
+contributes its immediate `.fun` and `.funi` files in filename order after
+the entry's siblings. Module names must be unique across directories. Use
+`Moving.step` for `../shared/moving.fun` as for a local module. Keep assets
+in each project and avoid symlinks in shared directories.
+
 A project may instead declare named **`entries`** (`{"entries": {"client":
 "client.fun", "server": "server.fun"}}`) — multiple program roots over the
 SAME directory of sibling modules; `functor --entry <name>` picks one
