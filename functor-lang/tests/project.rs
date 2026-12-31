@@ -2498,6 +2498,7 @@ fn shared_sources_are_flat_and_follow_the_entry_on_disk() {
     fs::write(shared.join("ignore.txt"), "broken").unwrap();
     let entry = game.join("src/game.fun");
     fs::write(&entry, "let init = Common.answer").unwrap();
+    fs::write(game.join("src/functor.json"), r#"{"entry":"other.fun","sources":["missing"]}"#).unwrap();
     let manifest = game.join("functor.json");
     fs::write(&manifest, r#"{"entry":"src/game.fun","sources":["../shared","../shared","src"]}"#).unwrap();
     assert_eq!(project_files(&entry).unwrap(), [entry.clone(), shared.join("common.fun").canonicalize().unwrap()]);
@@ -2506,7 +2507,7 @@ fn shared_sources_are_flat_and_follow_the_entry_on_disk() {
     fs::write(shared.join("game.fun"), "let x = 0").unwrap();
     assert!(load().err().unwrap().message.contains("already taken"));
     for bad in [r#"["../missing"]"#, r#"["../.."]"#, r#"["/"]"#, "true", "[42]"] {
-        fs::write(&manifest, format!(r#"{{"sources":{bad}}}"#)).unwrap();
+        fs::write(&manifest, format!(r#"{{"entry":"src/game.fun","sources":{bad}}}"#)).unwrap();
         assert!(project_files(&entry).unwrap_err().to_string().contains("sources"));
     }
 }

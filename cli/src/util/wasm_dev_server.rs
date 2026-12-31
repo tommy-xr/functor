@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -80,30 +81,46 @@ pub(crate) fn render_functor_lang_index(
         .replace("\"__FUNCTOR_LANG_ENTRY_MODULE__\"", &module_literal)
 }
 
-// The browser sees one flat module space. Only the selected source files get
-// URLs alongside the entry. Never expose a shared directory as an asset root.
+// Give shared files simple URLs regardless of the entry's directory or its
+// escaping. Only these modules are public, never their containing directory.
 pub(crate) struct WebSources {
     pub urls: Vec<String>,
-    pub shared: Vec<(String, PathBuf)>,
+    pub shared: HashMap<String, PathBuf>,
 }
 
 pub(crate) fn project_file_urls(working_directory: &str, entry: &str) -> io::Result<WebSources> {
     let root = Path::new(working_directory);
     let entry_path = root.join(entry);
     let mut urls = Vec::new();
-    let mut shared = Vec::new();
+    let mut shared = HashMap::new();
     for path in functor_lang::project::project_files(&entry_path)? {
-        let public = entry_path.with_file_name(path.file_name().unwrap());
-        let url = public.strip_prefix(root).unwrap_or(&public).to_string_lossy().replace('\\', "/");
-        if path != public {
-            if public.exists() || urls.contains(&url) {
+        if path.parent() == entry_path.parent() {
+            urls.push(path.strip_prefix(root).unwrap_or(&path).to_string_lossy().replace('\\', "/"));
+        } else {
+            let url = format!("__functor_shared/{}", path.file_name().unwrap().to_string_lossy());
+            if shared.insert(url.clone(), path).is_some() {
                 return Err(io::Error::other(format!("duplicate source URL: {url}")));
             }
-            shared.push((url.clone(), path));
+            urls.push(url);
         }
-        urls.push(url);
+    }
+    if !shared.is_empty() && root.join("__functor_shared").exists() {
+        return Err(io::Error::other("__functor_shared is reserved for shared modules"));
     }
     Ok(WebSources { urls, shared })
+}
+
+pub(super) fn shared_route(
+    files: HashMap<String, PathBuf>,
+) -> impl Filter<Extract = (String,), Error = warp::Rejection> + Clone {
+    let files = std::sync::Arc::new(files);
+    warp::get().and(warp::path::full()).and_then(move |p: warp::path::FullPath| {
+        let file = files.get(p.as_str().trim_start_matches('/')).cloned();
+        async move {
+            let path = file.ok_or_else(warp::reject::not_found)?;
+            tokio::fs::read_to_string(path).await.map_err(|_| warp::reject::not_found())
+        }
+    })
 }
 
 impl WasmDevServer {
@@ -129,7 +146,7 @@ impl WasmDevServer {
         .await
     }
 
-    async fn serve(working_directory: &str, index_html: Vec<u8>, shared: Vec<(String, PathBuf)>) -> Result<(), io::Error> {
+    async fn serve(working_directory: &str, index_html: Vec<u8>, shared: HashMap<String, PathBuf>) -> Result<(), io::Error> {
         let wd = working_directory.to_owned();
 
         // Define routes for each file
@@ -178,21 +195,7 @@ impl WasmDevServer {
             .boxed();
 
         // Route to serve files from the specified working directory
-        let mut route_filesystem = warp::fs::dir(wd).boxed();
-        for (url, path) in shared {
-            let name = format!("/{}", url.trim_start_matches("./"));
-            let module = warp::path::full()
-                .and_then(move |p: warp::path::FullPath| {
-                    std::future::ready(if p.as_str() == name {
-                        Ok(())
-                    } else {
-                        Err(warp::reject::not_found())
-                    })
-                })
-                .untuple_one()
-                .and(warp::fs::file(path));
-            route_filesystem = module.or(route_filesystem).unify().boxed();
-        }
+        let route_filesystem = shared_route(shared).or(warp::fs::dir(wd));
 
         // Combine all routes. `no-store` on everything: this is a dev server,
         // and the index page + `.fun` source are re-generated per run — without

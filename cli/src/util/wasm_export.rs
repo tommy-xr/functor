@@ -81,7 +81,7 @@ pub fn export_functor_lang_wasm(
     let files = project_file_urls(working_directory, entry)?;
     let unbundleable: Vec<&str> = files.urls
         .iter()
-        .filter(|f| !files.shared.iter().any(|(url, _)| url == *f) && !in_bundle(root, f))
+        .filter(|f| !files.shared.contains_key(*f) && !in_bundle(root, f))
         .map(|f| f.as_str())
         .collect();
     if !unbundleable.is_empty() {
@@ -108,6 +108,10 @@ name {RESERVED_ROOT:?} at the project root): {} — rename or move them",
         }
     }
     if out.exists() {
+        let destination = out.canonicalize()?;
+        if files.shared.values().any(|source| source.starts_with(&destination)) {
+            return Err(Error::other("refusing to erase shared sources inside dist/web"));
+        }
         std::fs::remove_dir_all(&out)?;
     }
 
@@ -124,6 +128,9 @@ name {RESERVED_ROOT:?} at the project root): {} — rename or move them",
         .collect();
     copy_project(root, &out, true, &skip, &mut stats)?;
 
+    if !files.shared.is_empty() {
+        std::fs::create_dir(out.join("__functor_shared"))?;
+    }
     for (url, source) in &files.shared {
         stats.bytes += std::fs::copy(source, out.join(url))?;
         stats.files += 1;
@@ -324,19 +331,35 @@ mod tests {
     }
 
     #[test]
-    fn shared_modules_ship_beside_the_entry_without_other_files() {
+    fn shared_sources_in_the_output_survive_a_refused_export() {
+        let dir = TestDir::new("shared-output");
+        dir.write("game.fun", "let init = 0");
+        dir.write("functor.json", r#"{"sources":["dist/web/shared"]}"#);
+        dir.write("dist/web/shared/common.fun", "let x = 1");
+        let wd = dir.path().to_str().unwrap();
+        let err = export_functor_lang_wasm(wd, "game.fun", false, "visible", "", "", &[]).unwrap_err();
+        assert!(err.to_string().contains("refusing to erase"));
+        assert!(dir.path().join("dist/web/shared/common.fun").exists());
+    }
+
+    #[tokio::test]
+    async fn shared_modules_ship_without_other_files() {
         let dir = TestDir::new("shared");
-        dir.write("game/functor.json", r#"{"sources":["../shared"]}"#);
-        dir.write("game/src/game.fun", "let init = Common.answer");
+        dir.write("game/functor.json", r#"{"entry":"my game/game.fun","sources":["../shared"]}"#);
+        dir.write("game/my game/game.fun", "let init = Common.answer");
         dir.write("shared/common.fun", "let answer = 42");
         dir.write("shared/private.txt", "skip");
         let root = dir.path().join("game");
         let wd = root.to_str().unwrap();
-        let files = project_file_urls(wd, "src/game.fun").unwrap();
-        assert_eq!(files.urls, ["src/game.fun", "src/common.fun"]);
-        let export = export_functor_lang_wasm(wd, "src/game.fun", false, "visible", "", "", &[]).unwrap();
-        assert_eq!(fs::read_to_string(export.out_dir.join("src/common.fun")).unwrap(), "let answer = 42");
-        assert!(!export.out_dir.join("src/private.txt").exists());
+        let files = project_file_urls(wd, "my game/game.fun").unwrap();
+        assert_eq!(files.urls, ["my game/game.fun", "__functor_shared/common.fun"]);
+        let route = crate::util::wasm_dev_server::shared_route(files.shared);
+        let response = warp::test::request().path("/__functor_shared/common.fun").reply(&route).await;
+        assert_eq!(response.body(), "let answer = 42");
+        assert_eq!(warp::test::request().path("/__functor_shared/private.txt").reply(&route).await.status(), 404);
+        let export = export_functor_lang_wasm(wd, "my game/game.fun", false, "visible", "", "", &[]).unwrap();
+        assert_eq!(fs::read_to_string(export.out_dir.join("__functor_shared/common.fun")).unwrap(), "let answer = 42");
+        assert!(!export.out_dir.join("__functor_shared/private.txt").exists());
     }
 
     #[test]

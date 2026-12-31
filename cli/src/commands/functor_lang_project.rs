@@ -4034,7 +4034,7 @@ mod tests {
     }
 
     #[test]
-    fn shared_modules_reach_the_headset_and_refresh_on_edit() {
+    fn shared_modules_update_the_quest_source_payload_on_edit() {
         let (root, _) = loaded_project("shared-push", "let init = 0");
         let root = std::path::PathBuf::from(root);
         let entry = root.join("game.fun");
@@ -4043,7 +4043,8 @@ mod tests {
         for n in [1, 2] {
             let source = format!("let x = {n}");
             std::fs::write(root.join("shared/common.fun"), &source).unwrap();
-            let files = super::read_project_files(&entry).unwrap();
+            let payload = super::read_project_json(&entry).unwrap();
+            let files: Vec<(String, String)> = serde_json::from_str(&payload).unwrap();
             assert_eq!(files, [("game.fun".into(), "let init = 0".into()), ("common.fun".into(), source)]);
         }
         std::fs::remove_dir_all(root).unwrap();

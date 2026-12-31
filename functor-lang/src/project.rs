@@ -650,7 +650,7 @@ fn scan_project_dir(entry_path: &Path) -> std::io::Result<(Vec<PathBuf>, Vec<Pat
     let mut skipped = Vec::new();
     scan_modules(&dir, Some(entry_path), &mut kept, &mut skipped)?;
     #[cfg(feature = "manifest")]
-    for source in source_dirs(&dir)? {
+    for source in source_dirs(&dir, entry_path)? {
         scan_modules(&source, None, &mut kept, &mut skipped)?;
     }
     Ok((kept, skipped))
@@ -689,15 +689,37 @@ fn scan_modules(
 // Resolve relative to the manifest even when the entry is in src/. Keep explicitly
 // shared sources within the project or a sibling directory, including through links.
 #[cfg(feature = "manifest")]
-fn source_dirs(dir: &Path) -> std::io::Result<Vec<PathBuf>> {
+fn source_dirs(dir: &Path, entry: &Path) -> std::io::Result<Vec<PathBuf>> {
     use std::io::Error;
     let entry_dir = dir.canonicalize()?;
-    let Some(root) = entry_dir.ancestors().find(|p| p.join("functor.json").is_file()) else {
-        return Ok(Vec::new());
-    };
+    let path = entry_dir.join(entry.file_name().unwrap_or_default());
+    // A nested manifest may describe a different program in the same tree.
+    // Only a manifest that names this entry supplies its sources.
+    for root in entry_dir.ancestors() {
+        let file = root.join("functor.json");
+        if !file.is_file() {
+            continue;
+        }
+        let json: serde_json::Value = serde_json::from_slice(&std::fs::read(&file)?)
+            .map_err(|e| Error::other(format!("{}: {e}", file.display())))?;
+        let owns = if let Some(entries) = json.get("entries").and_then(|v| v.as_object()) {
+            entries.values().any(|v| {
+                v.as_str().or_else(|| v.get("file")?.as_str()).is_some_and(|name| root.join(name) == path)
+            })
+        } else {
+            root.join(json["entry"].as_str().unwrap_or("game.fun")) == path
+        };
+        if owns {
+            return resolve_sources(root, &entry_dir, &json);
+        }
+    }
+    Ok(Vec::new())
+}
+
+#[cfg(feature = "manifest")]
+fn resolve_sources(root: &Path, entry_dir: &Path, json: &serde_json::Value) -> std::io::Result<Vec<PathBuf>> {
+    use std::io::Error;
     let file = root.join("functor.json");
-    let json: serde_json::Value = serde_json::from_slice(&std::fs::read(&file)?)
-        .map_err(|e| Error::other(format!("{}: {e}", file.display())))?;
     let Some(sources) = json.get("sources") else { return Ok(Vec::new()) };
     let invalid = || Error::other(format!("{}: sources must be an array of relative directory names", file.display()));
     let mut dirs = Vec::new();
