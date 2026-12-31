@@ -752,6 +752,11 @@ fn closing_stdin_stops_launched_games_and_spares_attached_ones() {
             .unwrap();
     let game = launched["url"].as_str().unwrap().to_string();
     assert!(answers(&game));
+    let info: Value = serde_json::from_reader(client().get(&game).send().unwrap()).unwrap();
+    let id = info["launch_id"].as_str().unwrap();
+    assert!(answers(&format!("{game}/launch/{id}")));
+    let stale = client().post(format!("{game}/launch/stale/reset")).send().unwrap();
+    assert_eq!(stale.status(), 409);
 
     drop(server.stdin.take());
     let status = wait_exit(&mut server.child, Duration::from_secs(10)).expect("exits on stdin EOF");

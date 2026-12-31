@@ -25,6 +25,7 @@ app = ["dep:functor-app"]
 whisper = ["app", "functor-app/whisper"]
 
 [dependencies]
+uuid = { version = "1", features = ["v4"] }
 # The Functor Lang language, for `language: "functor-lang"` projects (docs/functor-lang.md Track C4).
 functor-lang = { path = "../functor-lang" }
 # Engine-bundled `.fun` modules and host `.funi` interfaces, shared with the

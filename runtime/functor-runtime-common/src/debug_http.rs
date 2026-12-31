@@ -48,13 +48,14 @@ pub fn spawn(
 }
 
 fn spawn_listener(listener: TcpListener) -> std::io::Result<mpsc::Receiver<DebugRequest>> {
+    let launch = std::env::var(debug_protocol::LAUNCH_ID_ENV).ok();
     let (tx, rx) = mpsc::channel::<DebugRequest>();
     std::thread::Builder::new()
         .name("functor-debug-http".to_string())
         .spawn(move || {
             for stream in listener.incoming() {
                 let Ok(stream) = stream else { continue };
-                if handle(stream, &tx).is_none() {
+                if handle_launch(stream, &tx, launch.as_deref()).is_none() {
                     break;
                 }
             }
@@ -141,7 +142,12 @@ fn ask<Q, T>(
 }
 
 /// `None` means the frame-loop receiver is gone and the accept loop should end.
-fn handle(mut stream: TcpStream, tx: &mpsc::Sender<DebugRequest>) -> Option<()> {
+#[cfg(test)]
+fn handle(stream: TcpStream, tx: &mpsc::Sender<DebugRequest>) -> Option<()> {
+    handle_launch(stream, tx, None)
+}
+
+fn handle_launch(mut stream: TcpStream, tx: &mpsc::Sender<DebugRequest>, launch: Option<&str>) -> Option<()> {
     let _ = stream.set_read_timeout(Some(CLIENT_TIMEOUT));
     let _ = stream.set_write_timeout(Some(CLIENT_TIMEOUT));
     let mut reader = match stream.try_clone() {
@@ -199,6 +205,19 @@ fn handle(mut stream: TcpStream, tx: &mpsc::Sender<DebugRequest>) -> Option<()> 
     }
     let cors_origin = origin.as_deref();
 
+    // A stale launcher must fail before dispatch. Older servers also
+    // reject these paths as unknown if the port has been reused.
+    let path = if let Some(rest) = path.strip_prefix("/launch/") {
+        let (id, route) = rest.split_at(rest.find('/').unwrap_or(rest.len()));
+        if id.is_empty() || Some(id) != launch {
+            respond_text(&mut stream, cors_origin, 409, "Conflict", "different runtime launch");
+            return Some(());
+        }
+        route
+    } else {
+        path
+    };
+
     match (method, path) {
         ("OPTIONS", path) if is_protocol_path(path) => respond_bytes(
             &mut stream,
@@ -214,7 +233,7 @@ fn handle(mut stream: TcpStream, tx: &mpsc::Sender<DebugRequest>) -> Option<()> 
             200,
             "OK",
             "application/json",
-            debug_protocol::discovery_json().as_bytes(),
+            debug_protocol::launch_discovery(launch).as_bytes(),
         ),
         ("POST", "/capture") => {
             // Capture takes no body, but one sent must still be read: closing
@@ -1726,6 +1745,27 @@ mod tests {
             stream.read_to_string(&mut response).unwrap();
             response
         })
+    }
+
+    #[test]
+    fn scoped_routes_check_the_launch_before_dispatch() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let (tx, rx) = mpsc::channel();
+        let send = |launch, request: &str| {
+            let client = connect(&listener, format!("{request} HTTP/1.1\r\nContent-Length: 0\r\n\r\n"));
+            handle_launch(listener.accept().unwrap().0, &tx, launch).unwrap();
+            client.join().unwrap()
+        };
+        for route in ["GET /", "GET /launch/one/"] {
+            let response = send(Some("one"), route);
+            let (_, body) = response.split_once("\r\n\r\n").unwrap();
+            assert_eq!(serde_json::from_str::<serde_json::Value>(body).unwrap()["launch_id"], "one");
+        }
+        for launch in [Some("two"), None] {
+            let response = send(launch, "POST /launch/one/reset");
+            assert!(response.starts_with("HTTP/1.1 409"), "{response}");
+        }
+        assert!(rx.try_recv().is_err());
     }
 
     #[test]

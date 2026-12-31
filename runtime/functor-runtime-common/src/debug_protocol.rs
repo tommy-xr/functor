@@ -351,7 +351,12 @@ pub const DEBUG_PROTOCOL_SERVICE: &str = "functor debug runtime";
 /// 72 adds `GET /ui` ([`crate::ui_controls`]).
 ///
 /// 73 adds `GET /physics` ([`crate::physics_summary`]).
-pub const DEBUG_PROTOCOL_VERSION: u32 = 73;
+///
+/// 74 adds optional `launch_id` discovery and launch-scoped routes.
+pub const DEBUG_PROTOCOL_VERSION: u32 = 74;
+
+/// A launcher supplies a fresh id for its child. Public, not a credential.
+pub const LAUNCH_ID_ENV: &str = "FUNCTOR_DEBUG_LAUNCH_ID";
 
 /// The well-known localhost port `functor develop` serves this protocol on
 /// when no explicit `--debug-port` is given, so an agent can attach to a
@@ -586,16 +591,23 @@ pub const DEBUG_ROUTES: &[DebugRoute] = &[
 
 /// Build the JSON body returned by `GET /` on every runtime target.
 pub fn discovery_json() -> String {
+    launch_discovery(None)
+}
+
+pub(crate) fn launch_discovery(launch_id: Option<&str>) -> String {
     let endpoints: BTreeMap<_, _> = DEBUG_ROUTES
         .iter()
         .map(|route| (route.label(), route.description))
         .collect();
-    serde_json::json!({
+    let mut info = serde_json::json!({
         "service": DEBUG_PROTOCOL_SERVICE,
         "protocol_version": DEBUG_PROTOCOL_VERSION,
         "endpoints": endpoints,
-    })
-    .to_string()
+    });
+    if let Some(id) = launch_id {
+        info["launch_id"] = serde_json::Value::String(id.to_owned());
+    }
+    info.to_string()
 }
 
 /// `GET /state`'s `pointer` (v45): whether the game takes the mouse captured
