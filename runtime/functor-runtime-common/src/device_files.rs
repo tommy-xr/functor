@@ -118,6 +118,10 @@ impl DeviceFiles {
         self.state.lock().unwrap_or_else(|e| e.into_inner())
     }
 
+    pub fn session(&self) -> Option<ProjectSession> {
+        self.lock().session.clone()
+    }
+
     /// A load, from a host session (`run vr`) or none (pushed files only).
     /// Another session forgets what the last one fetched, confirmed or ruled
     /// missing; the store stays. Whether it was another.

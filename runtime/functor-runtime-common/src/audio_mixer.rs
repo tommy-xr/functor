@@ -168,7 +168,7 @@ impl Sound {
         // A NaN from a float WAV would reach the output.
         let sample = |frame: usize, channel: usize| {
             let s = samples[frame.min(frames - 1) * channels + channel];
-            if s.is_finite() { s } else { 0.0 }
+            if s.is_finite() { s.clamp(-1.0, 1.0) } else { 0.0 }
         };
         let (from, to) = (rate as u64, RATE as u64);
         let length = ((frames as u64 * to).div_ceil(from)) as usize;
@@ -324,7 +324,9 @@ enum Load {
     /// Evicted on the host reply. Bound the wait if the host disappears.
     Fetching(Instant),
     Ready(Arc<Sound>),
-    /// Transient read and capacity errors retry without a file change.
+    /// Retry only after a voice ends or a file changes.
+    Full,
+    /// Transient read errors retry without a file change.
     Failed(Option<Instant>),
 }
 
@@ -349,6 +351,7 @@ pub struct Player {
     voices: HashMap<String, LoopVoice>,
     listener: Listener,
     sounds: HashMap<String, Load>,
+    at_capacity: bool,
     /// The decode thread's inbox (path and ticket) and its results. It ends
     /// with the inbox.
     decodes: mpsc::Sender<(String, u64)>,
@@ -368,6 +371,7 @@ type Decoded = (String, u64, DecodeResult);
 enum DecodeResult {
     Ready(Arc<Sound>),
     Fetching,
+    Full,
     Transient(String),
     Invalid(String),
 }
@@ -395,7 +399,7 @@ fn decoder(cache: Arc<AssetCache>, limit: usize) -> (mpsc::Sender<(String, u64)>
                 Err(e) if read => DecodeResult::Invalid(e),
                 Err(_) if reader.is_some_and(|r| r.pending(&name)) => DecodeResult::Fetching,
                 Err(e) => DecodeResult::Transient(e),
-                Ok(None) => DecodeResult::Transient(format!("'{name}': decoded audio budget exhausted")),
+                Ok(None) => DecodeResult::Full,
                 Ok(Some(sound)) => {
                     let sound = Arc::new(sound);
                     live.push(Arc::downgrade(&sound));
@@ -435,6 +439,7 @@ pub fn player(asset_cache: Arc<AssetCache>) -> (Player, Mixer) {
         voices: HashMap::new(),
         listener: Listener::from_eye_target_up([0.0; 3], [0.0, 0.0, 1.0], [0.0, 1.0, 0.0]),
         sounds: HashMap::new(),
+        at_capacity: false,
         decodes,
         decoded,
         waiting: Vec::new(),
@@ -454,6 +459,9 @@ pub fn player(asset_cache: Arc<AssetCache>) -> (Player, Mixer) {
 impl Player {
     /// The `playThen` tokens that finished since the last call.
     pub fn finished(&mut self) -> Vec<u64> {
+        if self.at_capacity && !self.ended.is_empty() {
+            self.retry_full();
+        }
         let ended = std::iter::from_fn(|| self.ended.pop().ok());
         ended.filter_map(|voice| self.live.remove(&voice.id).flatten()).collect()
     }
@@ -487,6 +495,8 @@ impl Player {
         }
         if let Some(scene) = scene {
             self.reconcile_scene(scene);
+        } else if !self.voices.is_empty() {
+            self.reconcile_scene(&AudioScene::new(Vec::new()));
         }
         self.flush();
         // Loops follow their source and the listener. Behind a full queue
@@ -503,9 +513,23 @@ impl Player {
         }
     }
 
+    fn retry_full(&mut self) {
+        self.sounds.retain(|_, load| !matches!(load, Load::Full));
+        self.at_capacity = false;
+    }
+
+    /// The previous project resumed after a failed load. Its host requests
+    /// were cleared by the attempted session switch.
+    pub fn retry_reads(&mut self) {
+        self.sounds.retain(|_, load| !matches!(load, Load::Fetching(_) | Load::Decoding(_)));
+    }
+
     /// Forget a sound whose bytes changed: one-shots in flight finish, loops
     /// restart with the new bytes.
     pub fn evict_asset(&mut self, path: &str) {
+        if self.at_capacity {
+            self.retry_full();
+        }
         self.sounds.remove(path);
         self.warned.remove(path);
         let stale = self.voices.iter().filter(|(_, voice)| voice.source.sound == path);
@@ -518,6 +542,7 @@ impl Player {
     /// Forget every sound: another project may use the same paths.
     pub fn evict_all(&mut self) {
         self.sounds.clear();
+        self.at_capacity = false;
         self.warned.clear();
         for command in self.waiting.drain(..) {
             record_one_shot(&command, false);
@@ -537,7 +562,7 @@ impl Player {
         }
         let sound = match self.sound(sound) {
             Load::Decoding(_) | Load::Fetching(_) => return self.wait(command),
-            Load::Failed(_) => return record_one_shot(&command, false),
+            Load::Full | Load::Failed(_) => return record_one_shot(&command, false),
             Load::Ready(sound) => sound,
         };
         let gains = gains(&self.listener, *gain, *position);
@@ -557,6 +582,9 @@ impl Player {
             if let Some(older) = older {
                 record_one_shot(&self.waiting.remove(older), false);
             }
+        }
+        if self.waiting.len() >= MAX_VOICES {
+            return record_one_shot(&command, false);
         }
         self.waiting.push(command);
     }
@@ -664,6 +692,25 @@ impl Player {
                 let load = match sound {
                     DecodeResult::Ready(sound) => Load::Ready(sound),
                     DecodeResult::Fetching => Load::Fetching(Instant::now()),
+                    DecodeResult::Full => {
+                        // Only the cache owns idle samples. Keep voices and shots
+                        // whose decode landed earlier in this batch.
+                        let before = self.sounds.len();
+                        self.sounds.retain(|name, load| {
+                            !matches!(load, Load::Ready(sound) if Arc::strong_count(sound) == 1)
+                                || self.waiting.iter().any(|cmd| {
+                                    let AudioCommand::PlayOneShot { sound, .. } = cmd;
+                                    sound == name
+                                })
+                        });
+                        if self.sounds.len() < before {
+                            self.sounds.remove(&path);
+                            self.sound(&path);
+                            continue;
+                        }
+                        self.at_capacity = true;
+                        Load::Full
+                    }
                     DecodeResult::Transient(e) => self.failed(&path, &e),
                     DecodeResult::Invalid(e) => {
                         log::warn!("[audio] '{path}': {e}");
@@ -964,8 +1011,8 @@ mod tests {
         heard.extend(render(&mut mixer, 500));
         assert!(near(heard[1499][0], 0.1));
         assert_eq!(mixer.voices.len(), 1);
-        // Gone from the soundscape.
-        player.frame(ears(), Vec::new(), Some(&scene(&[])));
+        // Hot reload removed the soundscape hook.
+        player.frame(ears(), Vec::new(), None);
         heard.extend(render(&mut mixer, 500));
         assert_eq!(heard[1999], [0.0; 2]);
         assert!(mixer.voices.is_empty());
@@ -1021,12 +1068,26 @@ mod tests {
         player.evict_asset("a.wav");
         player.sound("a.wav");
         settle(&mut player, None);
-        let Some(Load::Failed(Some(at))) = player.sounds.get_mut("a.wav") else { panic!("expected retry") };
+        assert!(matches!(player.sound("a.wav"), Load::Full));
         drop(old);
-        *at -= RETRY;
+        player.retry_full();
         player.sound("a.wav");
         settle(&mut player, None);
         assert!(matches!(player.sound("a.wav"), Load::Ready(_)));
+    }
+
+    #[test]
+    fn a_new_sound_reclaims_idle_samples_without_a_file_change() {
+        let _guard = ONE_SHOTS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let wav = wav(&[0.1; 800], 1, RATE);
+        let (mut player, mut mixer, cache) = playing(&[("a.wav", wav.clone()), ("b.wav", wav)]);
+        (player.decodes, player.decoded) = decoder(cache, 800);
+        for (id, path) in [(1, "a.wav"), (2, "b.wav")] {
+            one_shots(&mut player, vec![AudioCommand::play_one_shot_token(id, path.into())]);
+            settle(&mut player, None);
+            render(&mut mixer, 900);
+            assert_eq!(player.finished(), vec![id]);
+        }
     }
 
     #[test]

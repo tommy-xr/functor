@@ -34,7 +34,7 @@ use functor_runtime_common::asset::AssetCache;
 use functor_runtime_common::audio::Listener;
 use functor_runtime_common::debug_protocol::{
     CaptureError, Captured, DebugRequest, DisplayRefreshRate, InputCommand, MirrorSnapshot, RuntimeState,
-    RuntimeView, RuntimeViewport, PickCommand, PickHand,
+    RuntimeView, RuntimeViewport, PickCommand, PickHand, ProjectSession,
 };
 use functor_runtime_common::device_files::DeviceFiles;
 use functor_runtime_common::environment_depth::EnvironmentDepthSource;
@@ -956,6 +956,7 @@ struct DebugLoopState {
     loading_game: bool,
     /// Keep the current voices if a replacement fails to load.
     audio_session_changed: bool,
+    running_session: Option<ProjectSession>,
     game: bool,
 }
 
@@ -992,9 +993,10 @@ impl DebugLoopState {
     }
 
     /// A `/load-project` ended: which program runs now, or why it failed.
-    fn loaded(&mut self, result: &Result<String, String>, audio: &mut audio::Audio, sim: &mut SimDriver) {
+    fn loaded(&mut self, result: &Result<String, String>, audio: &mut audio::Audio, sim: &mut SimDriver, files: &DeviceFiles) {
         match result {
             Ok(_) => {
+                self.running_session = files.session();
                 if std::mem::take(&mut self.audio_session_changed) {
                     audio.player.resumed(sim.take_one_shots());
                     audio.player.evict_all();
@@ -1008,7 +1010,13 @@ impl DebugLoopState {
                     false => self.load_status.succeeded(),
                 }
             }
-            Err(message) => self.load_status.fail(message.clone(), Instant::now()),
+            Err(message) => {
+                if std::mem::take(&mut self.audio_session_changed) {
+                    files.begin(self.running_session.clone());
+                    audio.player.retry_reads();
+                }
+                self.load_status.fail(message.clone(), Instant::now());
+            }
         }
     }
 
@@ -1551,7 +1559,7 @@ desktop runtime's --headless/--debug-port path"
                     if result.is_ok() {
                         link::set_project(name);
                     }
-                    debug.loaded(&result, audio, sim);
+                    debug.loaded(&result, audio, sim, device_files);
                     let _ = response.send(result);
                 }
             }
@@ -2308,7 +2316,7 @@ pub fn android_main(app: AndroidApp) {
                 if result.is_ok() {
                     link::set_project(name);
                 }
-                debug.loaded(&result, &mut audio, &mut sim);
+                debug.loaded(&result, &mut audio, &mut sim, &device_files);
                 let _ = response.send(result);
             }
         }
@@ -2594,6 +2602,10 @@ pub fn android_main(app: AndroidApp) {
         }
 
         let now = Instant::now();
+        // Discard stale shots before the first fresh ticks can add their own.
+        if std::mem::take(&mut one_shots_stale) {
+            audio.player.resumed(sim.take_one_shots());
+        }
         let real_delta = last_frame_at
             .replace(now)
             .map_or(0.0, |last| now.duration_since(last).as_secs_f32());
@@ -2704,10 +2716,6 @@ pub fn android_main(app: AndroidApp) {
                 live && session_focused && xr_actions.pulse(&session, pulse)
             });
             one_shots = std::mem::take(&mut fresh.audio_commands);
-            // Arrivals during a gap in tracking queue theirs: no burst.
-            if std::mem::take(&mut one_shots_stale) {
-                audio.player.resumed(std::mem::take(&mut one_shots));
-            }
             let foveation = fresh.settings.as_ref().and_then(|settings| settings.xr.foveation);
             if foveation_available && foveation != applied_foveation {
                 apply_foveation(&instance, &session, &eyes, shared.as_ref(), foveation);
