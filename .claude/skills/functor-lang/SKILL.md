@@ -767,8 +767,8 @@ let withdraw = (acct: Account, amt: float): Account
   false clause wins:
   ``contract of `withdraw` failed: `requires amt <= acct.balance` (50 <= 20) —
   called with acct = { balance: 20 }, amt = 50`` (plus `— returned …` for an
-  `ensures`). Only a clause that IS one comparison shows its sides, so prefer
-  two clauses to an `&&`. The error does not say where the call was.
+  `ensures`). For a chain of `&&`, the error points to the first false operand
+  and shows its sides if it is a comparison. An `||` stays one operand.
 - **A clause ends** at the next `requires`/`ensures` or at the function's `=>`.
   It is a full expression, but a lambda in one must sit inside brackets:
   `requires xs |> List.all((x) => x > 0.0)`. So `requires (a > 0.0) => body`
