@@ -2511,3 +2511,23 @@ fn shared_sources_are_flat_and_follow_the_entry_on_disk() {
         assert!(project_files(&entry).unwrap_err().to_string().contains("sources"));
     }
 }
+
+#[cfg(feature = "manifest")]
+#[test]
+fn selected_root_wins_when_two_manifests_claim_the_same_entry() {
+    use functor_lang::project::{load_with_bundled_modules_in, project_files_in};
+    let scratch = Scratch::new("owners", &[("functor.json", r#"{"entry":"app/game.fun","sources":["common"]}"#)]);
+    let app = scratch.dir.join("app");
+    let common = scratch.dir.join("common");
+    fs::create_dir(&app).unwrap();
+    fs::create_dir(&common).unwrap();
+    fs::write(app.join("functor.json"), r#"{"entry":"game.fun"}"#).unwrap();
+    fs::write(common.join("rules.fun"), "let value = 42").unwrap();
+    let entry = app.join("game.fun");
+    fs::write(&entry, "let init = Rules.value").unwrap();
+    let outer = Some(scratch.dir.as_path());
+    assert_eq!(project_files_in(&entry, outer).unwrap().len(), 2);
+    assert_eq!(project_files_in(&entry, Some(&app)).unwrap(), [entry.clone()]);
+    load_with_bundled_modules_in(&entry, &Default::default(), &[], outer)
+        .unwrap_or_else(|e| panic!("{}", e.render()));
+}

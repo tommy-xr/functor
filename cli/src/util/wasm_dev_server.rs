@@ -93,7 +93,7 @@ pub(crate) fn project_file_urls(working_directory: &str, entry: &str) -> io::Res
     let entry_path = root.join(entry);
     let mut urls = Vec::new();
     let mut shared = HashMap::new();
-    for path in functor_lang::project::project_files(&entry_path)? {
+    for path in functor_lang::project::project_files_in(&entry_path, Some(root))? {
         if path.parent() == entry_path.parent() {
             urls.push(path.strip_prefix(root).unwrap_or(&path).to_string_lossy().replace('\\', "/"));
         } else {

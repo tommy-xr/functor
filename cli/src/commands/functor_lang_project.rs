@@ -469,10 +469,11 @@ impl FunctorLangProject {
     /// `config`'s `Config.external` declarations, from the project on disk
     /// (see [`Self::config_externals`]).
     fn externals(&self, working_directory: &str) -> Result<Vec<ExternalPrefix>, Error> {
-        let project = functor_lang::project::load_with_bundled_modules(
+        let project = functor_lang::project::load_with_bundled_modules_in(
             &self.entry_path(working_directory)?,
             &std::collections::HashMap::new(),
             &functor_prelude::bundled_modules(),
+            Some(Path::new(working_directory)),
         )
         .map_err(CodedError::located)?;
         self.config_externals(&project)
@@ -614,10 +615,11 @@ value `config` doesn't use"
         // Inject the engine's bundled `.fun` modules and `.funi` interfaces
         // so reusable modules such as `Animator` execute and host externals
         // such as `Scene.*` typecheck against their real types.
-        let project = match functor_lang::project::load_with_bundled_modules(
+        let project = match functor_lang::project::load_with_bundled_modules_in(
             &path,
             &std::collections::HashMap::new(),
             &functor_prelude::bundled_modules(),
+            Some(Path::new(working_directory)),
         ) {
             Ok(project) => project,
             Err(e) => {
@@ -1499,7 +1501,7 @@ project root, not from {}/",
         // Load only after every initial file is resident, so top-level
         // `File.bytes` sees the data. Keep retries for a cable reconnect
         // between the readiness probe and this request.
-        let files = read_project_json(&entry_path)?;
+        let files = read_project_json(&entry_path, project_root)?;
         let mut attempted = None;
         let mut fetch_rounds = 0;
         for _ in 0..20 {
@@ -1617,7 +1619,7 @@ project root, not from {}/",
             }
             // Atomic-save editors briefly unlink files mid-save; wait for
             // the next poll rather than failing the loop.
-            let Ok(current) = read_project_json(&entry_path) else {
+            let Ok(current) = read_project_json(&entry_path, project_root) else {
                 continue;
             };
             let Ok(ProjectFiles {
@@ -1647,7 +1649,7 @@ project root, not from {}/",
             }
             // An asset add/rename can regenerate assets.fun during `build`.
             // Sync and push the exact post-build snapshots, in that order.
-            let current = read_project_json(&entry_path)?;
+            let current = read_project_json(&entry_path, project_root)?;
             let scan = project_asset_files(project_root, &external)?;
             warn_escaped_links(&scan.escaped, &mut escaped);
             let current_assets = scan.files;
@@ -2570,14 +2572,14 @@ fn post_asset_manifest(addr: &str, paths: &[&str]) -> Result<(u16, String), Erro
 /// JSON array of `[file name, source]` pairs, entry FIRST (`file = module`,
 /// so names are enough). Serialized once: the watch loop's change-compare
 /// and the POST body are the same string.
-fn read_project_json(entry_path: &Path) -> Result<String, Error> {
-    serde_json::to_string(&read_project_files(entry_path)?).map_err(Error::other)
+fn read_project_json(entry_path: &Path, root: &Path) -> Result<String, Error> {
+    serde_json::to_string(&read_project_files(entry_path, root)?).map_err(Error::other)
 }
 
 /// The project's `.fun`/`.funi` files as `(file name, source)`, entry FIRST.
-pub(crate) fn read_project_files(entry_path: &Path) -> Result<Vec<(String, String)>, Error> {
+pub(crate) fn read_project_files(entry_path: &Path, root: &Path) -> Result<Vec<(String, String)>, Error> {
     let mut files = Vec::new();
-    for path in functor_lang::project::project_files(entry_path)? {
+    for path in functor_lang::project::project_files_in(entry_path, Some(root))? {
         let name = path
             .file_name()
             .and_then(|n| n.to_str())
@@ -4043,7 +4045,7 @@ mod tests {
         for n in [1, 2] {
             let source = format!("let x = {n}");
             std::fs::write(root.join("shared/common.fun"), &source).unwrap();
-            let payload = super::read_project_json(&entry).unwrap();
+            let payload = super::read_project_json(&entry, &root).unwrap();
             let files: Vec<(String, String)> = serde_json::from_str(&payload).unwrap();
             assert_eq!(files, [("game.fun".into(), "let init = 0".into()), ("common.fun".into(), source)]);
         }

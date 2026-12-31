@@ -628,7 +628,13 @@ impl ProjectError {
 /// are skipped (see [`scan_project_dir`]); the watcher and dev server both go
 /// through here, so they ignore those files too.
 pub fn project_files(entry_path: &Path) -> std::io::Result<Vec<PathBuf>> {
-    scan_project_dir(entry_path).map(|(kept, _skipped)| kept)
+    project_files_in(entry_path, None)
+}
+
+/// When the host selected a project, use its manifest even if another
+/// manifest closer to the entry claims the same file.
+pub fn project_files_in(entry_path: &Path, root: Option<&Path>) -> std::io::Result<Vec<PathBuf>> {
+    scan_project_dir(entry_path, root).map(|(kept, _skipped)| kept)
 }
 
 /// Scan the entry's directory, partitioning sibling `.fun`/`.funi` files into
@@ -639,7 +645,7 @@ pub fn project_files(entry_path: &Path) -> std::io::Result<Vec<PathBuf>> {
 /// letting [`module_name`] fail the whole load — is what keeps a stray editor
 /// temp file next to `game.fun` from breaking hot reload. Both lists are sorted;
 /// the entry is always kept regardless of its own stem.
-fn scan_project_dir(entry_path: &Path) -> std::io::Result<(Vec<PathBuf>, Vec<PathBuf>)> {
+fn scan_project_dir(entry_path: &Path, _root: Option<&Path>) -> std::io::Result<(Vec<PathBuf>, Vec<PathBuf>)> {
     // A bare relative entry ("game.fun") has an EMPTY parent — that still
     // means the current directory, not "no siblings".
     let dir = match entry_path.parent() {
@@ -650,7 +656,7 @@ fn scan_project_dir(entry_path: &Path) -> std::io::Result<(Vec<PathBuf>, Vec<Pat
     let mut skipped = Vec::new();
     scan_modules(&dir, Some(entry_path), &mut kept, &mut skipped)?;
     #[cfg(feature = "manifest")]
-    for source in source_dirs(&dir, entry_path)? {
+    for source in source_dirs(&dir, entry_path, _root)? {
         scan_modules(&source, None, &mut kept, &mut skipped)?;
     }
     Ok((kept, skipped))
@@ -689,9 +695,19 @@ fn scan_modules(
 // Resolve relative to the manifest even when the entry is in src/. Keep explicitly
 // shared sources within the project or a sibling directory, including through links.
 #[cfg(feature = "manifest")]
-fn source_dirs(dir: &Path, entry: &Path) -> std::io::Result<Vec<PathBuf>> {
+fn source_dirs(dir: &Path, entry: &Path, selected: Option<&Path>) -> std::io::Result<Vec<PathBuf>> {
     use std::io::Error;
     let entry_dir = dir.canonicalize()?;
+    if let Some(root) = selected {
+        let root = root.canonicalize()?;
+        let file = root.join("functor.json");
+        if !file.is_file() {
+            return Ok(Vec::new());
+        }
+        let json = serde_json::from_slice(&std::fs::read(&file)?)
+            .map_err(|e| Error::other(format!("{}: {e}", file.display())))?;
+        return resolve_sources(&root, &entry_dir, &json);
+    }
     let path = entry_dir.join(entry.file_name().unwrap_or_default());
     // A nested manifest may describe a different program in the same tree.
     // Only a manifest that names this entry supplies its sources.
@@ -815,9 +831,19 @@ pub fn load_with_bundled_modules(
     overrides: &HashMap<PathBuf, String>,
     bundled: &[BundledModule],
 ) -> Result<Project, ProjectError> {
+    load_with_bundled_modules_in(entry_path, overrides, bundled, None)
+}
+
+/// As [`load_with_bundled_modules`], using the same project root as [`project_files_in`].
+pub fn load_with_bundled_modules_in(
+    entry_path: &Path,
+    overrides: &HashMap<PathBuf, String>,
+    bundled: &[BundledModule],
+    root: Option<&Path>,
+) -> Result<Project, ProjectError> {
     let at = ProjectError::whole_file;
 
-    let (paths, skipped) = scan_project_dir(entry_path).map_err(|e| {
+    let (paths, skipped) = scan_project_dir(entry_path, root).map_err(|e| {
         at(
             Code::LoadUnreadable,
             entry_path,

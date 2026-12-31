@@ -236,7 +236,7 @@ fn copy_project(
 /// gitignored models that were never fetched, producing a bundle that
 /// silently renders fallbacks.
 fn missing_asset_references(root: &Path, entry: &str) -> Vec<String> {
-    let Ok(files) = functor_lang::project::project_files(&root.join(entry)) else {
+    let Ok(files) = functor_lang::project::project_files_in(&root.join(entry), Some(root)) else {
         return Vec::new();
     };
     let mut missing = BTreeSet::new();
