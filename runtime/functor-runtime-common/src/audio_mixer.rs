@@ -17,7 +17,7 @@ use rtrb::{Consumer, Producer, PushError, RingBuffer};
 
 use crate::asset::AssetCache;
 use crate::audio::{
-    gains, reconcile, record_one_shot, sound_bytes, AudioCommand, AudioScene, AudioSource, Listener,
+    gains, reconcile, record_one_shot, sound_bytes_if_current, AudioCommand, AudioScene, AudioSource, Listener,
     SceneUpdate,
 };
 
@@ -399,7 +399,7 @@ fn decoder(cache: Arc<AssetCache>, limit: usize) -> (mpsc::SyncSender<DecodeRequ
             let reader = crate::storage::project_reader();
             let mut read = false;
             let sound = caught(|| {
-                let bytes = sound_bytes(&cache, reader.as_deref(), &name)?;
+                let bytes = sound_bytes_if_current(&cache, reader.as_deref(), &name, &|| session.strong_count() != 0)?;
                 read = true;
                 Sound::decode(&name, bytes, limit.saturating_sub(used))
             });

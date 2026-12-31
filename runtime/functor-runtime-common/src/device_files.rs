@@ -373,7 +373,15 @@ impl ProjectReader for DeviceFiles {
     }
 
     fn read(&self, path: &str) -> Result<Arc<[u8]>, ProjectReadError> {
+        self.read_if_current(path, &|| true)
+    }
+
+    fn read_if_current(&self, path: &str, current: &dyn Fn() -> bool) -> Result<Arc<[u8]>, ProjectReadError> {
         let mut state = self.lock();
+        // begin() takes the same lock. A retired job cannot ask a new host.
+        if !current() {
+            return Err(ProjectReadError::Unreadable("project changed".into()));
+        }
         let entry_dir = state.session.as_ref().map_or("", |s| &s.entry_dir);
         let pushed = format!("{entry_dir}{path}");
         if self.pushed.exists(&pushed) {
@@ -411,7 +419,7 @@ impl ProjectReader for DeviceFiles {
                     }
                     return Ok(bytes);
                 }
-                Err(_) if still => {
+                Err(_) if still && current() => {
                     // Gone from the store: fetch it again.
                     state.confirmed.remove(path);
                     state.index.files.remove(path);
@@ -480,6 +488,22 @@ mod tests {
             .into_iter()
             .map(|r| (r.path, r.have))
             .collect()
+    }
+
+    #[test]
+    fn a_retired_sound_cannot_queue_a_read_on_the_next_host() {
+        let cache = Arc::new(AssetCache::new());
+        let files = DeviceFiles::new(cache.clone(), None, DEFAULT_STORE_BYTES);
+        files.begin(Some(session(1, "")));
+        let owner = Arc::new(());
+        let ticket = Arc::downgrade(&owner);
+        drop(owner);
+        files.begin(Some(session(2, "")));
+        let read = |live: &dyn Fn() -> bool| crate::audio::sound_bytes_if_current(&cache, Some(&files), "absent.wav", live);
+        assert!(read(&|| ticket.strong_count() != 0).is_err());
+        assert!(!files.has_pending_requests());
+        assert!(read(&|| true).is_err());
+        assert!(files.has_pending_requests());
     }
 
     #[test]

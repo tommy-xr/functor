@@ -266,6 +266,11 @@ pub trait ProjectReader: Send + Sync {
     }
 
     fn read(&self, path: &str) -> Result<std::sync::Arc<[u8]>, ProjectReadError>;
+    /// A background job may expire while waiting for a host reader's lock.
+    /// Readers that queue requests check this before touching the queue.
+    fn read_if_current(&self, path: &str, _current: &dyn Fn() -> bool) -> Result<std::sync::Arc<[u8]>, ProjectReadError> {
+        self.read(path)
+    }
     /// Without reading the file.
     fn exists(&self, path: &str) -> bool;
     /// A renderer path's bytes if at hand; unlike [`Self::read`], never asks

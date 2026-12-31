@@ -960,6 +960,7 @@ struct DebugLoopState {
     audio_session_changed: bool,
     running_session: Option<ProjectSession>,
     failed_load_at: Option<Instant>,
+    fetched_for_retry: bool,
     game: bool,
 }
 
@@ -998,7 +999,11 @@ impl DebugLoopState {
     fn resume_project(&mut self, audio: &mut audio::Audio, files: &DeviceFiles) {
         self.failed_load_at = None;
         self.audio_session_changed = false;
-        files.begin(self.running_session.clone());
+        // Before the first game there is no reader to restore. Session
+        // zero would make run vr report a restart instead of the load error.
+        if self.game || self.running_session.is_some() {
+            files.begin(self.running_session.clone());
+        }
         audio.player.retry_reads();
     }
 
@@ -1026,6 +1031,7 @@ impl DebugLoopState {
                 if self.audio_session_changed {
                     if files.has_pending_requests() {
                         self.failed_load_at = Some(Instant::now());
+                        self.fetched_for_retry = false;
                     } else {
                         self.resume_project(audio, files);
                     }
@@ -1640,8 +1646,10 @@ desktop runtime's --headless/--debug-port path"
                 status
             });
             if result.is_ok() && debug.failed_load_at.is_some() {
-                // run vr retries a successful fetch, but exits on a miss.
-                if missing && !device_files.has_pending_requests() {
+                // run vr retries if any file arrived, even when the
+                // final reply in the batch was a missing optional file.
+                debug.fetched_for_retry |= !missing;
+                if !debug.fetched_for_retry && !device_files.has_pending_requests() {
                     debug.resume_project(audio, device_files);
                 } else {
                     debug.failed_load_at = Some(Instant::now());

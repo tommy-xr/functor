@@ -251,9 +251,19 @@ pub fn sound_bytes(
     reader: Option<&dyn crate::storage::ProjectReader>,
     path: &str,
 ) -> Result<Vec<u8>, String> {
+    sound_bytes_if_current(cache, reader, path, &|| true)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn sound_bytes_if_current(
+    cache: &crate::asset::AssetCache,
+    reader: Option<&dyn crate::storage::ProjectReader>,
+    path: &str,
+    current: &dyn Fn() -> bool,
+) -> Result<Vec<u8>, String> {
     match cache.cached_bytes(path) {
         Some(bytes) => Ok(bytes.to_vec()),
-        None => crate::io::read_local_asset(path, reader),
+        None => crate::io::read_local_asset_if_current(path, reader, current),
     }
 }
 
