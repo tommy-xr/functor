@@ -163,3 +163,29 @@ let option = (item: t<'value>): t<Option.t<'value>> =>
       (value) => match value with
         | Option.None => []
         | Option.Some(x) => choices(shrink(x)))
+
+/// Draw two values in sequence. Vary each edge against the other side's first edge.
+let pair = (a: t<'a>, b: t<'b>): t<('a, 'b)> =>
+  match a with
+  | Sampled(xs, drawA, shrinkA) =>
+    match b with
+    | Sampled(ys, drawB, shrinkB) =>
+      let left = List.concatMap((y) => List.map((x) => (x, y), xs), List.take(1.0, ys)) in
+      let right = List.concatMap((x) => List.map((y) => (x, y), List.drop(1.0, ys)), List.take(1.0, xs)) in
+      let edges = left |> List.append(right) in
+      Sampled(edges,
+        (seed) =>
+          let (x, next) = drawA(seed) in
+          let (y, last) = drawB(next) in
+          ((x, y), last),
+        (value) =>
+          let (x, y) = value in
+          List.append(List.map((v) => (v, y), shrinkA(x)), List.map((v) => (x, v), shrinkB(y))))
+
+/// Convert generated values through a reversible mapping, preserving shrinking.
+let convert = (source: t<'a>, pack: ('a) => 'b, unpack: ('b) => 'a): t<'b> =>
+  match source with
+  | Sampled(edges, draw, shrink) =>
+    Sampled(List.map(pack, edges),
+      (seed) => let (value, next) = draw(seed) in (pack(value), next),
+      (value) => List.map(pack, shrink(unpack(value))))

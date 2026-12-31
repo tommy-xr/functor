@@ -436,3 +436,22 @@ fn derived_lists_and_options_compose_and_shrink() {
     assert_eq!(case(nested), case("expect forall (xs in [[Option.Some(false)]]) => false"));
     assert!(matches!(reports("expect forall (xs: List<string>) => List.length(xs) <= 8.0")[0].outcome, ExpectOutcome::Pass));
 }
+
+#[test]
+fn derived_records_use_the_declared_shape_and_shrink_fields() {
+    let src = "type Other = { n: bool, ok: float }
+               expect forall (p: Pair<float>) => p.n < 10.0
+               type Pair<'a> = { n: 'a, ok: bool }";
+    assert_eq!(case(src), "p = { n: 10, ok: false }");
+    let src = "module Shapes { type Box = { size: float } }
+               expect forall (xs: List<Shapes.Box>) => List.all((b) => b.size <= 100.0, xs)";
+    assert!(matches!(reports(src)[0].outcome, ExpectOutcome::Pass));
+}
+
+#[test]
+fn recursive_records_require_an_explicit_generator() {
+    let src = "type Loop<'a> = { next: Loop<Loop<'a>> }
+               expect forall (x: Loop<float>) => true";
+    let err = load_sources_with_prelude(vec![(PathBuf::from("game.fun"), src.into())], &[]).err().unwrap();
+    assert!(err.message.contains("x in source"), "{}", err.message);
+}
