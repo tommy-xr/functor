@@ -345,6 +345,13 @@ impl Use<'_> {
     }
 }
 
+/// A local literal reached through aliases, fields or calls.
+struct LocalValue<'m> {
+    expr: &'m Expr,
+    returned: bool,
+    bound: usize,
+}
+
 /// Collects the uses of one expression, under one of three readings.
 struct Walker<'c, 'm> {
     cx: &'c Context<'m>,
@@ -355,7 +362,7 @@ struct Walker<'c, 'm> {
     ran: HashSet<u32>,
     /// `let` bindings whose held code is already collected.
     kept: HashSet<u32>,
-    /// Local records' field values already walked, by expression id.
+    /// Local fields and returned lambdas already walked, by expression id.
     fields: HashSet<u32>,
     uses: Vec<Use<'m>>,
 }
@@ -429,9 +436,11 @@ impl<'m> Walker<'_, 'm> {
                 }
                 // Only an actual call can run a returned lambda. A stored
                 // callback or a partial application just keeps the value.
-                if let Some((lambda, true)) = self.local_value(callee, &mut 32) {
+                if let Some(LocalValue { expr: lambda, returned: true, bound }) =
+                    self.local_value(callee, &mut 32)
+                {
                     if let ExprKind::Lambda { params, .. } = &lambda.kind {
-                        if args.len() >= params.len() && self.fields.insert(lambda.id.raw()) {
+                        if bound + args.len() >= params.len() && self.fields.insert(lambda.id.raw()) {
                             self.now(lambda, true);
                         }
                     }
@@ -495,29 +504,38 @@ impl<'m> Walker<'_, 'm> {
     /// Resolve a literal and whether it came through a call, e.g.
     /// `a.mk().read`. Share one budget across both sides of each lookup
     /// so a chain of reused factories cannot expand exponentially.
-    fn local_value(&self, expr: &'m Expr, budget: &mut u8) -> Option<(&'m Expr, bool)> {
+    fn local_value(&self, expr: &'m Expr, budget: &mut u8) -> Option<LocalValue<'m>> {
         *budget = budget.checked_sub(1)?;
         match &expr.kind {
             ExprKind::Local { binding, .. } if !self.mutable.contains(&binding.0) => {
                 self.local_value(self.lets.get(&binding.0)?, budget)
             }
+            ExprKind::Let { body, .. } => self.local_value(body, budget),
             ExprKind::FieldAccess { object, field } => {
-                let (record, called) = self.local_value(object, budget)?;
-                let ExprKind::Record(fields) = &record.kind else { return None };
+                let record = self.local_value(object, budget)?;
+                let ExprKind::Record(fields) = &record.expr.kind else { return None };
                 let member = fields.iter().find(|f| &f.name == field)?;
-                let (value, returned) = self.local_value(&member.value, budget)?;
-                Some((value, called || returned))
+                let mut value = self.local_value(&member.value, budget)?;
+                value.returned |= record.returned;
+                Some(value)
             }
             ExprKind::Call { callee, args } => {
-                let (function, _) = self.local_value(callee, budget)?;
-                let ExprKind::Lambda { params, body, .. } = &function.kind else { return None };
-                if args.len() != params.len() {
+                let mut function = self.local_value(callee, budget)?;
+                let ExprKind::Lambda { params, body, .. } = &function.expr.kind else { return None };
+                function.bound += args.len();
+                if function.bound < params.len() {
+                    return Some(function);
+                }
+                if function.bound > params.len() {
                     return None;
                 }
-                let (value, _) = self.local_value(body, budget)?;
-                Some((value, true))
+                let mut value = self.local_value(body, budget)?;
+                value.returned = true;
+                Some(value)
             }
-            ExprKind::Lambda { .. } | ExprKind::Record(_) => Some((expr, false)),
+            ExprKind::Lambda { .. } | ExprKind::Record(_) => {
+                Some(LocalValue { expr, returned: false, bound: 0 })
+            }
             _ => None,
         }
     }

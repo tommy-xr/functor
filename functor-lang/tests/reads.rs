@@ -471,6 +471,14 @@ fn local_record_results_are_charged_only_when_called() {
     let factory = "let a = { mk: () => () => File.exists(\"x\") } in";
     let record = "let a = { mk: () => { read: (p) => File.exists(p), ok: () => true } } in";
     for (body, reads) in [
+        (
+            "let a = { mk: () => let f = () => File.exists(\"x\") in f } in a.mk()()".into(),
+            true,
+        ),
+        (
+            "let a = { mk: () => (p, q) => File.exists(p) } in let f = a.mk()(\"x\") in f(\"y\")".into(),
+            true,
+        ),
         (format!("{factory} a.mk()()"), true),
         (format!("{factory} let b = a.mk() in b()"), true),
         (format!("{factory} let b = a.mk() in true"), false),
@@ -492,6 +500,19 @@ fn local_record_results_are_charged_only_when_called() {
         if reads {
             assert!(errors[0].contains("File.exists"), "{errors:?}");
         }
+    }
+}
+
+#[test]
+fn local_factory_lookup_has_a_shared_visit_limit() {
+    // The call, field, local, record and two lambdas use six visits.
+    for (aliases, expected) in [(26, 1), (27, 0)] {
+        let mut src = "let draw = (m, tts) => let a0 = { mk: () => () => File.exists(\"x\") } in ".to_string();
+        for n in 1..=aliases {
+            src += &format!("let a{n} = a{} in ", n - 1);
+        }
+        src += &format!("a{aliases}.mk()()\n");
+        assert_eq!(phase(&src).len(), expected, "{aliases} aliases");
     }
 }
 
