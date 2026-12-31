@@ -394,9 +394,10 @@ fn decoder(cache: Arc<AssetCache>, limit: usize) -> (mpsc::Sender<(String, u64)>
             let sound = caught(|| {
                 // The headset reader resolves uploads under the entry directory.
                 // A same-named root upload must not mask a nested sound.
-                let bytes = match reader.as_deref() {
-                    Some(files) => crate::io::read_local_asset(&name, Some(files))?,
-                    None => sound_bytes(&cache, None, &name)?,
+                let bytes = if cfg!(target_os = "android") && reader.is_some() {
+                    crate::io::read_local_asset(&name, reader.as_deref())?
+                } else {
+                    sound_bytes(&cache, reader.as_deref(), &name)?
                 };
                 read = true;
                 Sound::decode(&name, bytes, limit.saturating_sub(used))
