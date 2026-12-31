@@ -325,6 +325,13 @@ fn load_project(
     finish_load(path, link_disk(path, entry_src)?, role, previous)
 }
 
+// The CLI enters the selected project directory before starting the native runner.
+// Absolute entries can also belong to that project. Without a manifest, discover the owner.
+fn selected_root(entry: &std::path::Path) -> Option<&'static std::path::Path> {
+    (entry.is_relative() || std::path::Path::new("functor.json").is_file())
+        .then_some(std::path::Path::new("."))
+}
+
 /// Link the project on disk; a pushed buffer (network reload) stands in for
 /// the entry file, and siblings still load from disk.
 fn link_disk(path: &str, entry_src: Option<String>) -> Result<functor_lang::project::Project, String> {
@@ -334,8 +341,10 @@ fn link_disk(path: &str, entry_src: Option<String>) -> Result<functor_lang::proj
         None => std::collections::HashMap::new(),
     };
     // Link the engine's executable `.fun` modules and host `.funi` interfaces.
-    functor_lang::project::load_with_bundled_modules(entry, &overrides, &functor_prelude::bundled_modules())
-        .map_err(|e| format!("cannot load {}", e.render()))
+    functor_lang::project::load_with_bundled_modules_in(
+        entry, &overrides, &functor_prelude::bundled_modules(), selected_root(entry),
+    )
+    .map_err(|e| format!("cannot load {}", e.render()))
 }
 
 /// Load an exact in-memory project: entry first, then sibling modules. This
@@ -558,8 +567,8 @@ fn entry_mtime(stamp: &[(PathBuf, SystemTime)]) -> Option<SystemTime> {
 }
 
 fn project_stamp(path: &str) -> Vec<(PathBuf, SystemTime)> {
-    let files =
-        functor_lang::project::project_files(std::path::Path::new(path)).unwrap_or_default();
+    let entry = std::path::Path::new(path);
+    let files = functor_lang::project::project_files_in(entry, selected_root(entry)).unwrap_or_default();
     files
         .into_iter()
         .map(|file| {
