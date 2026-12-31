@@ -85,6 +85,7 @@ pub(crate) fn render_functor_lang_index(
 // escaping. Only these modules are public, never their containing directory.
 pub(crate) struct WebSources {
     pub urls: Vec<String>,
+    pub source_dirs: Vec<PathBuf>,
     pub shared: HashMap<String, PathBuf>,
 }
 
@@ -93,7 +94,8 @@ pub(crate) fn project_file_urls(working_directory: &str, entry: &str) -> io::Res
     let entry_path = root.join(entry);
     let mut urls = Vec::new();
     let mut shared = HashMap::new();
-    for path in functor_lang::project::project_files_in(&entry_path, Some(root))? {
+    let scan = functor_lang::project::scan_project_dir(&entry_path, Some(root))?;
+    for path in scan.paths {
         if path.parent() == entry_path.parent() {
             urls.push(path.strip_prefix(root).unwrap_or(&path).to_string_lossy().replace('\\', "/"));
         } else {
@@ -107,7 +109,7 @@ pub(crate) fn project_file_urls(working_directory: &str, entry: &str) -> io::Res
     if !shared.is_empty() && root.join("__functor_shared").exists() {
         return Err(io::Error::other("__functor_shared is reserved for shared modules"));
     }
-    Ok(WebSources { urls, shared })
+    Ok(WebSources { urls, shared, source_dirs: scan.source_dirs })
 }
 
 // Shared paths are canonical at discovery. Open each component without
@@ -151,9 +153,19 @@ pub(super) fn open_shared(path: &Path) -> io::Result<std::fs::File> {
     Ok(file)
 }
 
-pub(super) fn shared_route(
+pub(super) fn project_route(
+    root: PathBuf,
     files: HashMap<String, PathBuf>,
-) -> impl Filter<Extract = (String,), Error = warp::Rejection> + Clone {
+) -> impl Filter<Extract = (impl warp::Reply,), Error = warp::Rejection> + Clone {
+    // A local shared module must not also be served by the ordinary asset route.
+    let paths: std::collections::HashSet<_> = files.values().cloned().collect();
+    let assets = warp::fs::dir(root).and_then(move |file: warp::filters::fs::File| {
+        std::future::ready(if paths.contains(file.path()) {
+            Err(warp::reject::not_found())
+        } else {
+            Ok(file)
+        })
+    });
     let files = std::sync::Arc::new(files);
     warp::get().and(warp::path::full()).and_then(move |p: warp::path::FullPath| {
         let file = files.get(p.as_str().trim_start_matches('/')).cloned();
@@ -163,7 +175,7 @@ pub(super) fn shared_route(
                 std::io::read_to_string(open_shared(&path)?)
             }).await.map_err(|_| warp::reject::not_found())?.map_err(|_| warp::reject::not_found())
         }
-    })
+    }).or(assets)
 }
 
 impl WasmDevServer {
@@ -190,7 +202,7 @@ impl WasmDevServer {
     }
 
     async fn serve(working_directory: &str, index_html: Vec<u8>, shared: HashMap<String, PathBuf>) -> Result<(), io::Error> {
-        let wd = working_directory.to_owned();
+        let wd = Path::new(working_directory).canonicalize()?;
 
         // Define routes for each file
         let route_index = warp::path::end()
@@ -238,7 +250,7 @@ impl WasmDevServer {
             .boxed();
 
         // Route to serve files from the specified working directory
-        let route_filesystem = shared_route(shared).or(warp::fs::dir(wd));
+        let route_filesystem = project_route(wd, shared);
 
         // Combine all routes. `no-store` on everything: this is a dev server,
         // and the index page + `.fun` source are re-generated per run — without

@@ -109,8 +109,7 @@ name {RESERVED_ROOT:?} at the project root): {} — rename or move them",
     }
     if out.exists() {
         let destination = out.canonicalize()?;
-        let dirs = functor_lang::project::project_source_dirs(&root.join(entry), root)?;
-        if dirs.iter().any(|source| source.starts_with(&destination)) {
+        if files.source_dirs.iter().any(|source| source.starts_with(&destination)) {
             return Err(Error::other("refusing to erase shared sources inside dist/web"));
         }
         std::fs::remove_dir_all(&out)?;
@@ -345,6 +344,18 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn local_shared_modules_have_one_route() {
+        let dir = TestDir::new("local-shared");
+        dir.write("functor.json", r#"{"sources":["my shared"]}"#);
+        dir.write("game.fun", "let init = Common.answer");
+        dir.write("my shared/common.fun", "let answer = 42");
+        let files = project_file_urls(dir.path().to_str().unwrap(), "game.fun").unwrap();
+        let route = crate::util::wasm_dev_server::project_route(dir.path().canonicalize().unwrap(), files.shared);
+        assert_eq!(warp::test::request().path("/my%20shared/common.fun").reply(&route).await.status(), 404);
+        assert_eq!(warp::test::request().path("/__functor_shared/common.fun").reply(&route).await.status(), 200);
+    }
+
+    #[tokio::test]
     async fn shared_modules_ship_without_other_files() {
         let dir = TestDir::new("shared");
         dir.write("game/functor.json", r#"{"entry":"my game/game.fun","sources":["../shared #25%"]}"#);
@@ -355,7 +366,7 @@ mod tests {
         let wd = root.to_str().unwrap();
         let files = project_file_urls(wd, "my game/game.fun").unwrap();
         assert_eq!(files.urls, ["my game/game.fun", "__functor_shared/common.fun"]);
-        let route = crate::util::wasm_dev_server::shared_route(files.shared);
+        let route = crate::util::wasm_dev_server::project_route(root.canonicalize().unwrap(), files.shared);
         let response = warp::test::request().path("/__functor_shared/common.fun").reply(&route).await;
         assert_eq!(response.body(), "let answer = 42");
         assert_eq!(warp::test::request().path("/__functor_shared/private.txt").reply(&route).await.status(), 404);

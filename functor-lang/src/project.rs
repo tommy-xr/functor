@@ -634,13 +634,14 @@ pub fn project_files(entry_path: &Path) -> std::io::Result<Vec<PathBuf>> {
 /// When the host selected a project, use its manifest even if another
 /// manifest closer to the entry claims the same file.
 pub fn project_files_in(entry_path: &Path, root: Option<&Path>) -> std::io::Result<Vec<PathBuf>> {
-    scan_project_dir(entry_path, root).map(|(kept, _skipped)| kept)
+    scan_project_dir(entry_path, root).map(|scan| scan.paths)
 }
 
-/// Canonical source directories, including empty ones that exporters must preserve.
-#[cfg(feature = "manifest")]
-pub fn project_source_dirs(entry: &Path, root: &Path) -> std::io::Result<Vec<PathBuf>> {
-    source_dirs(entry.parent().unwrap_or(root), entry, Some(root))
+/// One manifest read supplies both module paths and the directories an export must preserve.
+pub struct ProjectFiles {
+    pub paths: Vec<PathBuf>,
+    pub source_dirs: Vec<PathBuf>,
+    skipped: Vec<PathBuf>,
 }
 
 /// Scan the entry's directory, partitioning sibling `.fun`/`.funi` files into
@@ -651,7 +652,7 @@ pub fn project_source_dirs(entry: &Path, root: &Path) -> std::io::Result<Vec<Pat
 /// letting [`module_name`] fail the whole load — is what keeps a stray editor
 /// temp file next to `game.fun` from breaking hot reload. Both lists are sorted;
 /// the entry is always kept regardless of its own stem.
-fn scan_project_dir(entry_path: &Path, _root: Option<&Path>) -> std::io::Result<(Vec<PathBuf>, Vec<PathBuf>)> {
+pub fn scan_project_dir(entry_path: &Path, _root: Option<&Path>) -> std::io::Result<ProjectFiles> {
     // A bare relative entry ("game.fun") has an EMPTY parent — that still
     // means the current directory, not "no siblings".
     let dir = match entry_path.parent() {
@@ -662,10 +663,13 @@ fn scan_project_dir(entry_path: &Path, _root: Option<&Path>) -> std::io::Result<
     let mut skipped = Vec::new();
     scan_modules(&dir, Some(entry_path), &mut kept, &mut skipped)?;
     #[cfg(feature = "manifest")]
-    for source in source_dirs(&dir, entry_path, _root)? {
-        scan_modules(&source, None, &mut kept, &mut skipped)?;
+    let source_dirs = source_dirs(&dir, entry_path, _root)?;
+    #[cfg(not(feature = "manifest"))]
+    let source_dirs: Vec<PathBuf> = Vec::new();
+    for source in &source_dirs {
+        scan_modules(source, None, &mut kept, &mut skipped)?;
     }
-    Ok((kept, skipped))
+    Ok(ProjectFiles { paths: kept, skipped, source_dirs })
 }
 
 fn scan_modules(
@@ -849,7 +853,7 @@ pub fn load_with_bundled_modules_in(
 ) -> Result<Project, ProjectError> {
     let at = ProjectError::whole_file;
 
-    let (paths, skipped) = scan_project_dir(entry_path, root).map_err(|e| {
+    let ProjectFiles { paths, skipped, .. } = scan_project_dir(entry_path, root).map_err(|e| {
         at(
             Code::LoadUnreadable,
             entry_path,

@@ -326,9 +326,10 @@ fn load_project(
 }
 
 // The CLI enters the selected project directory before starting the native runner.
-// Standalone callers with absolute paths still discover the owning manifest.
+// Absolute entries can also belong to that project. Without a manifest, discover the owner.
 fn selected_root(entry: &std::path::Path) -> Option<&'static std::path::Path> {
-    entry.is_relative().then_some(std::path::Path::new("."))
+    (entry.is_relative() || std::path::Path::new("functor.json").is_file())
+        .then_some(std::path::Path::new("."))
 }
 
 /// Link the project on disk; a pushed buffer (network reload) stands in for
