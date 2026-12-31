@@ -622,13 +622,26 @@ impl ProjectError {
 }
 
 /// The `.fun` files of the project rooted at `entry_path`: the entry first,
-/// then its loadable sibling `.fun` files in name order. (Subdirectories are not
-/// scanned — a directory is one flat module space.) Siblings whose stem isn't a
+/// then its siblings and any declared source directories in manifest order.
+/// Each directory is flat and sorted by file name. Siblings whose stem isn't a
 /// valid module identifier — editor temp files like `.#game.fun`, or `2d.fun` —
 /// are skipped (see [`scan_project_dir`]); the watcher and dev server both go
 /// through here, so they ignore those files too.
 pub fn project_files(entry_path: &Path) -> std::io::Result<Vec<PathBuf>> {
-    scan_project_dir(entry_path).map(|(kept, _skipped)| kept)
+    project_files_in(entry_path, None)
+}
+
+/// When the host selected a project, use its manifest even if another
+/// manifest closer to the entry claims the same file.
+pub fn project_files_in(entry_path: &Path, root: Option<&Path>) -> std::io::Result<Vec<PathBuf>> {
+    scan_project_dir(entry_path, root).map(|scan| scan.paths)
+}
+
+/// One manifest read supplies both module paths and the directories an export must preserve.
+pub struct ProjectFiles {
+    pub paths: Vec<PathBuf>,
+    pub source_dirs: Vec<PathBuf>,
+    skipped: Vec<PathBuf>,
 }
 
 /// Scan the entry's directory, partitioning sibling `.fun`/`.funi` files into
@@ -639,34 +652,148 @@ pub fn project_files(entry_path: &Path) -> std::io::Result<Vec<PathBuf>> {
 /// letting [`module_name`] fail the whole load — is what keeps a stray editor
 /// temp file next to `game.fun` from breaking hot reload. Both lists are sorted;
 /// the entry is always kept regardless of its own stem.
-fn scan_project_dir(entry_path: &Path) -> std::io::Result<(Vec<PathBuf>, Vec<PathBuf>)> {
+pub fn scan_project_dir(entry_path: &Path, _root: Option<&Path>) -> std::io::Result<ProjectFiles> {
     // A bare relative entry ("game.fun") has an EMPTY parent — that still
     // means the current directory, not "no siblings".
     let dir = match entry_path.parent() {
         Some(p) if !p.as_os_str().is_empty() => p.to_path_buf(),
         _ => PathBuf::from("."),
     };
-    let mut siblings: Vec<PathBuf> = std::fs::read_dir(dir)?
-        .filter_map(|entry| entry.ok())
-        .map(|entry| entry.path())
-        .filter(|path| {
-            // `.fun` implementations and `.funi` interface files both load.
-            matches!(
-                path.extension().and_then(|e| e.to_str()),
-                Some("fun" | "funi")
-            ) && path.is_file()
-                && path.file_name() != entry_path.file_name()
-        })
-        .collect();
-    siblings.sort();
-
-    let (kept_siblings, skipped): (Vec<PathBuf>, Vec<PathBuf>) = siblings
-        .into_iter()
-        .partition(|path| is_loadable_stem(path));
-
     let mut kept = vec![entry_path.to_path_buf()];
-    kept.extend(kept_siblings);
-    Ok((kept, skipped))
+    let mut skipped = Vec::new();
+    scan_modules(&dir, Some(entry_path), &mut kept, &mut skipped)?;
+    #[cfg(feature = "manifest")]
+    let source_dirs = source_dirs(&dir, entry_path, _root)?;
+    #[cfg(not(feature = "manifest"))]
+    let source_dirs: Vec<PathBuf> = Vec::new();
+    for source in &source_dirs {
+        scan_modules(source, None, &mut kept, &mut skipped)?;
+    }
+    Ok(ProjectFiles { paths: kept, skipped, source_dirs })
+}
+
+fn scan_modules(
+    dir: &Path,
+    entry: Option<&Path>,
+    kept: &mut Vec<PathBuf>,
+    skipped: &mut Vec<PathBuf>,
+) -> std::io::Result<()> {
+    let start = kept.len();
+    for item in std::fs::read_dir(dir)? {
+        let item = item?;
+        let path = item.path();
+        if !matches!(path.extension().and_then(|e| e.to_str()), Some("fun" | "funi"))
+            || entry.is_some_and(|e| e.file_name() == path.file_name())
+            || !path.is_file()
+        {
+            continue;
+        }
+        // Existing sibling links still work. Shared roots never follow links to other files.
+        if entry.is_none() && item.file_type()?.is_symlink() {
+            return Err(std::io::Error::other(format!("shared source {} is a symlink", path.display())));
+        }
+        if is_loadable_stem(&path) {
+            kept.push(path);
+        } else {
+            skipped.push(path);
+        }
+    }
+    kept[start..].sort();
+    Ok(())
+}
+
+// Resolve relative to the manifest even when the entry is in src/. Keep explicitly
+// shared sources within the project or a sibling directory, including through links.
+#[cfg(feature = "manifest")]
+fn source_dirs(dir: &Path, entry: &Path, selected: Option<&Path>) -> std::io::Result<Vec<PathBuf>> {
+    use std::io::Error;
+    let entry_dir = dir.canonicalize()?;
+    if let Some(root) = selected {
+        let root = root.canonicalize()?;
+        let file = root.join("functor.json");
+        if !file.is_file() {
+            return Ok(Vec::new());
+        }
+        let json = serde_json::from_slice(&std::fs::read(&file)?)
+            .map_err(|e| Error::other(format!("{}: {e}", file.display())))?;
+        return resolve_sources(&root, &entry_dir, &json);
+    }
+    let path = entry_dir.join(entry.file_name().unwrap_or_default());
+    // A nested manifest may describe a different program in the same tree.
+    // Only a manifest that names this entry supplies its sources.
+    for root in entry_dir.ancestors() {
+        let file = root.join("functor.json");
+        if !file.is_file() {
+            continue;
+        }
+        // Discovery cannot establish ownership from an unreadable or malformed
+        // candidate. Explicit project selection reports those errors above.
+        let Ok(bytes) = std::fs::read(&file) else { continue };
+        let Ok(json) = serde_json::from_slice::<serde_json::Value>(&bytes) else { continue };
+        use serde_json::Value;
+        let Some(manifest) = json.as_object() else { continue };
+        let owns = match (manifest.get("entry"), manifest.get("entries")) {
+            (None, None) => root.join("game.fun") == path,
+            (Some(Value::String(name)), None) => root.join(name) == path,
+            (None, Some(Value::Object(entries))) => {
+                let mut matched = false;
+                entries.values().all(|v| {
+                    let Some(name) = v.as_str().or_else(|| v.get("file")?.as_str()) else { return false };
+                    matched |= root.join(name) == path;
+                    !name.is_empty()
+                }) && matched
+            }
+            _ => continue,
+        };
+        if owns {
+            return resolve_sources(root, &entry_dir, &json);
+        }
+    }
+    Ok(Vec::new())
+}
+
+#[cfg(feature = "manifest")]
+fn resolve_sources(root: &Path, entry_dir: &Path, json: &serde_json::Value) -> std::io::Result<Vec<PathBuf>> {
+    use std::io::Error;
+    let file = root.join("functor.json");
+    let Some(sources) = json.get("sources") else { return Ok(Vec::new()) };
+    let invalid = || Error::other(format!("{}: sources must be an array of relative directory names", file.display()));
+    let mut dirs = Vec::new();
+    let boundary = root.parent().unwrap_or(root);
+    for source in sources.as_array().ok_or_else(invalid)? {
+        let name = source.as_str().ok_or_else(invalid)?;
+        if name.is_empty() || Path::new(name).is_absolute() {
+            return Err(invalid());
+        }
+        // Only a leading .. can select a sibling. Never depend on a detour
+        // through a disposable directory such as dist/web/../shared.
+        use std::path::Component;
+        let mut path = root.to_path_buf();
+        for component in Path::new(name).components() {
+            match component {
+                Component::CurDir => continue,
+                Component::ParentDir if path == root => path = boundary.to_path_buf(),
+                Component::Normal(part) => path.push(part),
+                _ => return Err(invalid()),
+            }
+            if path.is_symlink() {
+                return Err(Error::other(format!("sources: {name} contains a directory symlink")));
+            }
+        }
+        // Never substitute the canonical target for the declared path. A link
+        // installed during discovery must not redirect the web allowlist.
+        let resolved = path.canonicalize().map_err(|e| Error::other(format!("sources: {name}: {e}")))?;
+        if resolved != path {
+            return Err(Error::other(format!("sources: {name} must use the exact directory path")));
+        }
+        if !path.is_dir() || path == boundary || !path.starts_with(boundary) {
+            return Err(Error::other(format!("sources: {name} must be a directory in the project or a sibling")));
+        }
+        if path != entry_dir && !dirs.contains(&path) {
+            dirs.push(path);
+        }
+    }
+    Ok(dirs)
 }
 
 /// Whether a path's file stem is a valid module identifier (so it can load as a
@@ -743,9 +870,19 @@ pub fn load_with_bundled_modules(
     overrides: &HashMap<PathBuf, String>,
     bundled: &[BundledModule],
 ) -> Result<Project, ProjectError> {
+    load_with_bundled_modules_in(entry_path, overrides, bundled, None)
+}
+
+/// As [`load_with_bundled_modules`], using the same project root as [`project_files_in`].
+pub fn load_with_bundled_modules_in(
+    entry_path: &Path,
+    overrides: &HashMap<PathBuf, String>,
+    bundled: &[BundledModule],
+    root: Option<&Path>,
+) -> Result<Project, ProjectError> {
     let at = ProjectError::whole_file;
 
-    let (paths, skipped) = scan_project_dir(entry_path).map_err(|e| {
+    let ProjectFiles { paths, skipped, .. } = scan_project_dir(entry_path, root).map_err(|e| {
         at(
             Code::LoadUnreadable,
             entry_path,
@@ -855,8 +992,8 @@ if it is a customized module",
                 format!(
                     "module name `{module}` (from {}) is already taken by {} — module names \
 come from file names, capitalized",
-                    file_name(path),
-                    file_name(&previous.path)
+                    path.display(),
+                    previous.path.display()
                 ),
             ));
         }

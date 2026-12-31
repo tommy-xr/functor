@@ -2483,3 +2483,59 @@ fn hovering_an_impure_external_shows_its_read_classes() {
     );
     assert_eq!(hover("T.pure").as_deref(), Some("T.pure : () => float"));
 }
+
+#[cfg(feature = "manifest")]
+#[test]
+fn shared_sources_are_flat_and_follow_the_entry_on_disk() {
+    use functor_lang::project::project_files;
+    let scratch = Scratch::new("shared", &[("common.fun", "let answer = 42")]);
+    let game = scratch.dir.join("game");
+    fs::create_dir_all(game.join("src")).unwrap();
+    let shared = scratch.dir.join("shared");
+    fs::create_dir(&shared).unwrap();
+    fs::rename(&scratch.entry, shared.join("common.fun")).unwrap();
+    fs::write(shared.join("bad-name.fun"), "broken").unwrap();
+    fs::write(shared.join("ignore.txt"), "broken").unwrap();
+    let entry = game.join("src/game.fun");
+    fs::write(&entry, "let init = Common.answer").unwrap();
+    fs::write(game.join("src/functor.json"), r#"{"entry":"other.fun","sources":["missing"]}"#).unwrap();
+    let manifest = game.join("functor.json");
+    fs::write(&manifest, r#"{"entry":"src/game.fun","sources":["../shared","../shared","src"]}"#).unwrap();
+    assert_eq!(project_files(&entry).unwrap(), [entry.clone(), shared.join("common.fun").canonicalize().unwrap()]);
+    let load = || functor_lang::project::load(&entry);
+    load().unwrap_or_else(|e| panic!("{}", e.render()));
+    fs::write(shared.join("game.fun"), "let x = 0").unwrap();
+    assert!(load().err().unwrap().message.contains("already taken"));
+    for bad in [r#"["src/../../shared"]"#, r#"["../missing"]"#, r#"["../.."]"#, r#"["/"]"#, "true", "[42]"] {
+        fs::write(&manifest, format!(r#"{{"entry":"src/game.fun","sources":{bad}}}"#)).unwrap();
+        assert!(project_files(&entry).unwrap_err().to_string().contains("sources"));
+    }
+}
+
+#[cfg(feature = "manifest")]
+#[test]
+fn selected_root_wins_when_two_manifests_claim_the_same_entry() {
+    use functor_lang::project::{load_with_bundled_modules_in, project_files_in};
+    let scratch = Scratch::new("owners", &[("functor.json", r#"{"entry":"app/game.fun","sources":["common"]}"#)]);
+    let app = scratch.dir.join("app");
+    let common = scratch.dir.join("common");
+    fs::create_dir(&app).unwrap();
+    fs::create_dir(&common).unwrap();
+    fs::write(app.join("functor.json"), r#"{"entry":"game.fun"}"#).unwrap();
+    fs::write(common.join("rules.fun"), "let value = 42").unwrap();
+    let entry = app.join("game.fun");
+    fs::write(&entry, "let init = Rules.value").unwrap();
+    let outer = Some(scratch.dir.as_path());
+    assert_eq!(project_files_in(&entry, outer).unwrap().len(), 2);
+    assert_eq!(project_files_in(&entry, Some(&app)).unwrap(), [entry.clone()]);
+    for invalid in [
+        r#"{"entry":42,"sources":["missing"]}"#, r#"{"entries":[]}"#,
+        r#"{"entries":{"client":"game.fun","server":42}}"#, "null", "{",
+    ] {
+        fs::write(app.join("functor.json"), invalid).unwrap();
+        assert_eq!(project_files_in(&entry, None).unwrap().len(), 2);
+    }
+    assert!(project_files_in(&entry, Some(&app)).is_err());
+    load_with_bundled_modules_in(&entry, &Default::default(), &[], outer)
+        .unwrap_or_else(|e| panic!("{}", e.render()));
+}
