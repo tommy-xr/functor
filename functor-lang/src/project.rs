@@ -534,11 +534,17 @@ pub struct SourceMap {
     /// Ascending by `base`; the entry file first (base 0), so span-less
     /// errors (`Span 0..0`) attribute to the entry, as they did before B8.
     files: Vec<SourceFile>,
+    project_len: usize,
 }
 
 impl SourceMap {
     pub fn files(&self) -> &[SourceFile] {
         &self.files
+    }
+
+    /// The project's own sources, entry first, without host or language modules.
+    pub fn project_files(&self) -> &[SourceFile] {
+        &self.files[..self.project_len]
     }
 
     /// The file containing project-wide offset `offset` (the entry file for
@@ -1010,9 +1016,7 @@ come from file names, capitalized",
         // next file's base.
         base += len + 1;
     }
-    push_bundled(&mut files, bundled)?;
-    push_bundled(&mut files, &core)?;
-    link(files)
+    link(files, bundled, &core)
 }
 
 /// Append bundled modules to `files`, assigning span bases past the last one.
@@ -1051,7 +1055,14 @@ fn push_bundled(
 
 /// Parse, lower, and link a complete set of project and bundled source files
 /// into one merged module.
-fn link(files: Vec<SourceFile>) -> Result<Project, ProjectError> {
+fn link(
+    mut files: Vec<SourceFile>,
+    bundled: &[BundledModule],
+    core: &[BundledModule],
+) -> Result<Project, ProjectError> {
+    let project_len = files.len();
+    push_bundled(&mut files, bundled)?;
+    push_bundled(&mut files, core)?;
     let entry = files[0].module.clone();
 
     // Parse every file (spans land in the project-wide space).
@@ -1354,7 +1365,7 @@ allowed (within one file, definitions may still be mutually recursive)",
 
     Ok(Project {
         module: merged,
-        sources: SourceMap { files },
+        sources: SourceMap { files, project_len },
         entry,
         inline_modules,
         scopes,
@@ -1366,7 +1377,7 @@ allowed (within one file, definitions may still be mutually recursive)",
 /// wasm producer's path, where the game is fetched as a single text and
 /// there are no sibling files. The core bundled modules are still injected.
 pub fn load_single_source(module: &str, src: &str) -> Result<Project, ProjectError> {
-    let mut files = vec![SourceFile {
+    let files = vec![SourceFile {
         interface: false,
         path: PathBuf::from(format!("{module}.fun")),
         module: module.to_string(),
@@ -1374,8 +1385,7 @@ pub fn load_single_source(module: &str, src: &str) -> Result<Project, ProjectErr
         base: 0,
         entry_default: None,
     }];
-    push_bundled(&mut files, &core_modules())?;
-    link(files)
+    link(files, &[], &core_modules())
 }
 
 /// Load ONE in-memory file as a single-file project, keeping its real path in
@@ -1403,7 +1413,7 @@ pub fn load_single_file_with_bundled_modules(
 ) -> Result<Project, ProjectError> {
     let core = core_modules();
     let module = single_module_name(path, bundled, &core);
-    let mut files = vec![SourceFile {
+    let files = vec![SourceFile {
         interface: is_interface(path),
         path: path.to_path_buf(),
         module,
@@ -1411,9 +1421,7 @@ pub fn load_single_file_with_bundled_modules(
         base: 0,
         entry_default: None,
     }];
-    push_bundled(&mut files, bundled)?;
-    push_bundled(&mut files, &core)?;
-    link(files)
+    link(files, bundled, &core)
 }
 
 /// The module name for a SINGLE-source project (one entry, no siblings): the
