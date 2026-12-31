@@ -81,6 +81,9 @@
 /// gradients — `Frame.sky_zenith` (`Frame.withSkyGradient`), omitted when
 /// absent. Other frames keep their shape.
 ///
+/// Also: close-ups — `Frame.close_up` (`Frame.withCloseUp`), omitted when
+/// absent, so other frames keep their shape.
+///
 /// Also: room occlusion — `Frame.room_occlusion` (`Frame.withRoomOcclusion`),
 /// omitted when false, so other frames keep their shape.
 ///
@@ -1546,8 +1549,12 @@ mod tests {
                 color: [1.0, 0.5, 0.0],
             }),
             room_occlusion: true,
+            close_up: Some(Box::new(crate::close_up::CloseUp { near: 0.25, scene: Scene3D::cube() })),
         };
         assert_json_stable(&frame);
+        assert!(serde_json::to_string(&frame)
+            .unwrap()
+            .contains(r#""close_up":{"near":0.25,"scene":{"obj":{"Geometry":"Cube"}"#));
         assert!(serde_json::to_string(&frame)
             .unwrap()
             .contains(r#""stand_in_room":{"obj":{"Geometry":"Cube"}"#));

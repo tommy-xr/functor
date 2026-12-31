@@ -101,6 +101,9 @@
 //! Frame.withSkyGradient(zenith, frame)                       -> Frame
 //!   (the background fades from the clear color at the horizon to zenith;
 //!    fog takes the sky's color behind each fragment)
+//! Frame.withCloseUp(near, scene, frame)                      -> Frame
+//!   (scene drawn again from `near` to the camera's near plane, over the
+//!    rest: what is held to the eye isn't cut open)
 //! Frame.withPassthrough(frame)                              -> Frame
 //!   (the background is the real world: no skybox; a headset compositing
 //!    its camera feed clears transparent, elsewhere a stand-in room)
@@ -3507,25 +3510,8 @@ fn register_frame(reg: &mut crate::host_registry::Registry) {
         "Frame.createLit(camera, scene, [light, …])",
         |camera: FunctorLangCamera, scene: FunctorLangScene, lights: Vec<FunctorLangLight>| {
             FunctorLangFrame(Frame {
-                camera: camera.0,
-                scene: scene.0,
                 lights: lights.into_iter().map(|l| l.0).collect(),
-                render_targets: vec![],
-                ui_targets: vec![],
-                web_pages: vec![],
-                portals: vec![],
-                portals_from: None,
-                fog: None,
-                skybox: None,
-                clear_color: None,
-                sky_zenith: None,
-                sprite_layers: vec![],
-                pure_2d: false,
-                passthrough: false,
-                stand_in_room: None,
-                surface_grid: None,
-                fused_room: None,
-                room_occlusion: false,
+                ..Frame::new(camera.0, scene.0)
             })
         },
     );
@@ -3636,6 +3622,13 @@ pointer is Option.Some({x, y}), 0..1 from the page's top left, while something p
         |zenith: FunctorLangColor, frame: FunctorLangFrame| {
             let (r, g, b) = zenith.0;
             FunctorLangFrame(Frame::with_sky_gradient(frame.0, [r, g, b]))
+        },
+    );
+    reg.fn3(
+        "Frame.withCloseUp",
+        "Frame.withCloseUp(near, scene, frame)",
+        |near: f64, scene: FunctorLangScene, frame: FunctorLangFrame| {
+            FunctorLangFrame(Frame::with_close_up(frame.0, near as f32, scene.0))
         },
     );
     // Sets the background clear color explicitly, overriding the fog-color

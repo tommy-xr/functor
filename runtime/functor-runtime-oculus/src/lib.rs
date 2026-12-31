@@ -3109,6 +3109,7 @@ images cannot be posed"
                     asset_cache.clone(),
                     &scene_context,
                     over,
+                    frame.close_up_at(camera.eye),
                     &camera,
                     Some(&projection),
                     frame_time.clone(),

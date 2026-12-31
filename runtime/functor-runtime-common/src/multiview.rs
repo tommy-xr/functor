@@ -86,6 +86,7 @@ pub fn supports(frame: &Frame) -> bool {
         surface_grid,
         fused_room,
         room_occlusion,
+        close_up,
     } = frame;
     render_targets.is_empty()
         && ui_targets.is_empty()
@@ -98,6 +99,7 @@ pub fn supports(frame: &Frame) -> bool {
         && surface_grid.is_none()
         && fused_room.is_none()
         && !room_occlusion
+        && close_up.is_none()
         && supports_scene(scene)
 }
 
