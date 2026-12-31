@@ -346,6 +346,18 @@ mod tests {
         assert!(dir.path().join("dist/web/shared/notes.txt").exists());
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn shared_sibling_alias_fails_before_rendering_the_index() {
+        let dir = TestDir::new("shared-alias");
+        dir.write("functor.json", r#"{"sources":["shared"]}"#);
+        dir.write("game.fun", "let init = Common.answer");
+        dir.write("shared/common.fun", "let answer = 42");
+        std::os::unix::fs::symlink("shared/common.fun", dir.path().join("alias.fun")).unwrap();
+        let result = project_file_urls(dir.path().to_str().unwrap(), "game.fun");
+        assert!(result.err().unwrap().to_string().contains("alias.fun aliases a shared module"));
+    }
+
     #[tokio::test]
     async fn local_shared_modules_have_one_route() {
         let dir = TestDir::new("local-shared");

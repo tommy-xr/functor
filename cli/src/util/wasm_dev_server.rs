@@ -109,6 +109,16 @@ pub(crate) fn project_file_urls(working_directory: &str, entry: &str) -> io::Res
     if !shared.is_empty() && root.join("__functor_shared").exists() {
         return Err(io::Error::other("__functor_shared is reserved for shared modules"));
     }
+    // A sibling link can give the same module a second name. Reject it here
+    // instead of listing an alias the server and exporter omit.
+    if !shared.is_empty() {
+        let targets: std::collections::HashSet<_> = shared.values().collect();
+        for url in urls.iter().filter(|url| !shared.contains_key(*url)) {
+            if targets.contains(&root.join(url).canonicalize()?) {
+                return Err(io::Error::other(format!("{url} aliases a shared module")));
+            }
+        }
+    }
     Ok(WebSources { urls, shared, source_dirs: scan.source_dirs })
 }
 
@@ -157,17 +167,16 @@ pub(super) fn project_route(
     root: PathBuf,
     files: HashMap<String, PathBuf>,
 ) -> impl Filter<Extract = (impl warp::Reply,), Error = warp::Rejection> + Clone {
-    // Check both the requested path (even after replacement) and its
-    // target (file and directory aliases). Fold case for macOS and Windows.
-    let paths: std::collections::HashSet<_> = files.values()
-        .map(|path| path.to_string_lossy().to_lowercase()).collect();
+    // Filter duplicate asset URLs for shared modules. Other project assets,
+    // including explicitly linked files, retain the usual dev server behavior.
+    let paths: std::collections::HashSet<_> = files.values().cloned().collect();
     let paths = std::sync::Arc::new(paths);
     let assets = warp::fs::dir(root).and_then(move |file: warp::filters::fs::File| {
         let paths = paths.clone();
         async move {
             if !paths.is_empty() {
                 let target = tokio::fs::canonicalize(file.path()).await.map_err(|_| warp::reject::not_found())?;
-                if [file.path(), &target].iter().any(|p| paths.contains(&p.to_string_lossy().to_lowercase())) {
+                if paths.contains(file.path()) || paths.contains(&target) {
                     return Err(warp::reject::not_found());
                 }
             }
