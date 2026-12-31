@@ -2,7 +2,8 @@
 // functor -d examples/body-mirror run vr       # face forward, raise one hand
 // Quest probe: install the updated APK, then before "run vr" use
 // adb shell dumpsys package dev.functor.runner | grep BODY_TRACKING
-// adb shell setprop debug.functor.body 1
+// adb shell setprop debug.functor.body high
+// Use 1 for default fidelity. FIDELITY shows what the runtime delivers.
 // adb shell am force-stop dev.functor.runner
 // Set 0 and restart to return to the baseline. Keep the body-mirror folder name.
 // The shell draws META over this view when the full tracker is available.

@@ -1761,26 +1761,18 @@ pub fn android_main(app: AndroidApp) {
     let msrtt = Msrtt::load(&gl, &egl_ctx);
     battery::init(app.vm_as_ptr(), app.activity_as_ptr());
 
-    // android-activity stores the *Application* in ndk_context, but Meta's
-    // runtime needs the *Activity* in XrInstanceCreateInfoAndroidKHR to track
-    // the app's lifecycle — handed the Application, it logs "xrCreateSession:
-    // Activity is not yet in the ready state" and parks the session in IDLE
-    // forever. The openxr crate populates that struct from ndk_context; the
-    // only ndk_context reads happen below on this same thread (loader +
-    // instance init), so the non-atomic release→initialize swap is safe here.
+    // Voice permission requests need the Activity in ndk_context. Do the
+    // swap here before any voice callbacks run.
     unsafe {
         ndk_context::release_android_context();
         ndk_context::initialize_android_context(app.vm_as_ptr(), app.activity_as_ptr());
     }
 
-    // OpenXR: libopenxr_loader.so (Khronos or Meta's) is dlopen'd (the
-    // crate's `loaded` feature); the Android loader hook must run before
-    // create_instance.
-    let entry = unsafe { xr::Entry::load() }
-        .expect("load libopenxr_loader.so — is an OpenXR loader bundled in the APK? (see README)");
-    entry
-        .initialize_android_loader()
-        .expect("initialize android loader");
+    // The loader and instance need the lifecycle Activity, not the Application.
+    // Both JNI handles remain valid throughout android_main.
+    let platform = unsafe { xr::AndroidPlatformInfo::new(app.vm_as_ptr(), app.activity_as_ptr()) };
+    let entry = unsafe { xr::Entry::load(&platform) }
+        .expect("load and initialize libopenxr_loader.so — is an OpenXR loader bundled in the APK? (see README)");
 
     // Only ask for what the runtime advertises: an unsupported extension in the
     // set fails xrCreateInstance outright, which would take the whole app down
@@ -1806,9 +1798,7 @@ pub fn android_main(app: AndroidApp) {
     extensions.fb_foveation_configuration = foveation_available;
     extensions.fb_swapchain_update_state = foveation_available;
     extensions.fb_swapchain_update_state_opengl_es = foveation_available;
-    // Required on Android: openxr only chains the activity/JVM context into
-    // xrCreateInstance (XrInstanceCreateInfoAndroidKHR) when this is set —
-    // without it the runtime can reject instance creation.
+    // Enable the extension for the Activity and JVM supplied by AndroidPlatformInfo.
     extensions.khr_android_create_instance = true;
     // Lets the runtime schedule the sim and render threads for XR (Meta pins
     // them to the right cores and priorities); see `tag_xr_threads`.
@@ -1823,11 +1813,13 @@ pub fn android_main(app: AndroidApp) {
     // `Xr.streamCamera`: camera timestamps (CLOCK_MONOTONIC) → XrTime, to
     // locate the head when an image was exposed.
     extensions.khr_convert_timespec_time = available.khr_convert_timespec_time;
-    if system_property("debug.functor.body").as_deref() == Some("1") {
+    let body_mode = system_property("debug.functor.body");
+    if matches!(body_mode.as_deref(), Some("1" | "high")) {
         log::info!("body: FB={} META full={}", available.fb_body_tracking, available.meta_body_tracking_full_body);
         let full = available.fb_body_tracking && available.meta_body_tracking_full_body;
         extensions.fb_body_tracking = full;
         extensions.meta_body_tracking_full_body = full;
+        extensions.meta_body_tracking_fidelity = full && available.meta_body_tracking_fidelity;
     }
     let instance = entry
         .create_instance(
@@ -1840,6 +1832,7 @@ pub fn android_main(app: AndroidApp) {
             },
             &extensions,
             &[],
+            &platform,
         )
         .expect("create OpenXR instance");
     let system = instance
@@ -2704,7 +2697,7 @@ pub fn android_main(app: AndroidApp) {
         if std::mem::take(&mut debug.start_body) && extensions.fb_body_tracking
             && functor_runtime_common::runtime_settings::floor_locked_requested(debug.config)
         {
-            debug.body_probe = body::Probe::new(&instance, system, &session);
+            debug.body_probe = body::Probe::new(&instance, system, &session, body_mode.as_deref() == Some("high"));
         }
         if debug.body_probe.is_some() {
             if let Some((_, response)) = debug.pending_capture.take_if(|(frame, _)| {

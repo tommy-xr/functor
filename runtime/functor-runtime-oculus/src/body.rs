@@ -5,11 +5,13 @@ use functor_runtime_common::{
 };
 use openxr::{self as xr, sys, sys::FullBodyJointMETA as J, sys::Handle as _};
 use std::ptr;
+use sys::BodyTrackingFidelityMETA as Fidelity;
 
 pub struct Probe {
     ext: xr::raw::BodyTrackingFB,
     tracker: sys::BodyTrackerFB,
-    last: Option<(sys::Result, bool)>,
+    report_fidelity: bool,
+    last: Option<(sys::Result, bool, Fidelity)>,
     joints: Vec<sys::BodyJointLocationFB>,
 }
 
@@ -26,13 +28,24 @@ impl Probe {
         instance: &xr::Instance,
         system: xr::SystemId,
         session: &xr::Session<xr::OpenGlEs>,
+        high: bool,
     ) -> Option<Self> {
         let ext = instance.exts().fb_body_tracking?;
         // Extension enumeration alone doesn't establish system support.
         unsafe {
+            let fidelity = instance.exts().meta_body_tracking_fidelity.as_ref();
+            let mut support = sys::SystemPropertiesBodyTrackingFidelityMETA {
+                ty: sys::SystemPropertiesBodyTrackingFidelityMETA::TYPE,
+                next: ptr::null_mut(),
+                supports_body_tracking_fidelity: false.into(),
+            };
             let mut full = sys::SystemPropertiesBodyTrackingFullBodyMETA {
                 ty: sys::SystemPropertiesBodyTrackingFullBodyMETA::TYPE,
-                next: ptr::null_mut(),
+                next: if fidelity.is_some() {
+                    ptr::from_mut(&mut support).cast()
+                } else {
+                    ptr::null_mut()
+                },
                 supports_full_body_tracking: false.into(),
             };
             let mut body = sys::SystemBodyTrackingPropertiesFB {
@@ -64,7 +77,20 @@ impl Probe {
             let mut tracker = sys::BodyTrackerFB::NULL;
             let result = (ext.create_body_tracker)(session.as_raw(), &info, &mut tracker);
             log::info!("body: create full tracker {result:?}");
-            (result == sys::Result::SUCCESS).then(|| Self {
+            if result != sys::Result::SUCCESS {
+                return None;
+            }
+            let fidelity = fidelity.filter(|_| support.supports_body_tracking_fidelity.into());
+            if high {
+                if let Some(api) = fidelity {
+                    let result = (api.request_body_tracking_fidelity)(tracker, Fidelity::HIGH);
+                    log::info!("body: request HIGH {result:?}");
+                } else {
+                    log::warn!("body: fidelity unavailable, keeping default tracking");
+                }
+            }
+            Some(Self {
+                report_fidelity: fidelity.is_some(),
                 ext,
                 tracker,
                 last: None,
@@ -88,9 +114,19 @@ impl Probe {
         };
         let joints = &mut self.joints;
         joints.fill(Default::default());
+        // A successful request can still yield LOW. Read the actual mode each frame.
+        let mut status = sys::BodyTrackingFidelityStatusMETA {
+            ty: sys::BodyTrackingFidelityStatusMETA::TYPE,
+            next: ptr::null_mut(),
+            fidelity: Fidelity::from_raw(0),
+        };
         let mut data = sys::BodyJointLocationsFB {
             ty: sys::BodyJointLocationsFB::TYPE,
-            next: ptr::null_mut(),
+            next: if self.report_fidelity {
+                ptr::from_mut(&mut status).cast()
+            } else {
+                ptr::null_mut()
+            },
             is_active: false.into(),
             confidence: 0.0,
             joint_count: joints.len() as u32,
@@ -102,19 +138,26 @@ impl Probe {
         let active = result == sys::Result::SUCCESS
             && bool::from(data.is_active)
             && data.joint_count as usize == joints.len();
-        if self.last != Some((result, active)) {
+        let mode = match status.fidelity {
+            Fidelity::HIGH => "HIGH",
+            Fidelity::LOW => "LOW",
+            _ => "UNKNOWN",
+        };
+        let state = (result, active, status.fidelity);
+        if self.last != Some(state) {
             let legs = &joints[J::LEFT_UPPER_LEG.into_raw() as usize..];
             let count = |flag| {
                 legs.iter()
                     .filter(|j| j.location_flags.contains(flag))
                     .count()
             };
-            log::info!("body: locate {result:?}, active={active}, confidence={}, leg positions valid={} tracked={}",
+            log::info!("body: locate {result:?}, active={active}, fidelity={mode}, confidence={}, leg positions valid={} tracked={}",
                 data.confidence, count(xr::SpaceLocationFlags::POSITION_VALID), count(xr::SpaceLocationFlags::POSITION_TRACKED));
-            self.last = Some((result, active));
+            self.last = Some(state);
         }
         let mut nodes = Vec::with_capacity(45);
         if active && draw(&mut nodes, joints, reference, data.confidence) {
+            label(&mut nodes, 1.76, format!("FIDELITY {mode}"), CYAN);
             nodes.push(paint(
                 Scene3D::plane().transform(Matrix4::from_scale(12.0)),
                 [0.075, 0.11, 0.17],
