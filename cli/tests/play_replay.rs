@@ -25,9 +25,15 @@ fn project(source: &str) -> (tempfile::TempDir, PathBuf) {
 
 /// Whether it passed, and all it printed.
 fn test_play(dir: &Path, args: &[&str]) -> (bool, String) {
+    let mut flags = vec!["--play"];
+    flags.extend_from_slice(args);
+    test(dir, &flags)
+}
+
+fn test(dir: &Path, args: &[&str]) -> (bool, String) {
     let out = Command::new(env!("CARGO_BIN_EXE_functor"))
         .current_dir(dir)
-        .args(["-d", "game", "test", "--play"])
+        .args(["-d", "game", "test"])
         .args(args)
         // Replay files land here (`TMP` on Windows).
         .env("TMPDIR", dir)
@@ -108,6 +114,10 @@ let draw = (m, tts) => Frame.create2D(Camera2D.create(20.0, 12.0), Sprite.circle
 let invariant = (m) => m.waiting > 0.0 || m.shown == m.page
 "#;
 
+fn fixed_pages() -> String {
+    PAGES.replace("Got(page, r) =>", "Got(page, r) => if page != m.page then { m with waiting: m.waiting - 1.0 } else")
+}
+
 #[test]
 fn a_late_answer_replays_until_it_is_fixed() {
     let (dir, project) = project(PAGES);
@@ -129,8 +139,7 @@ fn a_late_answer_replays_until_it_is_fixed() {
     let (passed, text) = test_play(dir.path(), &["--replay", written]);
     assert!(!passed && faults(&text) == found, "{text}");
 
-    let fixed = PAGES.replace("Got(page, r) =>", "Got(page, r) => if page != m.page then { m with waiting: m.waiting - 1.0 } else");
-    std::fs::write(project.join("game.fun"), fixed).unwrap();
+    std::fs::write(project.join("game.fun"), fixed_pages()).unwrap();
     let (passed, text) = test_play(dir.path(), &["--replay", written]);
     assert!(passed && text.contains("no longer fails"), "{text}");
 }
@@ -141,4 +150,57 @@ fn a_request_that_just_fails_is_named_as_a_cause() {
     let (dir, _project) = project(&source);
     let (passed, text) = test_play(dir.path(), &[]);
     assert!(!passed && text.contains("  faults:\n    every HTTP request: fails\n"), "{text}");
+}
+
+#[test]
+fn plain_test_replays_committed_inputs_and_http_faults_in_order() {
+    let (dir, project) = project(PAGES);
+    let replays = project.join("replays");
+    std::fs::create_dir(&replays).unwrap();
+    let plain = || test(dir.path(), &[]);
+    let late = replays.join("late.json");
+    std::fs::write(&late, r#"{
+        "version": 2, "game": 1, "step": 5, "failure": "old message",
+        "acts": [
+            {"at": 1, "hold": 1, "input": {"key": "Right"}},
+            {"at": 3, "hold": 1, "input": {"key": "Right"}}
+        ],
+        "faults": [{"request": 1, "late": 3, "answer": "failure"}]
+    }"#).unwrap();
+    std::fs::write(replays.join("README.md"), "ignored").unwrap();
+    std::fs::write(replays.join("early.json"),
+        r#"{"version":1,"game":2,"step":1,"failure":"old","acts":[]}"#).unwrap();
+
+    let (passed, text) = plain();
+    assert!(!passed && text.contains("3 steps late") && text.contains("invariant"), "{text}");
+    assert!(text.find("early.json").unwrap() < text.find("late.json").unwrap(), "{text}");
+    assert!(!text.contains("GIF"), "{text}");
+
+    std::fs::write(project.join("game.fun"), fixed_pages()).unwrap();
+    let (passed, text) = plain();
+    assert!(passed && text.contains("late.json"), "{text}");
+
+    std::fs::write(&late, "broken").unwrap();
+    let (passed, text) = plain();
+    assert!(!passed && text.contains("late.json") && text.contains("not a play-test replay"), "{text}");
+    let (passed, text) = test_play(dir.path(), &["--replay", "game/replays/early.json"]);
+    assert!(passed && !text.contains("late.json"), "{text}");
+}
+
+#[cfg(unix)]
+#[test]
+fn plain_test_follows_a_replay_link_and_reports_a_broken_one() {
+    let (dir, project) = project(GAME);
+    let replays = project.join("replays");
+    std::os::unix::fs::symlink("fixtures", &replays).unwrap();
+    let (passed, text) = test(dir.path(), &[]);
+    assert!(!passed && text.contains("replays"), "{text}");
+    std::fs::create_dir(project.join("fixtures")).unwrap();
+    std::os::unix::fs::symlink("../kept.json", replays.join("linked.json")).unwrap();
+    let (passed, text) = test(dir.path(), &[]);
+    assert!(!passed && text.contains("linked.json"), "{text}");
+    std::fs::write(project.join("kept.json"),
+        r#"{"version":1,"game":1,"step":1,"failure":"old","acts":[]}"#).unwrap();
+    let (passed, text) = test(dir.path(), &[]);
+    assert!(passed && text.contains("linked.json"), "{text}");
 }
