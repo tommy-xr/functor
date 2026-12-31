@@ -7,6 +7,11 @@ edition = "2021"
 # hand-rolled so the language crate stays trivially portable (native + wasm)
 # and free of parser-generator toolchains.
 [dependencies]
+serde_json = { version = "1", optional = true }
+
+[features]
+# Engine hosts opt into functor.json discovery. The standalone language stays dependency-free.
+manifest = ["dep:serde_json"]
 
 [[bin]]
 name = "functor-lang"

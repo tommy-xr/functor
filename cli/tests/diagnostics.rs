@@ -176,6 +176,43 @@ fn an_errored_expect_points_to_the_failing_contract_clause() {
 }
 
 #[test]
+fn check_reports_the_same_static_diagnostics_as_test_and_build() {
+    for src in [
+        "let = 3\n",
+        "let a = nope\n",
+        "let a = 1.0 + \"x\"\n",
+        "let tick = (m, dt, tts) => if File.exists(Path.of(\"a\")) then m else m\n",
+    ] {
+        let run = |command| events(command, ONE, &[("game.fun", src)]);
+        let expected = run("build");
+        assert!(expected[0].starts_with("diagnostic "), "{expected:?}");
+        assert_eq!(run("check"), expected);
+        assert_eq!(run("test"), expected);
+    }
+}
+
+#[test]
+fn check_skips_game_execution_and_asset_refresh() {
+    let dir = tempfile::tempdir().unwrap();
+    let write = |name: &str, text: &str| std::fs::write(dir.path().join(name), text).unwrap();
+    write("functor.json", ONE);
+    write("game.fun", r#"
+let settings = (x: float) requires x > 0.0 => Config.create()
+let config = settings(0.0)
+let model = Asset.model("missing.glb")
+expect false
+"#);
+    write("sound.wav", "");
+    let run = Command::new(env!("CARGO_BIN_EXE_functor"))
+        .current_dir(dir.path())
+        .args(["--json", "check"])
+        .output().unwrap();
+    assert!(run.status.success(), "{run:?}");
+    assert!(!dir.path().join("assets.fun").exists());
+    assert!(String::from_utf8(run.stdout).unwrap().contains("functor_lang_loaded"));
+}
+
+#[test]
 fn a_contract_error_locates_the_false_conjunct() {
     let src = "let f = (x: float) requires x > 0.0 && x < 2.0 => x\nexpect f(2.0) == 2.0\n";
     let events = json_events("test", ONE, &[("game.fun", src)]);
