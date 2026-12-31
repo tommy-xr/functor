@@ -172,6 +172,17 @@ fn run(game: &Game, replay: Option<Replay>, games: u64, flags: &[(&str, String)]
     if let Some(attempt) = found.failure.host.refused_connection {
         message += &format!("\n    connection attempt #{attempt} failed");
     }
+    if let Some(conn) = found.failure.host.connection {
+        let unit = |steps| if steps == 1 { "step" } else { "steps" };
+        if conn.late > 0 {
+            message += &format!("\n    connection #{} opens {} {} late", conn.attempt, conn.late, unit(conn.late));
+        } else if conn.disconnect_after == 0 {
+            message += &format!("\n    connection #{} opens", conn.attempt);
+        }
+        if conn.disconnect_after > 0 {
+            message += &format!("\n    connection #{} disconnects after {} {}", conn.attempt, conn.disconnect_after, unit(conn.disconnect_after));
+        }
+    }
     if !requests.is_empty() {
         // An edited game may send fewer than its replay has faults for.
         let sent: Vec<_> = found.faults.iter().filter(|f| f.request as usize <= requests.len()).collect();

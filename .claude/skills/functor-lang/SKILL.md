@@ -860,6 +860,11 @@ at step 5: `invariant` failed — model: { …, health: -5 }
   second, and so on. Repeated subscriptions to a live key count once.
   The next step delivers `Net.Error` with the client ID or zero for a failed
   bind. Version 6 records the attempt number in `refused_connection`.
+- Game 4 opens the first connection 30 steps late. Game 5 opens it on the
+  next step and drops it 30 steps later. Games 6 and 7 do the same for the
+  second attempt, and so on. A listener gets one simulated peer. Shrinking
+  tries an earlier open and a shorter connection. Version 7 records the
+  attempt and both delays in `connection` (zero lifetime keeps it open).
 - Starting with game 6, the runner also fails one worker job before it runs.
   Game 6 fails the first job, game 7 the second, and so on across `File.load`,
   `Job.run` and `Nav.path`. Cancelled jobs and dropped duplicates don't count.
@@ -876,7 +881,7 @@ at step 5: `invariant` failed — model: { …, health: -5 }
       every other HTTP request: fails
   ```
 - Nothing leaves the run: saves live in memory, HTTP requests are never sent,
-  connections never open, assets report loaded, and sounds finish after half a second.
+  connections use no sockets, assets report loaded, and sounds finish after half a second.
   Terrain is read from the project; a heightmap it can't read stops the run.
   With `--play`, `test` doesn't regenerate `assets.fun`: run `import` after
   changing assets.
