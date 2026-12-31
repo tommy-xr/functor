@@ -848,6 +848,10 @@ at step 5: `invariant` failed — model: { …, health: -5 }
   gamepad, touch or XR input, or click `ui`/`webview` widgets.
 - `draw`, `ui`, `webview` and `soundScape` run every 10th step, so an error in
   one is found only if it lasts that long.
+- Even-numbered games simulate one missing save. Game 2 makes the first
+  `Persistence.load` return `Option.None`, game 4 the second, and so on
+  across all slots. The next load can still read the saved value. Replays
+  that need this fault use version 3 and record the call in `missing_load`.
 - Each of the first 1,800 HTTP requests gets a random fault (later ones fail on
   the next step): a `Net.Failure`, or a `Net.Response` with an error status (HTML
   body), a 200 with an empty body, or a 200 with a garbled one, on the next step

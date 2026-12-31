@@ -204,3 +204,34 @@ fn plain_test_follows_a_replay_link_and_reports_a_broken_one() {
     let (passed, text) = test(dir.path(), &[]);
     assert!(passed && text.contains("linked.json"), "{text}");
 }
+
+#[test]
+fn a_missing_save_replays_from_the_project() {
+    let source = r#"
+type Msg = | Loaded(slot: Option.t<float>)
+let init = 0.0
+let tick = (m, dt, tts) =>
+  if m == 0.0 && dt > 0.0 then
+    (1.0, Effect.batch([Persistence.save("score", 7.0), Persistence.load("score", Loaded)]))
+  else m
+let update = (m, msg) => match msg with | Loaded(slot) => Option.defaultValue(-1.0, slot)
+let invariant = (m) => m >= 0.0
+let draw = (m, tts) => Frame.create2D(Camera2D.create(20.0, 12.0), Sprite.circle(Color.rgb(1.0, 0.4, 0.7), 1.0))
+"#;
+    let (dir, project) = project(source);
+    let (passed, text) = test_play(dir.path(), &["--games", "2"]);
+    assert!(!passed && text.contains("Persistence.load #1"), "{text}");
+    let (_, file) = text.split_once("--replay '").expect(&text);
+    let replays = project.join("replays");
+    std::fs::create_dir(&replays).unwrap();
+    std::fs::copy(file.split_once('\'').unwrap().0, replays.join("score.json")).unwrap();
+    let (passed, text) = test(dir.path(), &[]);
+    assert!(!passed && text.contains("score.json") && text.contains("Persistence.load #1"), "{text}");
+    // An edit can fail before the load the replay names.
+    std::fs::write(project.join("game.fun"), source.replace("m >= 0.0", "m > 0.0")).unwrap();
+    let (passed, text) = test(dir.path(), &[]);
+    assert!(!passed && text.contains("invariant") && !text.contains("Persistence.load #1"), "{text}");
+    std::fs::write(project.join("game.fun"), source.replace("-1.0", "1.0")).unwrap();
+    let (passed, text) = test(dir.path(), &[]);
+    assert!(passed, "{text}");
+}
