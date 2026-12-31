@@ -293,9 +293,7 @@ impl Particle {
             next.position.y = floor + self.size(from, from, motion) * half;
             next.velocity.y = motion.bounce * (motion.gravity * time - leg.velocity.y);
             legs.push(std::mem::replace(&mut leg, next));
-            // A growing box may never lift clear after a rebound.
-            let growth = motion.grow * half;
-            if leg.velocity.y - growth < SETTLES {
+            if leg.velocity.y < SETTLES {
                 break;
             }
         }
@@ -327,12 +325,12 @@ impl Particle {
             let half = self.half_height(self.turn(leg.turned + leg.spin * time));
             leg.fallen(time, motion.gravity).y - floor - self.size(age, age, motion) * half
         };
-        // During a throw, clamp corners until the apex. Without gravity
-        // there is no apex, but a turning or growing box can still land.
-        let start = if motion.gravity == 0.0 && leg.from == 0.0
-            && (motion.grow > 0.0 || leg.spin != 0.0)
-            && clear(0.0) > 0.0
-        {
+        // With gravity, clamp corners until the apex. Without an apex,
+        // sample the rise too, including after a bounce. Skip the instant
+        // of takeoff so a shrinking or turning box can lift clear.
+        let rising = motion.gravity == 0.0 && leg.velocity.y > 0.0
+            && (motion.grow > 0.0 || leg.spin != 0.0);
+        let start = if rising {
             0.0
         } else {
             let near = if motion.grow > 0.0 { f32::INFINITY } else { self.reach() };
@@ -341,7 +339,7 @@ impl Particle {
         if start >= end {
             return None;
         }
-        if clear(start) <= 0.0 {
+        if !rising && clear(start) <= 0.0 {
             return Some(start);
         }
         // In steps too short to tumble past a corner, then closing in.
@@ -711,6 +709,49 @@ mod tests {
             let motion = ParticleMotion { grow, ..thrown() };
             assert!(height(&p, 0.5, &motion) > 1.3);
         }
+    }
+
+    #[test]
+    fn a_box_born_in_contact_may_lift_off_or_settle() {
+        let p = Particle::from(ParticleBirth {
+            start: InstanceData::at([0.0, 0.5, 0.0]),
+            velocity: [1.0, 0.1, 0.0],
+            spin: 0.0,
+            ..chip()
+        });
+        let x = |grow, age| {
+            let m = ParticleMotion { grow, ..Default::default() };
+            p.at(10.0 + age, &m).unwrap().position[0]
+        };
+        assert_eq!(x(1.0, 1.0), x(1.0, 2.0));
+        assert_eq!(x(0.1, 2.0), 2.0);
+    }
+
+    #[test]
+    fn a_shrinking_box_can_lift_off_after_a_bounce() {
+        let p = Particle::from(ParticleBirth {
+            start: InstanceData::at([0.0, 5.25, 0.0]),
+            velocity: [1.0, -2.0, 0.0],
+            spin: 0.0,
+            life: 4.0,
+            ..chip()
+        });
+        let m = ParticleMotion { grow: 2.0, shrink: 1.0, ..Default::default() };
+        assert!(height(&p, 3.0, &m) > 1.8);
+    }
+
+    #[test]
+    fn a_rebounding_box_can_turn_back_into_the_floor() {
+        let p = Particle::from(ParticleBirth {
+            start: InstanceData::at([0.0, 1.0, 0.0]).scaled_xyz(0.1, 0.1, 1.0),
+            velocity: [1.0, -1.5, 0.0],
+            spin: 0.5,
+            life: 8.0,
+            ..chip()
+        });
+        let m = ParticleMotion { grow: 1.0, ..Default::default() };
+        let x = |age| p.at(10.0 + age, &m).unwrap().position[0];
+        assert_eq!(x(6.0), x(7.0));
     }
 
     #[test]
