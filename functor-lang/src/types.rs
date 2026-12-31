@@ -735,8 +735,8 @@ pub fn builtin_signature(b: Builtin) -> Type {
         ),
         // Text.concat : (String, String) => String
         Builtin::TextConcat => func(vec![String, String], String),
-        // Text.fromFloat : (Float) => String
-        Builtin::TextFromFloat => func(vec![Float], String),
+        // Text.fromFloat, Text.compact : (Float) => String
+        Builtin::TextFromFloat | Builtin::TextCompact => func(vec![Float], String),
         // Text.fixed : (Float, Float) => String — n at a fixed decimal count
         Builtin::TextFixed => func(vec![Float, Float], String),
         // Text.toBullets : (List<String>) => String

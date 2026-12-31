@@ -2143,7 +2143,7 @@ fn unknown_builtin_member_is_a_check_error() {
         ),
         (
             "let a = Text.padRight(\"hi\")",
-            "`Text` has no builtin `padRight` — `Text` has: chars, concat, contains, \
+            "`Text` has no builtin `padRight` — `Text` has: chars, compact, concat, contains, \
              fixed, fromFloat, join, length, padLeft, parseFloat, repeat, replace, split, \
              toBullets, toLower, toUpper, trim",
         ),
