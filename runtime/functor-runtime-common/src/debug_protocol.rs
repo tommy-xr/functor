@@ -358,11 +358,14 @@ pub const DEBUG_PROTOCOL_VERSION: u32 = 74;
 /// A launcher supplies a fresh id for its child. Public, not a credential.
 pub const LAUNCH_ID_ENV: &str = "FUNCTOR_DEBUG_LAUNCH_ID";
 
+/// Prefix reserved for commands targeting a particular launch.
+pub const LAUNCH_PATH_PREFIX: &str = "/launch/";
+
 /// After verifying `GET /` returns the child's `launch_id`, use this base
 /// for every request. A replacement server returns 409 before dispatch.
 /// Unscoped routes remain available for clients attaching by address.
 pub fn launch_url(url: &str, launch_id: &str) -> String {
-    format!("{url}/launch/{launch_id}")
+    format!("{url}{LAUNCH_PATH_PREFIX}{launch_id}")
 }
 
 /// The well-known localhost port `functor develop` serves this protocol on

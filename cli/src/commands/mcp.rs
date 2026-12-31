@@ -24,7 +24,7 @@ use base64::Engine as _;
 use functor_docgen::{ApiItem, ApiReference};
 use functor_runtime_common::net::ConnCommand;
 use functor_runtime_common::{
-    debug_protocol::{percent_encode, DEBUG_PROTOCOL_SERVICE},
+    debug_protocol::{launch_url, percent_encode, DEBUG_PROTOCOL_SERVICE, LAUNCH_ID_ENV, LAUNCH_PATH_PREFIX},
     Key,
 };
 use rmcp::handler::server::router::tool::ToolRouter;
@@ -853,7 +853,7 @@ stop {id:?} to free that address"));
         let id = format!("s{}", self.next_id);
         let owned = child.is_some();
         let (child, endpoint) = match child {
-            Some((child, launch)) => (Some(child), functor_runtime_common::debug_protocol::launch_url(&url, &launch)),
+            Some((child, launch)) => (Some(child), launch_url(&url, &launch)),
             None => (None, self.endpoint(&url)),
         };
         self.url_quarantines
@@ -1099,7 +1099,7 @@ stop an owned session, or restart both an attached runtime and this MCP server, 
 
     /// A scoped URL as a second registry key would bypass the owner's operation gate.
     fn check_attach_url(&self, url: &str) -> Result<(), String> {
-        if reqwest::Url::parse(url).is_ok_and(|u| u.path().starts_with("/launch/")) {
+        if reqwest::Url::parse(url).is_ok_and(|u| u.path().starts_with(LAUNCH_PATH_PREFIX)) {
             return Err("attach to the runtime address without /launch/<id>".into());
         }
         match self.revoked.contains(url) {
@@ -1158,7 +1158,7 @@ stop it if owned, or restart both the attached runtime and this MCP server",
                 "runtime at {} is stopping; connect did not create a session",
                 self.url
             ))
-        } else if !same_lifecycle || guard.endpoint(&self.url) != self.endpoint {
+        } else if !same_lifecycle {
             Err(format!(
                 "the connection lifecycle for {} changed before insertion",
                 self.url
@@ -1589,7 +1589,7 @@ impl FunctorMcp {
             http: reqwest::Client::builder()
                 // A redirect could replay a command outside its launch.
                 .redirect(reqwest::redirect::Policy::custom(|attempt| {
-                    if attempt.previous().iter().any(|u| u.path().starts_with("/launch/")) {
+                    if attempt.previous().iter().any(|u| u.path().starts_with(LAUNCH_PATH_PREFIX)) {
                         attempt.stop()
                     } else {
                         reqwest::redirect::Policy::default().redirect(attempt)
@@ -3080,7 +3080,7 @@ impl FunctorMcp {
 
         let launch_id = uuid::Uuid::new_v4().to_string();
         let mut command = Command::new(exe);
-        command.env(functor_runtime_common::debug_protocol::LAUNCH_ID_ENV, &launch_id);
+        command.env(LAUNCH_ID_ENV, &launch_id);
         // The HTTP bearer token is this server's secret, not its children's.
         command.env_remove(super::mcp_http::TOKEN_ENV);
         command.env_remove(super::mcp_app::APP_TOKEN_ENV);
@@ -3114,7 +3114,7 @@ impl FunctorMcp {
             // step, so the bootstrap has run at 0 and the next step runs from
             // `tts`, however soon this lands.
             if let Some(tts) = clock.tts {
-                let endpoint = functor_runtime_common::debug_protocol::launch_url(&url, &launch_id);
+                let endpoint = launch_url(&url, &launch_id);
                 while_running(&mut child, self.pin(&endpoint, Some(tts)))
                     .await
                     .map_err(|error| format!("could not pin the launch clock to tts {tts}: {error}"))?;
@@ -4678,7 +4678,11 @@ both the runtime and this MCP server before reconnecting.",
 
     async fn discover(&self, url: &str) -> Result<Value, String> {
         let body = self.get(url, "/").await?;
-        let discovery: Value = serde_json::from_str(&body)
+        Self::parse_discovery(url, &body)
+    }
+
+    fn parse_discovery(url: &str, body: &str) -> Result<Value, String> {
+        let discovery: Value = serde_json::from_str(body)
             .map_err(|error| format!("{url}/ did not return JSON: {error}"))?;
         if discovery["service"] != DEBUG_PROTOCOL_SERVICE {
             return Err(format!(
@@ -4713,6 +4717,13 @@ Rebuild that runtime from this version of Functor."
         launch_id: &str,
     ) -> Result<(SocketAddr, Value), String> {
         let deadline = Instant::now() + LAUNCH_TIMEOUT;
+        // Discovery must come directly from the reported address, even if
+        // a redirect would lead to the correct child.
+        let direct = reqwest::Client::builder()
+            .timeout(REQUEST_TIMEOUT)
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .map_err(|e| e.to_string())?;
         // Only the address the child reports is polled: a guessed one could be
         // answered by some other process.
         let mut address = None;
@@ -4729,12 +4740,24 @@ Rebuild that runtime from this version of Functor."
             }
             if let Some(address) = address {
                 (self.sessions.lock().expect("mcp registry poisoned")).refuse_taken(&serving)?;
-                // An exit is reported by the next turn.
-                if let Ok(discovery) = while_running(child, self.discover(&serving)).await {
-                    if discovery["launch_id"].as_str() != Some(launch_id) {
-                        return Err(format!("{address} answered for a different runtime launch"));
+                // Retry while the listener starts. An HTTP response must identify this child.
+                let probe = async {
+                    let Ok(response) = direct.get(format!("{serving}/")).send().await else {
+                        return Ok(None);
+                    };
+                    let body = read_body("/", response).await?;
+                    Self::parse_discovery(&serving, &body).map(Some)
+                };
+                match while_running(child, probe).await {
+                    Ok(Some(discovery)) if discovery["launch_id"].as_str() == Some(launch_id) => {
+                        return Ok((address, discovery));
                     }
-                    return Ok((address, discovery));
+                    Ok(Some(_)) => return Err(format!("{address} answered for a different runtime launch")),
+                    Ok(None) => {}
+                    Err(error) if matches!(child.try_wait(), Ok(Some(_))) => {
+                        return Err(format!("the runtime exited before serving {serving}: {error}"));
+                    }
+                    Err(error) => return Err(error),
                 }
             }
             if Instant::now() >= deadline {
@@ -8965,6 +8988,19 @@ mod tests {
         let listening = reported(url.strip_prefix("http://").unwrap().parse().unwrap());
         let error = server.await_runtime(listening, &mut child, "expected").await.unwrap_err();
         assert!(error.contains("different runtime launch"), "{error}");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn redirected_discovery_cannot_claim_the_right_child() {
+        let child_url = fake_runtime(|_, _| ("200 OK", launch_info("expected").into_bytes())).await;
+        let url = fake_http_url(format!(
+            "HTTP/1.1 307 Temporary Redirect\r\nLocation: {child_url}/\r\nContent-Length: 0\r\n\r\n"
+        )).await;
+        let listening = reported(url.strip_prefix("http://").unwrap().parse().unwrap());
+        let mut child = sleeping_child("60");
+        let error = FunctorMcp::new().await_runtime(listening, &mut child, "expected").await.unwrap_err();
+        assert!(error.contains("307"), "{error}");
     }
 
     #[cfg(unix)]

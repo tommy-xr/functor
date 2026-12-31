@@ -209,7 +209,7 @@ fn handle_launch(mut stream: TcpStream, tx: &mpsc::Sender<DebugRequest>, launch:
 
     // A stale launcher must fail before dispatch. Older servers also
     // reject these paths as unknown if the port has been reused.
-    let path = if let Some(rest) = path.strip_prefix("/launch/") {
+    let path = if let Some(rest) = path.strip_prefix(debug_protocol::LAUNCH_PATH_PREFIX) {
         let (id, route) = rest.split_at(rest.find('/').unwrap_or(rest.len()));
         if id.is_empty() || Some(id) != launch {
             // Unread uploads can reset the connection and hide the rejection.
