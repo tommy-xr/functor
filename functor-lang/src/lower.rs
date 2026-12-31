@@ -1107,7 +1107,10 @@ with `unit {suffix} = SomeFn` (a `(float) => 't` function), or write the call it
                     }
                     let source = match binder.source {
                         ast::ForallSource::Explicit(expr) => self.expr(expr)?,
-                        ast::ForallSource::Derived(ty) => self.generator(&ty)?,
+                        ast::ForallSource::Derived(ty) => {
+                            let ty = self.canon_type(ty)?;
+                            self.generator(&ty, 8)?
+                        }
                     };
                     let binding = BindingId(self.next_binding);
                     self.next_binding += 1;
@@ -1137,12 +1140,18 @@ with `unit {suffix} = SomeFn` (a `(float) => 't` function), or write the call it
     }
 
     /// Lower a typed binder to the same Gen.t source as an explicit binder.
-    fn generator(&mut self, ty: &ast::TypeName) -> Result<Expr, LowerError> {
+    fn generator(&mut self, ty: &ast::TypeName, list_limit: usize) -> Result<Expr, LowerError> {
         let span = ty.span;
-        let name = match (ty.name.as_str(), ty.args.as_slice()) {
-            ("bool", []) => "Gen.bool",
-            ("float", []) => "Gen.number",
-            ("string", []) => "Gen.string",
+        let (name, args) = match (ty.name.as_str(), ty.args.as_slice()) {
+            ("bool", []) => return Ok(Expr { id: self.expr_id(), kind: ExprKind::Global("Gen.bool".into()), span }),
+            ("float", []) => ("Gen.number", vec![]),
+            ("string", []) => ("Gen.string", vec![]),
+            ("Option.t", [item]) => ("Gen.option", vec![self.generator(item, list_limit)?]),
+            ("List", [item]) => {
+                // Halve each nested list's bound so the full edge stays small.
+                let limit = Expr { id: self.expr_id(), kind: ExprKind::Number(list_limit as f64), span };
+                ("Gen.list", vec![limit, self.generator(item, (list_limit / 2).max(1))?])
+            }
             _ => return Err(LowerError {
                 code: Code::NameUnknownType,
                 message: format!("cannot derive a generator for `{}`; use `x in source` with a List or Gen.t", ty.name),
@@ -1150,12 +1159,9 @@ with `unit {suffix} = SomeFn` (a `(float) => 't` function), or write the call it
             }),
         };
         let gen = Expr { id: self.expr_id(), kind: ExprKind::Global(name.into()), span };
-        if name == "Gen.bool" {
-            return Ok(gen);
-        }
         Ok(Expr {
             id: self.expr_id(),
-            kind: ExprKind::Call { callee: Box::new(gen), args: vec![] },
+            kind: ExprKind::Call { callee: Box::new(gen), args },
             span,
         })
     }

@@ -424,3 +424,15 @@ fn unsupported_generators_point_to_an_explicit_source() {
         assert!(err.message.contains("x in source"), "{}", err.message);
     }
 }
+
+#[test]
+fn derived_lists_and_options_compose_and_shrink() {
+    assert_eq!(case("expect forall (xs: List<float>) => not(List.isEmpty(xs))"), "xs = []");
+    let opt = "expect forall (x: Option.t<bool>) => Option.isNone(x)";
+    assert_eq!(case(opt), case("expect forall (x in [Option.Some(false)]) => false"));
+    let shrink = "expect forall (x: Option.t<float>) => Option.defaultValue(0.0, x) < 10.0";
+    assert_eq!(case(shrink), "x = Option.Some(10)");
+    let nested = "expect forall (xs: List<Option.t<bool>>) => not(List.any(Option.isSome, xs))";
+    assert_eq!(case(nested), case("expect forall (xs in [[Option.Some(false)]]) => false"));
+    assert!(matches!(reports("expect forall (xs: List<string>) => List.length(xs) <= 8.0")[0].outcome, ExpectOutcome::Pass));
+}

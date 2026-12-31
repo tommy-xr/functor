@@ -717,6 +717,9 @@ expect forall 20 (mm in Gen.float(0.0, 40.0)) => clamp(mm) >= 0.0  // 20 cases
 - A typed binder derives its generator. `expect forall (n: float, b: bool, s: string) => …`
   uses `Gen.number()` (−100 to 100, including 0 and ±1), `Gen.bool` and
   `Gen.string()` (up to 12 characters including whitespace and Unicode).
+  `List<T>` and `Option.t<T>` compose, e.g. `xs: List<Option.t<bool>>`.
+  Lists draw up to 8 items, halving the bound per nested list down to 1.
+  Options try `Option.None` first and shrink toward it.
   Mix with `in` freely. Use `Gen.int(lo, hi)` for whole numbers.
 - Generators: `Gen.float(a, b)` and `Gen.int(a, b)` (whole floats; bounds in
   either order, and an `int` range must contain a whole number) and `Gen.bool`.
