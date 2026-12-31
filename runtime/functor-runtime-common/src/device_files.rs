@@ -135,6 +135,13 @@ impl DeviceFiles {
         another
     }
 
+    /// The entry-relative alias used by read() for a nested project's upload.
+    pub fn entry_alias<'a>(&self, locator: &'a str) -> Option<&'a str> {
+        let state = self.lock();
+        let dir = &state.session.as_ref()?.entry_dir;
+        locator.strip_prefix(dir.as_str()).filter(|_| !dir.is_empty())
+    }
+
     /// `GET /project-files`; also marks the host as connected.
     pub fn requests(&self) -> ProjectFileRequests {
         let mut state = self.lock();
@@ -490,6 +497,8 @@ mod tests {
         pushed.replace_uploaded("src/data.bin", vec![1]);
         let files = DeviceFiles::new(pushed, Some(store.path().into()), DEFAULT_STORE_BYTES);
         files.begin(Some(session(7, "src/")));
+        assert_eq!(files.entry_alias("src/data.bin"), Some("data.bin"));
+        assert_eq!(files.entry_alias("other/data.bin"), None);
         assert_eq!(read(&files, "data.bin"), Ok(vec![1]));
 
         let err = read(&files, "ss2/a.bin").unwrap_err();

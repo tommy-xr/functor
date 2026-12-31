@@ -68,7 +68,8 @@ impl Sound {
 
     /// Decodes a WAV or Ogg Vorbis file, resampled to [`RATE`]. Channels past
     /// the second are dropped. `name` is for the log.
-    fn decode(name: &str, bytes: Vec<u8>, available: usize) -> Result<Sound, String> {
+    /// None means other live sounds currently occupy the required space.
+    fn decode(name: &str, bytes: Vec<u8>, available: usize) -> Result<Option<Sound>, String> {
         use symphonia::core::errors::Error;
         use symphonia::core::formats::FormatOptions;
         use symphonia::core::io::MediaSourceStream;
@@ -131,7 +132,7 @@ impl Sound {
             }
             let output = (frames as u64 * RATE as u64).div_ceil(rate as u64);
             if output * channels.min(2) as u64 > available as u64 {
-                return Err("decoded audio exceeds 256 MiB".to_string());
+                return Ok(None);
             }
             let buffer = buffer.get_or_insert_with(|| {
                 symphonia::core::audio::SampleBuffer::<f32>::new(
@@ -154,7 +155,7 @@ impl Sound {
             samples.extend_from_slice(buffer.samples());
         }
         let spec = spec.ok_or("no audio")?;
-        Sound::new(&samples, spec.channels.count(), spec.rate)
+        Sound::new(&samples, spec.channels.count(), spec.rate).map(Some)
     }
 
     /// Interleaved `samples` at `rate`, resampled linearly (as rodio does).
@@ -323,7 +324,7 @@ enum Load {
     /// Evicted on the host reply. Bound the wait if the host disappears.
     Fetching(Instant),
     Ready(Arc<Sound>),
-    /// Only transient read errors retry without a file change.
+    /// Transient read and capacity errors retry without a file change.
     Failed(Option<Instant>),
 }
 
@@ -367,12 +368,12 @@ type Decoded = (String, u64, DecodeResult);
 enum DecodeResult {
     Ready(Arc<Sound>),
     Fetching,
-    ReadError(String),
+    Transient(String),
     Invalid(String),
 }
 
 /// Starts the decode thread. If it can't start, asking it fails.
-fn decoder(cache: Arc<AssetCache>) -> (mpsc::Sender<(String, u64)>, mpsc::Receiver<Decoded>) {
+fn decoder(cache: Arc<AssetCache>, limit: usize) -> (mpsc::Sender<(String, u64)>, mpsc::Receiver<Decoded>) {
     let (asks, asked) = mpsc::channel::<(String, u64)>();
     let (done, decoded) = mpsc::channel();
     let spawned = std::thread::Builder::new().name("functor-sound".to_string()).spawn(move || {
@@ -388,13 +389,14 @@ fn decoder(cache: Arc<AssetCache>) -> (mpsc::Sender<(String, u64)>, mpsc::Receiv
             let sound = caught(|| {
                 let bytes = sound_bytes(&cache, reader.as_deref(), &name)?;
                 read = true;
-                Sound::decode(&name, bytes, MAX_LIVE_SAMPLES.saturating_sub(used))
+                Sound::decode(&name, bytes, limit.saturating_sub(used))
             });
             let sound = match sound {
                 Err(e) if read => DecodeResult::Invalid(e),
                 Err(_) if reader.is_some_and(|r| r.pending(&name)) => DecodeResult::Fetching,
-                Err(e) => DecodeResult::ReadError(e),
-                Ok(sound) => {
+                Err(e) => DecodeResult::Transient(e),
+                Ok(None) => DecodeResult::Transient(format!("'{name}': decoded audio budget exhausted")),
+                Ok(Some(sound)) => {
                     let sound = Arc::new(sound);
                     live.push(Arc::downgrade(&sound));
                     DecodeResult::Ready(sound)
@@ -414,7 +416,7 @@ fn decoder(cache: Arc<AssetCache>) -> (mpsc::Sender<(String, u64)>, mpsc::Receiv
 }
 
 /// `decode`'s result; a panic in it fails that sound alone.
-fn caught(decode: impl FnOnce() -> Result<Sound, String>) -> Result<Sound, String> {
+fn caught(decode: impl FnOnce() -> Result<Option<Sound>, String>) -> Result<Option<Sound>, String> {
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(decode))
         .unwrap_or_else(|_| Err("the decoder panicked".to_string()))
 }
@@ -423,7 +425,7 @@ fn caught(decode: impl FnOnce() -> Result<Sound, String>) -> Result<Sound, Strin
 pub fn player(asset_cache: Arc<AssetCache>) -> (Player, Mixer) {
     let (commands, queued) = RingBuffer::new(QUEUE);
     let (ending, ended) = RingBuffer::new(MAX_VOICES);
-    let (decodes, decoded) = decoder(asset_cache);
+    let (decodes, decoded) = decoder(asset_cache, MAX_LIVE_SAMPLES);
     let player = Player {
         commands,
         outbox: VecDeque::new(),
@@ -662,7 +664,7 @@ impl Player {
                 let load = match sound {
                     DecodeResult::Ready(sound) => Load::Ready(sound),
                     DecodeResult::Fetching => Load::Fetching(Instant::now()),
-                    DecodeResult::ReadError(e) => self.failed(&path, &e),
+                    DecodeResult::Transient(e) => self.failed(&path, &e),
                     DecodeResult::Invalid(e) => {
                         log::warn!("[audio] '{path}': {e}");
                         Load::Failed(None)
@@ -1005,14 +1007,32 @@ mod tests {
     fn the_sample_budget_counts_resampled_stereo() {
         let bytes = wav(&[0.1; 800], 2, 4_000);
         let needed = 800 * (RATE / 4_000) as usize;
-        assert!(Sound::decode("a.wav", bytes.clone(), needed - 1).is_err());
-        assert_eq!(Sound::decode("a.wav", bytes, needed).unwrap().samples.len(), needed);
+        assert!(Sound::decode("a.wav", bytes.clone(), needed - 1).unwrap().is_none());
+        assert_eq!(Sound::decode("a.wav", bytes, needed).unwrap().unwrap().samples.len(), needed);
+    }
+
+    #[test]
+    fn a_replacement_can_retry_after_the_old_voice_finishes() {
+        let (mut player, _, cache) = playing(&[("a.wav", wav(&[0.1; 800], 1, RATE))]);
+        (player.decodes, player.decoded) = decoder(cache, 800);
+        player.sound("a.wav");
+        settle(&mut player, None);
+        let Load::Ready(old) = player.sound("a.wav") else { panic!("not decoded") };
+        player.evict_asset("a.wav");
+        player.sound("a.wav");
+        settle(&mut player, None);
+        let Some(Load::Failed(Some(at))) = player.sounds.get_mut("a.wav") else { panic!("expected retry") };
+        drop(old);
+        *at -= RETRY;
+        player.sound("a.wav");
+        settle(&mut player, None);
+        assert!(matches!(player.sound("a.wav"), Load::Ready(_)));
     }
 
     #[test]
     fn a_sound_past_the_limit_is_refused() {
         let long = |seconds| Sound::decode("a.wav", wav(&vec![0.1; seconds * 4_000], 1, 4_000), MAX_LIVE_SAMPLES);
-        assert!(long(MAX_SECONDS).is_ok());
+        assert!(long(MAX_SECONDS).unwrap().is_some());
         assert_eq!(long(MAX_SECONDS + 5).unwrap_err(), "it is longer than 300 s");
     }
 
@@ -1043,7 +1063,7 @@ mod tests {
             let n = rate / 2;
             let wave: Vec<f32> =
                 (0..n).map(|i| 0.5 * (i as f32 / rate as f32 * 100.0 * std::f32::consts::TAU).sin()).collect();
-            let sound = Sound::decode("a.wav", wav(&wave, 1, rate), MAX_LIVE_SAMPLES).unwrap();
+            let sound = Sound::decode("a.wav", wav(&wave, 1, rate), MAX_LIVE_SAMPLES).unwrap().unwrap();
             assert_eq!(sound.frames() as u32, RATE / 2, "{rate}");
             let rises = sound.samples.windows(2).filter(|w| w[0] < 0.0 && w[1] >= 0.0).count();
             assert!((49..=50).contains(&rises), "{rate}: {rises}");
@@ -1057,7 +1077,7 @@ mod tests {
         for (path, stereo) in
             [("shooting-range/shot.ogg", true), ("shooting-range/hit.ogg", false), ("lighting/gunshot.wav", false)]
         {
-            let sound = Sound::decode(path, std::fs::read(format!("{examples}{path}")).unwrap(), MAX_LIVE_SAMPLES).unwrap();
+            let sound = Sound::decode(path, std::fs::read(format!("{examples}{path}")).unwrap(), MAX_LIVE_SAMPLES).unwrap().unwrap();
             assert_eq!(sound.stereo, stereo, "{path}");
             assert!(sound.frames() > RATE as usize / 20, "{path}: {}", sound.frames());
             assert!(sound.samples.iter().any(|s| s.abs() > 0.05), "{path} is silent");

@@ -1178,6 +1178,13 @@ fn service_debug_request(
     // Arrived through the device link's tunnel.
     via_link: bool,
 ) {
+    let mut evict_upload = |path: &str| {
+        scene_context.evict_asset(path);
+        audio.player.evict_asset(path);
+        if let Some(alias) = device_files.entry_alias(path) {
+            audio.player.evict_asset(alias);
+        }
+    };
     match request {
         DebugRequest::Capture(frame, response) => {
             if !session_running {
@@ -1504,8 +1511,7 @@ desktop runtime's --headless/--debug-port path"
             let (files, role, name) = if files.is_empty() {
                 let removed = asset_cache.retain_uploaded(&HashSet::new());
                 for path in &removed {
-                    scene_context.evict_asset(path);
-                    audio.player.evict_asset(path);
+                    evict_upload(path);
                 }
                 let boot = vec![("boot.fun".to_string(), BOOT_SCENE.to_string())];
                 let plain = functor_runtime_common::functor_lang_producer::EntryRole::Prefix(String::new());
@@ -1515,7 +1521,8 @@ desktop runtime's --headless/--debug-port path"
             };
             // Files the device lacks are asked of this host, if any (before
             // the load reads them).
-            debug.audio_session_changed |= device_files.begin(host.session);
+            let unpaired = host.session.is_none();
+            debug.audio_session_changed |= device_files.begin(host.session) || unpaired;
             // The load job evaluates off the frame: the loading screen draws
             // until it lands, and the request is answered then.
             let (done, landed) = mpsc::channel();
@@ -1557,8 +1564,7 @@ desktop runtime's --headless/--debug-port path"
         DebugRequest::ReloadAsset(asset, response) => {
             let changed = asset_cache.replace_uploaded(&asset.path, asset.bytes);
             if changed {
-                scene_context.evict_asset(&asset.path);
-                audio.player.evict_asset(&asset.path);
+                evict_upload(&asset.path);
             }
             let status = if changed { "reloaded" } else { "unchanged" };
             log::info!("{status} project asset '{}'", asset.path);
@@ -1588,8 +1594,7 @@ desktop runtime's --headless/--debug-port path"
             let current: HashSet<String> = paths.into_iter().collect();
             let removed = asset_cache.retain_uploaded(&current);
             for path in &removed {
-                scene_context.evict_asset(path);
-                audio.player.evict_asset(path);
+                evict_upload(path);
                 log::info!("removed project asset '{path}'");
             }
             let _ = response.send(Ok(format!(
@@ -2880,16 +2885,14 @@ images cannot be posed"
         let lod_camera = frame.camera.at_head(tracking_reference, tracked_center);
         // Heard from the head, as it is seen.
         // A loading snapshot may still carry the previous game's loops.
-        if debug.pending_load.is_none() {
-            if session_focused {
-                audio.player.frame(
-                    Listener::from_camera(&lod_camera),
-                    one_shots,
-                    snapshot.audio_scene.as_ref(),
-                );
-            } else {
-                audio.player.resumed(one_shots);
-            }
+        if debug.pending_load.is_none() && session_focused {
+            audio.player.frame(
+                Listener::from_camera(&lod_camera),
+                one_shots,
+                snapshot.audio_scene.as_ref(),
+            );
+        } else {
+            audio.player.resumed(one_shots);
         }
         let eye_camera = |view: &xr::View| {
             let camera = frame.camera.at_head(tracking_reference, Some(tracking_pose_from_view(view)));
