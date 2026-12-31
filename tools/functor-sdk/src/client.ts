@@ -1,12 +1,16 @@
 /** Error thrown when the debug runtime returns a non-2xx response. */
 export class HttpError extends Error {
-  constructor(
-    public readonly method: string,
-    public readonly url: string,
-    public readonly status: number,
-    public readonly body: string,
-  ) {
+  readonly method: string;
+  readonly url: string;
+  readonly status: number;
+  readonly body: string;
+
+  constructor(method: string, url: string, status: number, body: string) {
     super(`${method} ${url} failed with status ${status}: ${body}`);
+    this.method = method;
+    this.url = url;
+    this.status = status;
+    this.body = body;
     this.name = "HttpError";
   }
 }
@@ -17,12 +21,15 @@ export class HttpError extends Error {
  * JSON, `/input` and `/time` return the literal text `ok`, and `/capture`
  * returns binary PNG. This client exposes one method per response shape. */
 export class HttpClient {
+  readonly baseUrl: string;
+  private readonly timeoutMs: number;
+
   /** @param timeoutMs per-request timeout; prevents a stuck connection (TCP
    * accepted but no response) from hanging readiness polling forever. */
-  constructor(
-    public readonly baseUrl: string,
-    private readonly timeoutMs = 10_000,
-  ) {}
+  constructor(baseUrl: string, timeoutMs = 10_000) {
+    this.baseUrl = baseUrl;
+    this.timeoutMs = timeoutMs;
+  }
 
   /** GET a JSON body. */
   async getJson<T>(path: string): Promise<T> {

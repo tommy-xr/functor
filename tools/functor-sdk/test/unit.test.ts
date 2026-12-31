@@ -19,6 +19,17 @@ import {
 } from "../src/index.js";
 import { runtimeFlags } from "../src/server.js";
 
+test("Node can drive the SDK directly from source", {
+  skip: !process.features.typescript,
+}, async () => {
+  // This test runs from dist/test. Import the checkout, bypassing dist/src.
+  const source = new URL("../../src/index.ts", import.meta.url);
+  const sdk = await import(source.href);
+  // Keep the appended /state path in the fragment so fetch reads a fixed response.
+  const game = await sdk.FunctorRunner.connect('data:application/json,{"frame":42}#');
+  assert.equal((await game.state()).frame, 42);
+});
+
 // Pure unit tests — no runtime required, always run.
 
 test("findRepoRoot walks up to the cargo workspace root", () => {

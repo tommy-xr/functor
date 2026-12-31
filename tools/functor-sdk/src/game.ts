@@ -40,7 +40,11 @@ function keyId(key: string): string {
  * running on the wall clock, or **drive** it deterministically by pinning the
  * clock (`pause`), injecting input, and advancing a frame at a time (`step`). */
 export class FunctorClient {
-  constructor(protected readonly http: HttpClient) {}
+  protected readonly http: HttpClient;
+
+  constructor(http: HttpClient) {
+    this.http = http;
+  }
 
   // --- Observe -------------------------------------------------------------
 
