@@ -1,6 +1,6 @@
 // wasm remote-asset e2e: prove that a URL asset (`Scene.model(Asset.model("http://…"))`)
 // actually loads over the network in a real browser wasm runtime — the
-// browser-side twin of runtime/functor-runtime-desktop/tests/remote_assets.rs.
+// browser-side twin of runtime/functor-runtime-common/tests/remote_assets.rs.
 //
 // The wasm asset path (functor_runtime_common::io::load_bytes_async, wasm arm)
 // hands any URL straight to `fetch()` and turns a non-OK HTTP status into an

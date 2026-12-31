@@ -281,6 +281,19 @@ impl SimDriver {
         self.call(|g| parse_drain(&g.preload_drain_commands(), "preload"))
     }
 
+    /// On project replacement, discard the old game's queued asset work.
+    /// Leave the new game's physics prime on the producer for queue_terrain_requests.
+    pub fn discard_project_asset_commands(&mut self) {
+        self.call(|g| { g.preload_drain_commands(); });
+        if let Mode::Threaded(worker) = &self.mode {
+            // The call waited for any in-flight frame to publish its snapshot.
+            if let Some(snapshot) = &mut worker.mailbox.slot.lock().unwrap().snapshot {
+                snapshot.preload_commands.clear();
+                snapshot.terrain_requests.clear();
+            }
+        }
+    }
+
     /// Take the heightmap requests the producer made outside a frame (the
     /// physics prime at load) and queue them for the shell's asset driver.
     pub fn queue_terrain_requests(&mut self, scene_context: &crate::SceneContext) {
@@ -701,6 +714,43 @@ mod tests {
             .collect();
         sim.quit();
         xs
+    }
+
+    #[test]
+    fn project_switch_discards_queued_and_in_flight_preloads() {
+        let _guard = crate::haptics::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _mic = crate::microphone::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _queues = crate::audio::OUTBOUND_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let request = || FrameRequest {
+            time: FrameTime { dts: 0.0, tts: 0.0 },
+            alpha: 0.0,
+            paused: false,
+            ui: false,
+            webview: false,
+            audio_scene: false,
+            physics_lines: false,
+            conn_commands: false,
+        };
+        for mut sim in [SimDriver::inline(interpolated()), SimDriver::spawn(interpolated)] {
+            sim.frame(request(), false).unwrap();
+            let enqueue = |name: &str| crate::asset::preload::push_command(PreloadCommand {
+                kind: crate::asset::preload::PreloadKind::Model,
+                locator: name.into(),
+                token: None,
+            });
+            enqueue("old.glb");
+            sim.frame(request(), false);
+            sim.discard_project_asset_commands();
+            enqueue("new.glb");
+            // The first draw after replacement is lockstep, even in pipelined mode.
+            let fresh = sim.frame(request(), true).unwrap();
+            assert_eq!(fresh.seq, sim.posted());
+            let mut commands = fresh.preload_commands;
+            commands.extend(sim.drain_preloads());
+            assert_eq!(commands.len(), 1);
+            assert_eq!(commands[0].locator, "new.glb");
+            sim.quit();
+        }
     }
 
     #[test]

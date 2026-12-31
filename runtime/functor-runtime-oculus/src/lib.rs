@@ -881,6 +881,8 @@ const BUILD_LABEL: &str = match option_env!("FUNCTOR_BUILD_LABEL") {
 
 #[derive(Default)]
 struct DebugLoopState {
+    /// Preloads from the last pipelined snapshot, for the next frame.
+    preloads: Vec<functor_runtime_common::asset::preload::PreloadCommand>,
     frame_count: u64,
     /// `/state.rendered_frames`: frames ended with layers (not dozes, invalid
     /// tracking, or `should_render == false`).
@@ -1106,16 +1108,26 @@ fn launch(
     sim: &mut SimDriver,
     clock: &mut GameClock,
     debug: &mut DebugLoopState,
+    asset_cache: &AssetCache,
     scene_context: &SceneContext,
     passthrough: &passthrough::Passthrough,
     environment_depth: &environment_depth::EnvironmentDepth,
 ) -> Result<String, String> {
     // A fresh load primes physics, which requests its heightmaps outside
     // any frame.
+    if result.is_ok() && matches!(start, Start::Load) {
+        sim.discard_project_asset_commands();
+        scene_context.restore_terrain_requests(Vec::new());
+    }
     sim.queue_terrain_requests(scene_context);
     if result.is_ok() {
         match start {
-            Start::Load => clock.restart(),
+            Start::Load => {
+                clock.restart();
+                // Now, not at the request: the old game draws until here.
+                debug.preloads.clear();
+                scene_context.forget_unloaded_remote(asset_cache);
+            }
             Start::Reset => clock.reset(),
         }
         clock.seen_invariant_failures(sim.call(|g| g.invariant_failures()));
@@ -1530,7 +1542,7 @@ desktop runtime's --headless/--debug-port path"
                     }
                 }
                 done => {
-                    let result = launch(done.map(|(status, _)| status), Start::Load, session, sim, clock, debug, scene_context, passthrough, environment_depth);
+                    let result = launch(done.map(|(status, _)| status), Start::Load, session, sim, clock, debug, asset_cache, scene_context, passthrough, environment_depth);
                     if result.is_ok() {
                         link::set_project(name);
                     }
@@ -1541,7 +1553,7 @@ desktop runtime's --headless/--debug-port path"
         }
         DebugRequest::Reset(response) => {
             let result = sim.call(|g| g.reset());
-            let result = launch(result, Start::Reset, session, sim, clock, debug, scene_context, passthrough, environment_depth);
+            let result = launch(result, Start::Reset, session, sim, clock, debug, asset_cache, scene_context, passthrough, environment_depth);
             let _ = response.send(result);
         }
         DebugRequest::ReloadAsset(asset, response) => {
@@ -1969,6 +1981,13 @@ pub fn android_main(app: AndroidApp) {
             &dir.join("push-cache"),
             functor_runtime_common::push_cache::DEFAULT_CAP_BYTES,
         );
+        // Android's cache directory for the app, beside `files/`: the system
+        // empties it when storage runs low.
+        if let Err(error) =
+            functor_runtime_common::io::install_device_remote_assets(dir.with_file_name("cache").join("remote-assets"))
+        {
+            log::error!("remote assets are off: {error}");
+        }
     }
     let scene_context = SceneContext::new();
     // The eye swapchain is SRGB8_ALPHA8 (COLOR_FORMAT): the hardware encodes
@@ -2107,7 +2126,6 @@ pub fn android_main(app: AndroidApp) {
     // Pipelined only (see the desktop loop): step in lockstep with the sim
     // while render-derived feedback or a debug driver is active.
     let mut lockstep = true;
-    let mut preloads = Vec::new();
     let mut heightmap_mirror = functor_runtime_common::sim_driver::HeightmapMirror::default();
     let mut fused_room_mirror = functor_runtime_common::sim_driver::FusedRoomMirror::default();
     let mut shown: Option<SimSnapshot> = None;
@@ -2268,7 +2286,7 @@ pub fn android_main(app: AndroidApp) {
         }
         let landed = debug.pending_load.as_ref().and_then(|(_, landed, _)| landed.try_recv().ok());
         if let Some(result) = landed {
-            let result = launch(result, Start::Load, &session, &mut sim, &mut clock, &mut debug, &scene_context, &passthrough, &environment_depth);
+            let result = launch(result, Start::Load, &session, &mut sim, &mut clock, &mut debug, &asset_cache, &scene_context, &passthrough, &environment_depth);
             if let Some((response, _, name)) = debug.pending_load.take() {
                 if result.is_ok() {
                     link::set_project(name);
@@ -2577,9 +2595,9 @@ pub fn android_main(app: AndroidApp) {
         let pushed_progress = sim.is_threaded().then(|| progress.clone());
         sim.post(move |g| g.push_asset_progress(progress));
         let mut feedback = false;
-        preloads.extend(sim.drain_preloads());
+        debug.preloads.extend(sim.drain_preloads());
         let assets_started = Instant::now();
-        let settled = scene_context.drive_preloads(&asset_cache, std::mem::take(&mut preloads));
+        let settled = scene_context.drive_preloads(&asset_cache, std::mem::take(&mut debug.preloads));
         let assets_ns = assets_started.elapsed().as_nanos() as u64;
         for token in settled {
             sim.post(move |g| g.preload_push_settled(token));
@@ -2632,8 +2650,8 @@ pub fn android_main(app: AndroidApp) {
                 physics_lines: false,
                 conn_commands: true,
             },
-            // A capture renders the newest frame.
-            lockstep || capture_due,
+            // A stale first frame would restart the previous project's downloads.
+            lockstep || capture_due || !debug.drawn,
         );
         let mut record = FrameRecord {
             steps: sub_frames.len() as u32,
@@ -2652,7 +2670,7 @@ pub fn android_main(app: AndroidApp) {
             game_mic.dispatch(&mut fresh, || debug.voice.game_microphone(Instant::now()));
             caps = fresh.caps;
             feedback |= !fresh.preload_commands.is_empty() || fresh.terrain_pending;
-            preloads.append(&mut fresh.preload_commands);
+            debug.preloads.append(&mut fresh.preload_commands);
             scene_context.queue_terrain_requests(std::mem::take(&mut fresh.terrain_requests));
             record.set_sim(fresh.sim_ns, &fresh.stages);
             // Actuate the frame's pulses once, as its snapshot arrives; an

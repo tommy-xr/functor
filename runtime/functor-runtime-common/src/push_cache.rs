@@ -136,7 +136,7 @@ impl PushCache {
 
     /// Drop the least recently used entries until the cache fits its cap,
     /// never `keep` (the one just written). The bytes left.
-    fn evict(&self, keep: &str) -> u64 {
+    pub(crate) fn evict(&self, keep: &str) -> u64 {
         let mut entries = self.entries();
         let mut held: u64 = entries.iter().map(|(_, len, _)| len).sum();
         entries.sort_by_key(|(_, _, used)| *used);
