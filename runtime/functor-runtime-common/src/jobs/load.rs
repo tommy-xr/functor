@@ -334,7 +334,7 @@ pub fn load_inline(
 fn evaluate(request: &Request, previous: Option<&Session>) -> (Outcome, Option<Session>) {
     let _reader = crate::storage::scope_reader(request.reader.clone());
     let files = request.source.files.iter().map(|(p, s)| (std::path::PathBuf::from(p), s.clone()));
-    let project = match functor_lang::project::load_sources_with_bundled_modules(
+    let mut project = match functor_lang::project::load_sources_with_bundled_modules(
         files.collect(),
         &functor_prelude::bundled_modules(),
     ) {
@@ -344,6 +344,9 @@ fn evaluate(request: &Request, previous: Option<&Session>) -> (Outcome, Option<S
             return (Outcome::Failed { message, file_reads: BTreeMap::new() }, None);
         }
     };
+    if request.source.release {
+        project.module.erase_contracts();
+    }
     // Type diagnostics are advisory in the dev loop, as on the frame thread.
     let (diagnostics, types) = project.check_with_types();
     for diag in diagnostics {

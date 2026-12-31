@@ -142,7 +142,7 @@ name {RESERVED_ROOT:?} at the project root): {} — rename or move them",
     // The runtime files go in last so nothing in the project can shadow them.
     std::fs::write(
         out.join("index.html"),
-        render_functor_lang_index(entry, &files.urls, mouse_capture, cursor, prefix, module),
+        render_functor_lang_index(entry, &files.urls, mouse_capture, cursor, prefix, module, true),
     )?;
     std::fs::write(out.join("scrubber.js"), SCRUBBER_JS)?;
     std::fs::write(out.join("page-glue.js"), PAGE_GLUE_JS)?;
@@ -463,6 +463,7 @@ mod tests {
         assert!(!out.join("ss2").exists(), "external folders aren't bundled");
         assert!(!out.join("alias.bin").exists(), "nor through a symlink");
         let index = fs::read_to_string(out.join("index.html")).unwrap();
+        assert!(index.contains("window.__functorRelease = true;"));
         assert!(index.contains("window.__functorLangGamePath = \"game.fun\""));
         assert!(index.contains("window.__functorCursorPolicy = \"visible\""));
         assert!(

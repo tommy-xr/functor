@@ -515,11 +515,16 @@ pub struct ProgramSource {
     /// Unique per revision: a worker's compile cache key.
     pub id: u64,
     pub files: Vec<(String, String)>,
+    pub(crate) release: bool,
 }
 
 impl ProgramSource {
     pub fn new(files: Vec<(String, String)>) -> ProgramSource {
-        ProgramSource { id: next_id(), files }
+        Self::with_mode(files, false)
+    }
+
+    pub(crate) fn with_mode(files: Vec<(String, String)>, release: bool) -> ProgramSource {
+        ProgramSource { id: next_id(), files, release }
     }
 
     /// The project files `sources` linked (the bundled modules left out).
@@ -544,8 +549,14 @@ pub struct JobProgram {
 impl JobProgram {
     /// The loaded `module`, linked from `sources`.
     pub fn new(module: &functor_lang::ir::Module, sources: &functor_lang::project::SourceMap) -> JobProgram {
+        Self::with_mode(module, sources, false)
+    }
+
+    pub fn with_mode(module: &functor_lang::ir::Module, sources: &functor_lang::project::SourceMap, release: bool) -> Self {
+        let mut source = ProgramSource::of(sources);
+        source.release = release;
         JobProgram {
-            source: Arc::new(ProgramSource::of(sources)),
+            source: Arc::new(source),
             roots: functor_lang::reuse::Roots::of(module),
         }
     }
