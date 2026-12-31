@@ -72,16 +72,34 @@ impl Lowerer<'_> {
                     .and_then(|p| p.generator_types.get(&ty.name))
                     .filter(|d| d.params.len() == ty.args.len())
                     .ok_or_else(unsupported)?;
-                let ast::TypeBody::Record(fields) = &decl.body else { return Err(unsupported()) };
-                if fields.is_empty() || fields.len() > *left {
-                    return Err(unsupported());
+                // Charge each alternative too, even constructors with no fields.
+                if let ast::TypeBody::Variants(variants) = &decl.body {
+                    *left = left.checked_sub(variants.len()).ok_or_else(unsupported)?;
                 }
-                let mut sources = Vec::new();
-                for field in fields {
-                    let field_ty = substitute(&field.ty, &decl.params, ty, &mut 64).ok_or_else(unsupported)?;
-                    sources.push(self.generator(&field_ty, list_limit, left)?);
+                let mut derive = |this: &mut Self, fields: &[ast::FieldTy], ctor: Option<&str>| {
+                    if fields.len() > *left {
+                        return Err(unsupported());
+                    }
+                    let mut sources = Vec::new();
+                    for field in fields {
+                        let field_ty = substitute(&field.ty, &decl.params, ty, &mut 64).ok_or_else(unsupported)?;
+                        sources.push(this.generator(&field_ty, list_limit, left)?);
+                    }
+                    Ok(this.product(ty, fields, sources, ctor))
+                };
+                match &decl.body {
+                    ast::TypeBody::Record(fields) => return derive(self, fields, None),
+                    ast::TypeBody::Variants(variants) => {
+                        let mut choices = Vec::new();
+                        for variant in variants {
+                            choices.push(derive(self, &variant.fields, Some(&variant.name))?);
+                        }
+                        let first = choices.remove(0);
+                        let rest = self.node(ExprKind::List(choices), span);
+                        ("Gen.oneOf", vec![first, rest])
+                    }
+                    _ => return Err(unsupported()),
                 }
-                return Ok(self.record_source(ty, fields, sources));
             }
         };
         Ok(self.gen_call(name, args, span))
@@ -113,10 +131,19 @@ impl Lowerer<'_> {
 
     // Pair field sources, then convert both ways. The inverse lets Gen shrink
     // each field independently. Explicit annotations disambiguate equal shapes.
-    fn record_source(&mut self, ty: &ast::TypeName, fields: &[ast::FieldTy], sources: Vec<Expr>) -> Expr {
+    fn product(&mut self, ty: &ast::TypeName, fields: &[ast::FieldTy], sources: Vec<Expr>, ctor: Option<&str>) -> Expr {
         let span = ty.span;
+        if fields.is_empty() {
+            let kind = match ctor {
+                Some(name) => ExprKind::Ctor { name: name.into(), arity: 0 },
+                None => ExprKind::Record(Vec::new()),
+            };
+            let value = self.typed(kind, ty);
+            return self.gen_call("Gen.constant", vec![value], span);
+        }
         let source = sources.into_iter().reduce(|a, b| self.gen_call("Gen.pair", vec![a, b], span)).unwrap();
-        let record = self.variable("record", Some(ty.clone()), span);
+        let value = self.variable("value", Some(ty.clone()), span);
+        let mut captures = Vec::new();
         let mut parts = Vec::new();
         let mut values = Vec::new();
         let mut patterns = Vec::new();
@@ -126,26 +153,54 @@ impl Lowerer<'_> {
             let kind = PatternKind::Var { name: name.clone(), binding: var.binding };
             patterns.push(Pattern { kind, span });
             values.push(Field { name: name.clone(), value: self.local(&var), span });
-            let object = Box::new(self.local(&record));
-            parts.push(self.node(ExprKind::FieldAccess { object, field: name }, span));
+            if ctor.is_some() {
+                let var = self.variable(&name, None, span);
+                captures.push(Pattern { kind: PatternKind::Var { name, binding: var.binding }, span });
+                parts.push(self.local(&var));
+            } else {
+                let object = Box::new(self.local(&value));
+                parts.push(self.node(ExprKind::FieldAccess { object, field: name }, span));
+            }
         }
         let parts = parts.into_iter().reduce(|a, b| self.node(ExprKind::Tuple(vec![a, b]), span)).unwrap();
-        let unpack = self.lambda(record, parts);
+        let (kind, unpack) = if let Some(name) = ctor {
+            let callee = Box::new(self.node(ExprKind::Ctor { name: name.into(), arity: fields.len() }, span));
+            let args = values.into_iter().map(|f| f.value).collect();
+            // Only this constructor's shrinker may unpack this particular value.
+            let scrutinee = Box::new(self.local(&value));
+            let pattern = Pattern { kind: PatternKind::Ctor { name: name.into(), args: captures }, span };
+            let some = Box::new(self.node(ExprKind::Ctor { name: "Option.Some".into(), arity: 1 }, span));
+            let body = self.node(ExprKind::Call { callee: some, args: vec![parts] }, span);
+            let mut arms = vec![MatchArm { pattern, body, span }];
+            let pattern = Pattern { kind: PatternKind::Wildcard, span };
+            let body = self.node(ExprKind::Ctor { name: "Option.None".into(), arity: 0 }, span);
+            arms.push(MatchArm { pattern, body, span });
+            (ExprKind::Call { callee, args }, self.node(ExprKind::Match { scrutinee, arms }, span))
+        } else {
+            (ExprKind::Record(values), parts)
+        };
+        let unpack = self.lambda(value, unpack);
         let pattern =
             patterns.into_iter().reduce(|a, b| Pattern { kind: PatternKind::Tuple(vec![a, b]), span }).unwrap();
         let input = self.variable("fields", None, span);
         let scrutinee = Box::new(self.local(&input));
-        let typed = self.variable("value", Some(ty.clone()), span);
-        let value = Box::new(self.node(ExprKind::Record(values), span));
-        let body = Box::new(self.local(&typed));
-        let body = self.node(
-            ExprKind::Let { binding: typed.binding, name: typed.name, ty: typed.ty, mutable: false, value, body },
-            span,
-        );
+        let body = self.typed(kind, ty);
         let arms = vec![MatchArm { pattern, body, span }];
         let build = self.node(ExprKind::Match { scrutinee, arms }, span);
         let pack = self.lambda(input, build);
-        self.gen_call("Gen.convert", vec![source, pack, unpack], span)
+        let convert = if ctor.is_some() { "Gen.branch" } else { "Gen.convert" };
+        self.gen_call(convert, vec![source, pack, unpack], span)
+    }
+
+    fn typed(&mut self, kind: ExprKind, ty: &ast::TypeName) -> Expr {
+        let span = ty.span;
+        let typed = self.variable("value", Some(ty.clone()), span);
+        let value = Box::new(self.node(kind, span));
+        let body = Box::new(self.local(&typed));
+        self.node(
+            ExprKind::Let { binding: typed.binding, name: typed.name, ty: typed.ty, mutable: false, value, body },
+            span,
+        )
     }
 }
 

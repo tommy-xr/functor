@@ -720,8 +720,10 @@ expect forall 20 (mm in Gen.float(0.0, 40.0)) => clamp(mm) >= 0.0  // 20 cases
   `List<T>` and `Option.t<T>` compose, e.g. `xs: List<Option.t<bool>>`.
   Lists draw up to 8 items, halving the bound per nested list down to 1.
   Options try `Option.None` first and shrink toward it.
-  Nonempty records derive from their fields, including generic records.
-  Derivation is bounded to 64 generator nodes. Use an explicit source for
+  Records and variants derive from their fields, including generic types.
+  Variants try each constructor and shrink toward the first constructor,
+  then simpler fields. Derivation allows 64 nodes, counting each type and
+  constructor, and up to 64 nodes per substituted field type. Use an explicit source for
   recursive or larger types.
   Mix with `in` freely. Use `Gen.int(lo, hi)` for whole numbers.
 - Generators: `Gen.float(a, b)` and `Gen.int(a, b)` (whole floats; bounds in
