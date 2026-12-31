@@ -133,9 +133,11 @@ Verify that `GET /` at the reported address returns that `launch_id` before
 sending commands. Use the address directly and refuse redirects.
 
 Prefix every subsequent path with `/launch/<id>`, as in
-`GET /launch/<id>/state`. A different runtime, including one launched without
-an ID, returns 409 before dispatch. Stop the stale session and launch again.
-The ID is public. Clients attaching by address can still use unscoped paths.
+`GET /launch/<id>/state`. A v74 runtime with a different or missing ID rejects
+the request before dispatch with 409. Older runtimes reject the unknown path.
+An unfinished upload can lose the response when the server stops draining it.
+Stop the stale session and launch again. The ID is public. Clients attaching by
+address can still use unscoped paths.
 
 ### Routes
 
