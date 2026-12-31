@@ -959,6 +959,7 @@ struct DebugLoopState {
     /// Keep the current voices if a replacement fails to load.
     audio_session_changed: bool,
     running_session: Option<ProjectSession>,
+    failed_load_at: Option<Instant>,
     game: bool,
 }
 
@@ -994,6 +995,13 @@ impl DebugLoopState {
         self.tell_desktop(Vec::new(), Instant::now());
     }
 
+    fn resume_project(&mut self, audio: &mut audio::Audio, files: &DeviceFiles) {
+        self.failed_load_at = None;
+        self.audio_session_changed = false;
+        files.begin(self.running_session.clone());
+        audio.player.retry_reads();
+    }
+
     /// A `/load-project` ended: which program runs now, or why it failed.
     fn loaded(&mut self, result: &Result<String, String>, audio: &mut audio::Audio, sim: &mut SimDriver, files: &DeviceFiles) {
         match result {
@@ -1015,10 +1023,12 @@ impl DebugLoopState {
             Err(message) => {
                 // Keep the failed load's file queue available to run vr. A
                 // compile error with no file requests can roll back immediately.
-                if self.audio_session_changed && !files.has_pending_requests() {
-                    self.audio_session_changed = false;
-                    files.begin(self.running_session.clone());
-                    audio.player.retry_reads();
+                if self.audio_session_changed {
+                    if files.has_pending_requests() {
+                        self.failed_load_at = Some(Instant::now());
+                    } else {
+                        self.resume_project(audio, files);
+                    }
                 }
                 self.load_status.fail(message.clone(), Instant::now());
             }
@@ -1546,8 +1556,13 @@ desktop runtime's --headless/--debug-port path"
             // the load reads them).
             let previous = device_files.session();
             let already_changed = debug.audio_session_changed;
-            let unpaired = host.session.is_none();
-            debug.audio_session_changed |= device_files.begin(host.session) || unpaired;
+            debug.failed_load_at = None;
+            // Cancel queued reads before the reader can see the next host.
+            if previous != host.session || host.session.is_none() {
+                audio.player.retry_reads();
+                debug.audio_session_changed = true;
+            }
+            device_files.begin(host.session);
             // The load job evaluates off the frame: the loading screen draws
             // until it lands, and the request is answered then.
             let (done, landed) = mpsc::channel();
@@ -1606,6 +1621,7 @@ desktop runtime's --headless/--debug-port path"
         }
         DebugRequest::ProjectFileReply(reply, response) => {
             let path = reply.path.clone();
+            let missing = matches!(reply.status, functor_runtime_common::debug_protocol::ProjectFileStatus::Missing { .. });
             let result = device_files.accept(reply).map(|(status, locator)| {
                 // Wake the original entry-relative request even on a missing
                 // reply. Uploaded assets also have a project-root locator.
@@ -1623,6 +1639,14 @@ desktop runtime's --headless/--debug-port path"
                 }
                 status
             });
+            if result.is_ok() && debug.failed_load_at.is_some() {
+                // run vr retries a successful fetch, but exits on a miss.
+                if missing && !device_files.has_pending_requests() {
+                    debug.resume_project(audio, device_files);
+                } else {
+                    debug.failed_load_at = Some(Instant::now());
+                }
+            }
             let _ = response.send(result);
         }
         DebugRequest::SyncAssets(paths, response) => {
@@ -2148,6 +2172,7 @@ pub fn android_main(app: AndroidApp) {
     // The last rendered frame's predicted display time, for `/frames`'
     // `display_periods`.
     let mut last_display_ns: Option<i64> = None;
+    let mut deferred_load: Option<(DebugRequest, bool)> = None;
     let mut debug = DebugLoopState {
         display_refresh_rate,
         link: debug_link,
@@ -2309,11 +2334,30 @@ pub fn android_main(app: AndroidApp) {
         if !session_running || !session_focused {
             debug.input.xr = None;
         }
+        // A host can disconnect without answering or retrying the load.
+        if debug.failed_load_at.is_some_and(|at| at.elapsed().as_secs() >= 30) {
+            debug.resume_project(&mut audio, &device_files);
+        }
         let mut debug_active = false;
         let receivers = [(debug_rx.as_ref(), false), (link_rx.as_ref(), true)];
         for (rx, via_link) in receivers {
             let Some(rx) = rx else { continue };
-            while let Ok(request) = rx.try_recv() {
+            let ready = debug.pending_load.is_none()
+                && deferred_load.as_ref().is_some_and(|(_, link)| *link == via_link);
+            let first = if ready { deferred_load.take().map(|(load, _)| load) } else { None };
+            for request in first.into_iter().chain(rx.try_iter()) {
+                // A second host must not change the reader under a load job.
+                // Keep only the newest waiting push and service other routes.
+                if let DebugRequest::LoadProject(_, _, host, _) = &request {
+                    if deferred_load.is_some() || (debug.pending_load.is_some() && host.session != device_files.session()) {
+                        if let Some((DebugRequest::LoadProject(_, _, _, reply), _)) =
+                            deferred_load.replace((request, via_link))
+                        {
+                            let _ = reply.send(Err("superseded by a newer /load-project".into()));
+                        }
+                        continue;
+                    }
+                }
                 // A mirror's snapshot is self-contained: no lockstep for it.
                 debug_active |= !matches!(request, DebugRequest::Mirror(_));
                 debug.telemetry.note(request.route());
