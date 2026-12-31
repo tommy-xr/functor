@@ -246,7 +246,8 @@ To share code across engine projects, add `"sources": ["../shared"]` to
 contributes its immediate `.fun` and `.funi` files in filename order after
 the entry's siblings. Module names must be unique across directories. Use
 `Moving.step` for `../shared/moving.fun` as for a local module. Keep assets
-in each project. Shared directory paths and their modules must be free of symlinks.
+in each project. Use exact directory names, with at most one leading
+`../` and no other `..` components. Shared paths must be free of symlinks.
 
 A project may instead declare named **`entries`** (`{"entries": {"client":
 "client.fun", "server": "server.fun"}}`) — multiple program roots over the

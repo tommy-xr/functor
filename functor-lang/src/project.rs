@@ -735,9 +735,14 @@ fn source_dirs(dir: &Path, entry: &Path, selected: Option<&Path>) -> std::io::Re
         let owns = match (manifest.get("entry"), manifest.get("entries")) {
             (None, None) => root.join("game.fun") == path,
             (Some(Value::String(name)), None) => root.join(name) == path,
-            (None, Some(Value::Object(entries))) => entries.values().any(|v| {
-                v.as_str().or_else(|| v.get("file")?.as_str()).is_some_and(|name| root.join(name) == path)
-            }),
+            (None, Some(Value::Object(entries))) => {
+                let mut matched = false;
+                entries.values().all(|v| {
+                    let Some(name) = v.as_str().or_else(|| v.get("file")?.as_str()) else { return false };
+                    matched |= root.join(name) == path;
+                    !name.is_empty()
+                }) && matched
+            }
             _ => continue,
         };
         if owns {
@@ -760,17 +765,27 @@ fn resolve_sources(root: &Path, entry_dir: &Path, json: &serde_json::Value) -> s
         if name.is_empty() || Path::new(name).is_absolute() {
             return Err(invalid());
         }
-        // Export must preserve the entire route to the sources. A directory
-        // link could be wiped with the output even when its target survives.
-        let mut declared = root.to_path_buf();
+        // Only a leading .. can select a sibling. Never depend on a detour
+        // through a disposable directory such as dist/web/../shared.
+        use std::path::Component;
+        let mut path = root.to_path_buf();
         for component in Path::new(name).components() {
-            declared.push(component);
-            if declared.is_symlink() {
+            match component {
+                Component::CurDir => continue,
+                Component::ParentDir if path == root => path = boundary.to_path_buf(),
+                Component::Normal(part) => path.push(part),
+                _ => return Err(invalid()),
+            }
+            if path.is_symlink() {
                 return Err(Error::other(format!("sources: {name} contains a directory symlink")));
             }
         }
-        let path = declared.canonicalize()
-            .map_err(|e| Error::other(format!("sources: {name}: {e}")))?;
+        // Never substitute the canonical target for the declared path. A link
+        // installed during discovery must not redirect the web allowlist.
+        let resolved = path.canonicalize().map_err(|e| Error::other(format!("sources: {name}: {e}")))?;
+        if resolved != path {
+            return Err(Error::other(format!("sources: {name} must use the exact directory path")));
+        }
         if !path.is_dir() || path == boundary || !path.starts_with(boundary) {
             return Err(Error::other(format!("sources: {name} must be a directory in the project or a sibling")));
         }

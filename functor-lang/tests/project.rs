@@ -2506,7 +2506,7 @@ fn shared_sources_are_flat_and_follow_the_entry_on_disk() {
     load().unwrap_or_else(|e| panic!("{}", e.render()));
     fs::write(shared.join("game.fun"), "let x = 0").unwrap();
     assert!(load().err().unwrap().message.contains("already taken"));
-    for bad in [r#"["../missing"]"#, r#"["../.."]"#, r#"["/"]"#, "true", "[42]"] {
+    for bad in [r#"["src/../../shared"]"#, r#"["../missing"]"#, r#"["../.."]"#, r#"["/"]"#, "true", "[42]"] {
         fs::write(&manifest, format!(r#"{{"entry":"src/game.fun","sources":{bad}}}"#)).unwrap();
         assert!(project_files(&entry).unwrap_err().to_string().contains("sources"));
     }
@@ -2528,7 +2528,10 @@ fn selected_root_wins_when_two_manifests_claim_the_same_entry() {
     let outer = Some(scratch.dir.as_path());
     assert_eq!(project_files_in(&entry, outer).unwrap().len(), 2);
     assert_eq!(project_files_in(&entry, Some(&app)).unwrap(), [entry.clone()]);
-    for invalid in [r#"{"entry":42,"sources":["missing"]}"#, r#"{"entries":[]}"#, "null", "{"] {
+    for invalid in [
+        r#"{"entry":42,"sources":["missing"]}"#, r#"{"entries":[]}"#,
+        r#"{"entries":{"client":"game.fun","server":42}}"#, "null", "{",
+    ] {
         fs::write(app.join("functor.json"), invalid).unwrap();
         assert_eq!(project_files_in(&entry, None).unwrap().len(), 2);
     }
