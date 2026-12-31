@@ -25,7 +25,7 @@ pub fn execute(
     working_directory: &str,
     options: &Options,
 ) -> Result<(), Error> {
-    let sources = read_project_files(&project.entry_path(working_directory)?)?;
+    let sources = read_project_files(&project.entry_path(working_directory)?, std::path::Path::new(working_directory))?;
     let name = match project.role.as_str() {
         "" => project.entry.clone(),
         role => role.to_string(),
