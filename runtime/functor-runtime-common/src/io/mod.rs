@@ -221,15 +221,9 @@ fn verify_magic(url: &str, bytes: &[u8]) -> Result<(), String> {
             && bytes.get(8..12).is_some_and(|size| {
                 u32::from_le_bytes(size.try_into().unwrap()) as usize == bytes.len()
             }),
-        // A .gltf is JSON: first non-whitespace byte is '{' (some exporters
-        // prefix a UTF-8 BOM — skip it, it's still JSON).
-        "gltf" => bytes
-            .strip_prefix(&[0xEF, 0xBB, 0xBF])
-            .unwrap_or(bytes)
-            .iter()
-            .find(|b| !b.is_ascii_whitespace())
-            .map(|b| *b == b'{')
-            .unwrap_or(false),
+        // A close-delimited response may end mid-object without an HTTP error.
+        "gltf" => body.starts_with(b"{")
+            && serde_json::from_slice::<serde::de::IgnoredAny>(body).is_ok(),
         "png" => bytes.starts_with(&[0x89, b'P', b'N', b'G']),
         "jpg" | "jpeg" => bytes.starts_with(&[0xFF, 0xD8]),
         _ => true,

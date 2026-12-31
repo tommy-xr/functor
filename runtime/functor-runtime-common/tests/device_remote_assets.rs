@@ -73,22 +73,25 @@ fn answer(stream: &mut TcpStream) {
 }
 
 #[test]
-fn a_truncated_glb_without_content_length_is_not_cached() {
+fn truncated_models_without_content_length_are_not_cached() {
     let (_alone, _) = device();
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let url = format!("http://{}/short.glb", listener.local_addr().unwrap());
-    std::thread::spawn(move || {
-        let (mut first, _) = listener.accept().unwrap();
-        let _ = first.read(&mut [0; 4096]);
-        first.write_all(b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n").unwrap();
-        first.write_all(&minimal_glb()[..24]).unwrap();
-        drop(first);
-        let (mut retry, _) = listener.accept().unwrap();
-        let _ = retry.read(&mut [0; 4096]);
-        answer(&mut retry);
-    });
-    assert!(App::launch().load(&url).is_err());
-    assert_eq!(App::launch().load(&url), Ok(0));
+    for (ext, bytes) in [
+        ("glb", minimal_glb()),
+        ("gltf", br#"{"asset":{"version":"2.0"}}"#.to_vec()),
+    ] {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/short.{ext}", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            for payload in [&bytes[..bytes.len() - 1], &bytes] {
+                let (mut stream, _) = listener.accept().unwrap();
+                let _ = stream.read(&mut [0; 4096]);
+                stream.write_all(b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n").unwrap();
+                stream.write_all(payload).unwrap();
+            }
+        });
+        assert!(App::launch().load(&url).is_err(), "{url}");
+        assert_eq!(App::launch().load(&url), Ok(0), "{url}");
+    }
 }
 
 #[test]

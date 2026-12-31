@@ -1115,6 +1115,10 @@ fn launch(
 ) -> Result<String, String> {
     // A fresh load primes physics, which requests its heightmaps outside
     // any frame.
+    if result.is_ok() && matches!(start, Start::Load) {
+        sim.discard_project_asset_commands();
+        scene_context.restore_terrain_requests(Vec::new());
+    }
     sim.queue_terrain_requests(scene_context);
     if result.is_ok() {
         match start {
