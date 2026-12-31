@@ -96,6 +96,30 @@ pub struct Module {
     pub roots: Option<Vec<String>>,
 }
 
+impl Module {
+    /// Remove function contracts from freshly checked IR before loading a release
+    /// session. The evaluator sees the plain body and pays no per-call branch.
+    pub fn erase_contracts(&mut self) {
+        fn strip(expr: &mut Expr) {
+            match &mut expr.kind {
+                ExprKind::Contract { body, .. } => {
+                    *expr = std::mem::replace(body.as_mut(), Expr {
+                        id: expr.id, span: expr.span, kind: ExprKind::Bool(false),
+                    });
+                }
+                // Tuple parameters lower to single-arm matches around the contract.
+                ExprKind::Match { arms, .. } if arms.len() == 1 => strip(&mut arms[0].body),
+                _ => {}
+            }
+        }
+        for def in &mut self.defs {
+            if let ExprKind::Lambda { body, .. } = &mut def.value.kind {
+                strip(Rc::get_mut(body).expect("erase contracts before loading any closures"));
+            }
+        }
+    }
+}
+
 /// One lowered `unit <suffix> = <name>` declaration: the suffix, and the
 /// already-resolved target as an expression (an `External` / `Global` /
 /// `Ctor` node — exactly what a use site calls).

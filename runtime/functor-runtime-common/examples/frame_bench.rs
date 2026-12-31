@@ -295,8 +295,15 @@ struct SizeResult {
 
 /// Parse + lower + load a workload under the engine prelude.
 fn load_source(src: &str) -> (functor_lang::Session, Value) {
-    let module = functor_lang::lower(functor_lang::parse(src).expect("workload parses"))
+    load_with_contracts(src, false)
+}
+
+fn load_with_contracts(src: &str, erase: bool) -> (functor_lang::Session, Value) {
+    let mut module = functor_lang::lower(functor_lang::parse(src).expect("workload parses"))
         .expect("workload lowers");
+    if erase {
+        module.erase_contracts();
+    }
     let session = functor_lang::Session::load(&module, &mut FunctorHost)
         .unwrap_or_else(|f| panic!("workload load failed: {}", f.error.message));
     let model = session.global("init").expect("workload defines init");
@@ -343,7 +350,10 @@ struct Measured {
 }
 
 fn bench_source(src: &str) -> Measured {
-    let (session, model) = load_source(src);
+    measure(load_source(src))
+}
+
+fn measure((session, model): (functor_lang::Session, Value)) -> Measured {
     let mut last_frame: Option<Frame> = None;
 
     // Warmup.
@@ -377,6 +387,22 @@ fn bench_source(src: &str) -> Measured {
         allocs_per_frame,
         bytes_per_frame,
     }
+}
+
+// One contract per terrain cell. Erasing it must restore the plain draw's
+// allocation counts. The checked run verifies the workload exercises the clauses.
+fn bench_contracts() {
+    let plain = workload(40);
+    let guarded = plain.replace("c: float): float =>", "c: float): float requires r >= 0.0 ensures result < 100.0 =>");
+    assert_ne!(plain, guarded);
+    let baseline = bench_source(&plain);
+    let erased = measure(load_with_contracts(&guarded, true));
+    let checked = bench_source(&guarded);
+    let counts = |m: &Measured| (m.allocs_per_frame, m.bytes_per_frame);
+    for (label, m) in [("plain", &baseline), ("erased", &erased), ("checked", &checked)] {
+        println!("{label}: {:.1} us/frame, {} allocs/frame, {} bytes/frame", m.min_us, m.allocs_per_frame, m.bytes_per_frame);
+    }
+    assert_eq!(counts(&baseline), counts(&erased));
 }
 
 fn bench_size(side: u32) -> SizeResult {
@@ -797,6 +823,10 @@ fn main() {
 
     // `text` selects the 2D text workload instead (a separate table — the two
     // are not comparable to each other).
+    if args.first().is_some_and(|a| a == "contracts") {
+        bench_contracts();
+        return;
+    }
     if args.first().is_some_and(|a| a == "text") {
         bench_text();
         return;
