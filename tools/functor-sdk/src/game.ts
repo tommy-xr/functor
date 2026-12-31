@@ -343,7 +343,7 @@ export class FunctorClient {
     if (n <= 0) return;
     await this.http.postText("/time", { type: "advance", dts, frames: n });
     await waitFor(
-      () => this.state(),
+      () => this.http.getJson<Pick<RuntimeState, "pending_steps">>("/state?model=0"),
       (s) => s.pending_steps === 0,
       {
         timeoutMs: 1000 + n * 100,
