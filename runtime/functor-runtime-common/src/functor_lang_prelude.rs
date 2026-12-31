@@ -13248,7 +13248,13 @@ Anim.clip(\"walk\", tts)"
             let cut = Animator.pose(walk, 0.0, 2.5)
             let same = Animator.pose(Animator.play("walk", 2.7, walk), 1.0, 2.75)
             let replaced = Animator.pose(Animator.play("jump", 2.5, walk), 1.0, 2.5)
-            let normal = Animator.pose(Animator.play("run", 5.0, jump), 1.0, 5.5)
+            let replacement = Animator.pose(Animator.play("jump", 2.5, walk), 1.0, 2.75)
+            let resumed = Animator.play("run", 5.0, jump)
+            let normal = Animator.pose(resumed, 1.0, 5.5)
+            let restart = Animator.pose(Animator.play("walk", 5.5, resumed), 1.0, 5.5)
+            let third = Animator.pose(Animator.play("fall", 3.5, jump), 1.0, 3.5)
+            let rapid = Animator.play("walk", 2.0001, run)
+            let tiny = Animator.pose(Animator.play("jump", 2.0002, rapid), 1.0, 2.0002)
         "#;
         let sources = vec![(std::path::PathBuf::from("game.fun"), src.to_string())];
         let project = functor_lang::project::load_sources_with_bundled_modules(
@@ -13272,16 +13278,26 @@ Anim.clip(\"walk\", tts)"
         assert_eq!(pose("before"), before);
         assert_eq!(pose("at"), before);
         assert_eq!(pose("replaced"), before);
+        assert_eq!(pose("replacement"), AnimExpr::Blend(vec![
+            (before.clone(), 0.84375), (clip("jump", 0.25), 0.15625),
+        ]));
         // Outer weight advances, but neither outgoing playhead does.
         assert_eq!(pose("later"), AnimExpr::Blend(vec![
             (before, 0.84375), (clip("walk", 0.25), 0.15625),
         ]));
         assert_eq!(pose("replay"), pose("later"));
         assert_eq!(pose("same"), pose("later"));
-        // Drop idle. Run retains half the old blend's half, walk the other half.
+        // Dropping idle and normalizing leaves a 1:2 ratio.
         assert_eq!(pose("again"), AnimExpr::Blend(vec![
-            (clip("run", 0.5), 0.25), (clip("walk", 0.5), 0.5),
+            (clip("run", 0.5), 1.0 / 3.0), (clip("walk", 0.5), 2.0 / 3.0),
         ]));
+        assert_eq!(pose("third"), AnimExpr::Blend(vec![
+            (clip("walk", 0.5), 1.0 / 3.0), (clip("jump", 0.5), 2.0 / 3.0),
+        ]));
+        let AnimExpr::Blend(pair) = pose("tiny") else { panic!("expected a frozen pair") };
+        assert_eq!(pair.len(), 2);
+        assert!(pair.iter().all(|(_, w)| (*w - 0.5).abs() < 1e-6));
+        assert_eq!(pose("restart"), pose("normal"));
         assert_eq!(pose("settled"), clip("jump", 1.25));
         assert_eq!(pose("cut"), clip("walk", 0.0));
         assert_eq!(pose("normal"), AnimExpr::Blend(vec![

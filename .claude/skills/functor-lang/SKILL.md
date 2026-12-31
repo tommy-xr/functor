@@ -1240,7 +1240,9 @@ using a smoothstep crossfade and clip-local playheads. A play during a fade
 freezes the outgoing pair at the interruption and fades from that pose.
 Keep the fade duration constant across the transition, since the weights
 are derived at draw time. Further interruptions keep only the two newest
-outgoing clips and approximate the mix. State stays bounded and replayable.
+outgoing clips and recompute their relative weights from the last two
+intervals. Dropping a dominant older clip can still cause a visible jump.
+State stays bounded and replayable.
 
 `Animator` is a reserved bundled namespace. A project that copied the earlier
 `examples/crossfade/animator.fun` should delete that sibling to use the bundled

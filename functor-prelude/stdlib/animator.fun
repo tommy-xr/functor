@@ -29,26 +29,26 @@ let play = (clip: string, tts: float, st) =>
     fades: Math.min(3.0, st.fades + 1.0),
   }
 
-let weight = (elapsed: float, fade: float) =>
-  let c = Math.clamp01(elapsed / fade) in
-  c * c * (3.0 - 2.0 * c)
-
 // Normally the outgoing clip keeps playing. On interruption both samples
 // freeze at the playheads they had when the next transition began.
 let outgoing = (st, fade: float, tts: float): Anim.t =>
   let age = st.fadeStart - st.prevSince in
   if st.fades < 2.0 || age >= fade then Anim.clip(st.prevClip, tts - st.prevSince)
   else
-    let w = weight(age, fade) in
+    let w = Math.smoothstep(0.0, fade, age) in
     let olderAge = st.prevSince - st.olderSince in
     let frozen = st.fades >= 3.0 && olderAge < fade in
-    // A second interruption drops the oldest contributor. Anim.blend
-    // normalizes the two remaining weights without growing a blend chain.
+    // Reconstruct only the newest pair on repeated interruptions.
     let olderTime = if frozen then olderAge else st.fadeStart - st.olderSince in
-    let share = if frozen then weight(olderAge, fade) else 1.0 in
-    Anim.blend([
-      (Anim.clip(st.olderClip, olderTime), (1.0 - w) * share),
-      (Anim.clip(st.prevClip, age), w),
+    let share = if frozen then Math.smoothstep(0.0, fade, olderAge) else 1.0 in
+    // Very short intervals can leave both weights below the renderer's
+    // rotation threshold. Normalize before converting to float32.
+    let olderWeight = (1.0 - w) * share in
+    let total = olderWeight + w in
+    if total <= 0.0 then Anim.clip(st.olderClip, olderTime)
+    else Anim.blend([
+      (Anim.clip(st.olderClip, olderTime), olderWeight / total),
+      (Anim.clip(st.prevClip, age), w / total),
     ])
 
 let pose = (st, fade: float, tts: float): Anim.t =>
@@ -59,5 +59,5 @@ let pose = (st, fade: float, tts: float): Anim.t =>
     let from = outgoing(st, fade, tts) in
     if elapsed <= 0.0 then from
     else
-      let w = weight(elapsed, fade) in
+      let w = Math.smoothstep(0.0, fade, elapsed) in
       Anim.blend([(from, 1.0 - w), (current, w)])
