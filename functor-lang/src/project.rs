@@ -726,8 +726,10 @@ fn source_dirs(dir: &Path, entry: &Path, selected: Option<&Path>) -> std::io::Re
         if !file.is_file() {
             continue;
         }
-        let json: serde_json::Value = serde_json::from_slice(&std::fs::read(&file)?)
-            .map_err(|e| Error::other(format!("{}: {e}", file.display())))?;
+        // Discovery cannot establish ownership from an unreadable or malformed
+        // candidate. Explicit project selection reports those errors above.
+        let Ok(bytes) = std::fs::read(&file) else { continue };
+        let Ok(json) = serde_json::from_slice::<serde_json::Value>(&bytes) else { continue };
         let owns = if let Some(entries) = json.get("entries").and_then(|v| v.as_object()) {
             entries.values().any(|v| {
                 v.as_str().or_else(|| v.get("file")?.as_str()).is_some_and(|name| root.join(name) == path)

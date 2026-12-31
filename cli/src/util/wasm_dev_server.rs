@@ -125,15 +125,26 @@ pub(crate) fn project_file_urls(working_directory: &str, entry: &str) -> io::Res
 // Shared paths are canonical at discovery. Open each component without
 // following links so a replacement cannot redirect the server or exporter.
 pub(super) fn open_shared(path: &Path) -> io::Result<std::fs::File> {
-    #[cfg(unix)]
+    #[cfg(target_os = "macos")]
+    let file = {
+        use std::os::unix::fs::OpenOptionsExt;
+        std::fs::OpenOptions::new().read(true)
+            .custom_flags(libc::O_NOFOLLOW_ANY | libc::O_NONBLOCK).open(path)?
+    };
+    #[cfg(all(unix, not(target_os = "macos")))]
     let file = {
         use rustix::fs::{open, openat, Mode, OFlags};
         let flags = OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW | OFlags::NONBLOCK;
-        let mut fd = open("/", flags, Mode::empty())?;
-        for component in path.strip_prefix("/").map_err(io::Error::other)? {
-            fd = openat(&fd, component, flags, Mode::empty())?;
+        // Traversal needs search permission only, even under a private home.
+        #[cfg(any(target_os = "linux", target_os = "android", target_os = "freebsd"))]
+        let dir = OFlags::PATH | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+        #[cfg(not(any(target_os = "linux", target_os = "android", target_os = "freebsd")))]
+        let dir = flags | OFlags::DIRECTORY;
+        let mut fd = open("/", dir, Mode::empty())?;
+        for component in path.parent().unwrap().strip_prefix("/").map_err(io::Error::other)? {
+            fd = openat(&fd, component, dir, Mode::empty())?;
         }
-        std::fs::File::from(fd)
+        std::fs::File::from(openat(&fd, path.file_name().unwrap(), flags, Mode::empty())?)
     };
     #[cfg(windows)]
     let file = {

@@ -77,5 +77,8 @@ tempfile = "3"
 # The desktop app, in-process (feature `app`).
 functor-app = { path = "../app/functor-app", optional = true }
 
-[target.'cfg(unix)'.dependencies]
+[target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]
 rustix = { version = "0.38", features = ["fs"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+libc = "0.2.189"
