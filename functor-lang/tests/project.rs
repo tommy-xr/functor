@@ -1690,6 +1690,25 @@ fn project_file_cannot_shadow_a_bundled_module() {
 }
 
 #[test]
+fn project_files_keep_shared_sources_but_exclude_bundles() {
+    use functor_lang::project::{load_sources_with_bundled_modules, BundledModule};
+
+    let sources = vec![
+        (PathBuf::from("game/game.fun"), "let init = Common.initial".to_string()),
+        (PathBuf::from("shared/common.fun"), "let initial = 3.0".to_string()),
+    ];
+    let bundled = [BundledModule::interface("Host", "let read : () => float")];
+    let project = load_sources_with_bundled_modules(sources.clone(), &bundled).unwrap();
+    let files = project.sources.project_files();
+    assert_eq!(files.len(), sources.len());
+    for (file, (path, src)) in files.iter().zip(sources) {
+        assert_eq!(file.path, path);
+        assert_eq!(file.src, src);
+    }
+    assert!(project.sources.files().iter().any(|file| file.module == "Host"));
+}
+
+#[test]
 fn single_file_named_like_a_bundled_module_uses_main_label() {
     let path = PathBuf::from("animator.fun");
     let bundled = [functor_lang::project::BundledModule::implementation(
