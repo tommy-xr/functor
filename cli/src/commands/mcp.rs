@@ -1588,7 +1588,13 @@ impl FunctorMcp {
         Self {
             http: reqwest::Client::builder()
                 // A redirect could replay a command outside its launch.
-                .redirect(reqwest::redirect::Policy::none())
+                .redirect(reqwest::redirect::Policy::custom(|attempt| {
+                    if attempt.previous().iter().any(|u| u.path().starts_with("/launch/")) {
+                        attempt.stop()
+                    } else {
+                        reqwest::redirect::Policy::default().redirect(attempt)
+                    }
+                }))
                 .timeout(REQUEST_TIMEOUT)
                 .build()
                 .expect("failed to build the MCP HTTP client"),
@@ -2109,6 +2115,20 @@ may still be running, and this server no longer tracks them.",
             .lock()
             .expect("mcp registry poisoned")
             .begin_stop(&args.session));
+        resolve!(self.finish_stop(&args.session, target, owned).await);
+        ok_text(format!(
+            "stopped session {} ({})",
+            args.session,
+            if owned {
+                "killed the launched runtime"
+            } else {
+                "detached; the runtime is still running"
+            }
+        ))
+    }
+
+    /// Explicit stops and partial group launches share alias and tombstone cleanup.
+    async fn finish_stop(&self, session_id: &str, target: SessionTarget, owned: bool) -> Result<(), String> {
         // De-route BEFORE taking the session gate, for two reasons. It removes
         // a lock-order inversion: `step_all` takes a group lock and THEN the
         // per-session gates, so a stop holding a gate while waiting for the
@@ -2118,16 +2138,16 @@ may still be running, and this server no longer tracks them.",
         // a group could outlive its last member and its pump would poll a dead
         // runtime forever. `begin_stop` has already marked the session closing,
         // so nothing new can start on it either way.
-        self.forget_group_member(&args.session).await;
+        self.forget_group_member(session_id).await;
         // Stop is a lifecycle boundary: after `closing` is visible it must
         // drain the current operation and finish cleanup even if its own MCP
         // request is subsequently cancelled.
         let _operation = target.operation_gate.clone().lock_owned().await;
-        let mut child = resolve!(self
+        let mut child = self
             .sessions
             .lock()
             .expect("mcp registry poisoned")
-            .take_child(&args.session));
+            .take_child(session_id)?;
         let child_shutdown = match child.as_mut() {
             Some(child) => {
                 terminate_child(child, "owned runtime child", RUNTIME_CHILD_SHUTDOWN_TIMEOUT).await
@@ -2158,30 +2178,22 @@ may still be running, and this server no longer tracks them.",
             };
             drop(removed);
         } else {
-            let session = resolve!(self
+            let session = self
                 .sessions
                 .lock()
                 .expect("mcp registry poisoned")
-                .remove(&args.session));
+                .remove(session_id)?;
             drop(session);
         }
         if let Err(error) = child_shutdown {
-            return tool_error(format!(
+            return Err(format!(
                 "stopped session {} but could not confirm owned runtime termination: {error}. \
 The closing session records were removed, but the exact URL {} remains quarantined. Restart this \
 MCP server before reconnecting or reusing that runtime URL.",
-                args.session, target.url
+                session_id, target.url
             ));
         }
-        ok_text(format!(
-            "stopped session {} ({})",
-            args.session,
-            if owned {
-                "killed the launched runtime"
-            } else {
-                "detached; the runtime is still running"
-            }
-        ))
+        Ok(())
     }
 
     /// Runtime state JSON: `frame`, `tts`, `pending_steps`, viewports, the
@@ -3139,28 +3151,14 @@ impl FunctorMcp {
         })
     }
 
-    /// Tear down the roles a failed group launch already started, returning
-    /// the ones whose termination could NOT be confirmed. The caller is already
-    /// reporting a failure; an orphaned runtime has to be named in it, since
-    /// the session record is gone and `list_sessions` will not show it.
+    /// Return the roles whose termination could not be confirmed.
     async fn abandon_group_members(&self, members: &[GroupMember]) -> Vec<String> {
         let mut orphaned = Vec::new();
         for member in members {
-            let child = {
-                let mut registry = self.sessions.lock().expect("mcp registry poisoned");
-                let child = registry.take_child(&member.session).ok().flatten();
-                let _ = registry.remove(&member.session);
-                child
-            };
-            if let Some(mut child) = child {
-                if terminate_child(
-                    &mut child,
-                    "owned runtime child",
-                    RUNTIME_CHILD_SHUTDOWN_TIMEOUT,
-                )
-                .await
-                .is_err()
-                {
+            let stop = self.sessions.lock().expect("mcp registry poisoned").begin_stop(&member.session);
+            // A missing or closing role already has a stop of its own.
+            if let Ok((target, owned)) = stop {
+                if self.finish_stop(&member.session, target, owned).await.is_err() {
                     orphaned.push(member.url.clone());
                 }
             }
@@ -8948,16 +8946,20 @@ mod tests {
     }
 
     #[cfg(unix)]
+    fn launch_info(id: &str) -> String {
+        serde_json::json!({
+            "service": super::DEBUG_PROTOCOL_SERVICE,
+            "protocol_version": super::REQUIRED_PROTOCOL_VERSION,
+            "launch_id": id,
+        }).to_string()
+    }
+
+    #[cfg(unix)]
     #[tokio::test]
     async fn a_live_child_cannot_claim_another_runtimes_listening_line() {
         let server = FunctorMcp::new();
         let url = fake_runtime(|_, _| {
-            let discovery = serde_json::json!({
-                "service": super::DEBUG_PROTOCOL_SERVICE,
-                "protocol_version": super::REQUIRED_PROTOCOL_VERSION,
-                "launch_id": "different",
-            });
-            ("200 OK", discovery.to_string().into_bytes())
+            ("200 OK", launch_info("different").into_bytes())
         }).await;
         let mut child = sleeping_child("60");
         let listening = reported(url.strip_prefix("http://").unwrap().parse().unwrap());
@@ -8971,12 +8973,11 @@ mod tests {
         let server = FunctorMcp::new();
         let url = fake_runtime(|head, _| {
             if head.starts_with("get /launch/expected/ ") {
-                let info = serde_json::json!({
-                    "service": super::DEBUG_PROTOCOL_SERVICE,
-                    "protocol_version": super::REQUIRED_PROTOCOL_VERSION,
-                    "launch_id": "expected",
-                });
-                return ("200 OK", info.to_string().into_bytes());
+                return ("200 OK", launch_info("expected").into_bytes());
+            }
+            // A replacement would accept an unscoped command.
+            if head.starts_with("post /launch/expected/profile ") {
+                return ("409 Conflict", b"different runtime launch".to_vec());
             }
             ("200 OK", head.lines().next().unwrap().as_bytes().to_vec())
         }).await;
@@ -8985,6 +8986,12 @@ mod tests {
             url.clone(), Some((child(), "expected".into())), None, None,
         );
         let (alias, _) = server.attach(&url, std::future::pending()).await.unwrap();
+        let response = server.profile_functions(super::Parameters(super::ProfileArgs {
+            session: alias.clone(), frames: Some(1),
+        })).await.unwrap();
+        assert_eq!(response.is_error, Some(true));
+        let message = serde_json::to_value(&response.content[0]).unwrap();
+        assert!(message["text"].as_str().unwrap().contains("409"), "{message}");
         let (read, target) = {
             let mut registry = server.sessions.lock().unwrap();
             let read = registry.read_url(&alias).unwrap();
@@ -9001,7 +9008,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn runtime_commands_never_follow_redirects() {
+    async fn launch_scoped_commands_never_follow_redirects() {
         let destination = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         destination.set_nonblocking(true).unwrap();
         let addr = destination.local_addr().unwrap();
@@ -9022,6 +9029,7 @@ mod tests {
         let session = server.sessions.lock().unwrap().insert(
             url.into(), Some((sleeping_child("60"), "first".into())), None, None,
         );
+        server.reserve_connect(url).finish().unwrap();
         let pending = server.reserve_connect(url);
         assert_eq!(pending.endpoint, format!("{url}/launch/first"));
         let error = server.attach(&pending.endpoint, std::future::pending()).await.unwrap_err();
@@ -9030,7 +9038,7 @@ mod tests {
             session, label: "first".into(), role: "client".into(), url: url.into(),
         };
         assert!(server.abandon_group_members(&[member]).await.is_empty());
-        assert!(pending.finish().unwrap_err().contains("changed before insertion"));
+        assert!(pending.finish().unwrap_err().contains("stopping"));
         assert!(server.sessions.lock().unwrap().sessions.is_empty());
     }
 
@@ -9039,12 +9047,7 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn a_launch_adopts_the_reported_address_only_while_the_child_lives() {
-        let discovery = serde_json::json!({
-            "launch_id": "expected",
-            "service": super::DEBUG_PROTOCOL_SERVICE,
-            "protocol_version": super::REQUIRED_PROTOCOL_VERSION,
-        })
-        .to_string();
+        let discovery = launch_info("expected");
         for exits_while_answering in [false, true] {
             let mut child = sleeping_child("60");
             let pid = child.id().unwrap().to_string();
