@@ -173,6 +173,7 @@ let minMax = (a: float, b: float): (float, float) =>  // tuple TYPE: (A, B); val
 let apply = (f: (float) => float, x: float): float => f(x)  // function TYPE: (A, B) => C, () => C
 // return-position function types need parens: (): ((A) => B) => …  (the outer => is the body)
 
+let addPair = ((x, y)) => x + y              // one tuple argument, names or _
 let span = (a, b) =>
   let (lo, hi) = minMax(a, b) in              // destructuring let (sugar for a
   hi - lo                                     //   single-arm match; no `mut`)
