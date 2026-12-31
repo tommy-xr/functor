@@ -762,6 +762,10 @@ struct Registry {
     revoked: BTreeSet<String>,
 }
 
+fn launch_scoped(url: &str) -> bool {
+    reqwest::Url::parse(url).is_ok_and(|u| u.path().starts_with(LAUNCH_PATH_PREFIX))
+}
+
 impl Registry {
     fn insert(
         &mut self,
@@ -1099,7 +1103,7 @@ stop an owned session, or restart both an attached runtime and this MCP server, 
 
     /// A scoped URL as a second registry key would bypass the owner's operation gate.
     fn check_attach_url(&self, url: &str) -> Result<(), String> {
-        if reqwest::Url::parse(url).is_ok_and(|u| u.path().starts_with(LAUNCH_PATH_PREFIX)) {
+        if launch_scoped(url) {
             return Err("attach to the runtime address without /launch/<id>".into());
         }
         match self.revoked.contains(url) {
@@ -3414,7 +3418,7 @@ that session is not consuming its traffic"
     }
 
     fn runtime_http(&self, url: &str) -> &reqwest::Client {
-        if url.contains(LAUNCH_PATH_PREFIX) { &self.direct } else { &self.http }
+        if launch_scoped(url) { &self.direct } else { &self.http }
     }
 
     async fn get(&self, url: &str, path: &str) -> Result<String, String> {
@@ -9038,6 +9042,13 @@ mod tests {
         assert!(get.starts_with("get /launch/expected/state?model=0 "), "{get}");
         let post = server.post(&target.url, "/reset", String::new()).await.unwrap();
         assert!(post.starts_with("post /launch/expected/reset "), "{post}");
+    }
+
+    #[test]
+    fn only_a_leading_launch_path_is_reserved() {
+        assert!(super::launch_scoped("http://127.0.0.1:1234/launch/first"));
+        assert!(!super::launch_scoped("https://example.org/gateway/launch/first"));
+        assert!(!super::launch_scoped("https://example.org/?next=/launch/first"));
     }
 
     #[tokio::test]
