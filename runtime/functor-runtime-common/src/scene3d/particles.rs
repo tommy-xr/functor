@@ -314,7 +314,7 @@ impl Particle {
         }
     }
 
-    /// How long into `leg` it first meets the floor on the way down, if it does in its life.
+    /// How long into `leg` it first meets the floor, if it does in its life.
     fn lands(&self, leg: &Leg, floor: f32, motion: &ParticleMotion) -> Option<f32> {
         let end = self.life - leg.from;
         let clear = |time: f32| {
@@ -322,13 +322,14 @@ impl Particle {
             let half = self.half_height(self.turn(leg.turned + leg.spin * time));
             leg.fallen(time, motion.gravity).y - floor - self.size(age, age, motion) * half
         };
-        // Nothing of it can touch till its middle is this near, falling.
-        let near = if motion.grow > 0.0 {
-            f32::INFINITY
+        // Growth can catch the floor while the centre rises. A bounce
+        // already starts in contact, so skip that contact until the apex.
+        let start = if motion.grow > 0.0 && leg.from == 0.0 && clear(0.0) > 0.0 {
+            0.0
         } else {
-            self.reach()
+            let near = if motion.grow > 0.0 { f32::INFINITY } else { self.reach() };
+            leg.falls_to(floor + near, motion.gravity)?
         };
-        let start = leg.falls_to(floor + near, motion.gravity)?;
         if start >= end {
             return None;
         }
@@ -345,10 +346,17 @@ impl Particle {
         if end <= start {
             return None;
         }
-        let step = step.max((end - start) / 4096.0);
+        // Keep a half-turn at fine resolution before coarsening. Otherwise
+        // every sample can land on the same face (e.g. quarter-turn steps).
+        let coarse = ((end - start - 32.0 * step) / 4064.0).max(step);
         let mut before = start;
         for i in 1..=4096 {
-            let after = (start + i as f32 * step).min(end);
+            let elapsed = if i <= 32 || coarse == step {
+                i as f32 * step
+            } else {
+                32.0 * step + (i - 32) as f32 * coarse
+            };
+            let after = (start + elapsed).min(end);
             if after <= before {
                 continue;
             }
@@ -654,6 +662,23 @@ mod tests {
         assert!((at(0.1) - 0.1).abs() < 1e-5);
         assert!(at(1.0) > 0.2 && at(1.0) < 0.25);
         assert_eq!(at(1.0), at(2.0));
+    }
+
+    #[test]
+    fn a_rising_growing_box_and_a_level_fast_spinner_both_settle() {
+        for (up, spin, grow) in [(0.1, 0.0, 1.0), (0.0, 256.0 * std::f32::consts::PI, 0.0)] {
+            let p = Particle::from(ParticleBirth {
+                start: InstanceData::at([0.0, 0.6, 0.0]),
+                velocity: [1.0, up, 0.0],
+                spin,
+                life: 8.0,
+                ..chip()
+            });
+            let motion = ParticleMotion { grow, ..Default::default() };
+            let x = |age| p.at(10.0 + age, &motion).unwrap().position[0];
+            assert_eq!(x(1.0), x(2.0));
+            assert!(x(1.0) < 0.4);
+        }
     }
 
     #[test]
