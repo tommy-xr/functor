@@ -57,6 +57,7 @@ use openxr as xr;
 mod battery;
 mod link;
 mod multiview;
+mod body;
 mod environment_depth;
 mod passthrough;
 mod panel;
@@ -881,6 +882,9 @@ const BUILD_LABEL: &str = match option_env!("FUNCTOR_BUILD_LABEL") {
 
 #[derive(Default)]
 struct DebugLoopState {
+    start_body: bool,
+    body_probe: Option<body::Probe>,
+    capture_via_link: bool,
     /// Preloads from the last pipelined snapshot, for the next frame.
     preloads: Vec<functor_runtime_common::asset::preload::PreloadCommand>,
     frame_count: u64,
@@ -989,9 +993,12 @@ impl DebugLoopState {
     }
 
     /// A `/load-project` ended: which program runs now, or why it failed.
-    fn loaded(&mut self, result: &Result<String, String>) {
+    fn loaded(&mut self, result: &Result<String, String>, name: Option<String>) {
         match result {
             Ok(_) => {
+                self.body_probe = None;
+                self.start_body = name.as_deref() == Some("body-mirror");
+                link::set_project(name);
                 self.game = self.loading_game;
                 // Its spot was in the game before.
                 self.visitor = Default::default();
@@ -1195,6 +1202,7 @@ fn service_debug_request(
             {
                 let _ = response.send(Err(CaptureError::Busy));
             } else {
+                debug.capture_via_link = via_link;
                 debug.pending_capture = Some((frame, response));
             }
         }
@@ -1535,10 +1543,7 @@ desktop runtime's --headless/--debug-port path"
                 }
                 done => {
                     let result = launch(done.map(|(status, _)| status), Start::Load, session, sim, clock, debug, asset_cache, scene_context, passthrough, environment_depth);
-                    if result.is_ok() {
-                        link::set_project(name);
-                    }
-                    debug.loaded(&result);
+                    debug.loaded(&result, name);
                     let _ = response.send(result);
                 }
             }
@@ -1818,6 +1823,12 @@ pub fn android_main(app: AndroidApp) {
     // `Xr.streamCamera`: camera timestamps (CLOCK_MONOTONIC) → XrTime, to
     // locate the head when an image was exposed.
     extensions.khr_convert_timespec_time = available.khr_convert_timespec_time;
+    if system_property("debug.functor.body").as_deref() == Some("1") {
+        log::info!("body: FB={} META full={}", available.fb_body_tracking, available.meta_body_tracking_full_body);
+        let full = available.fb_body_tracking && available.meta_body_tracking_full_body;
+        extensions.fb_body_tracking = full;
+        extensions.meta_body_tracking_full_body = full;
+    }
     let instance = entry
         .create_instance(
             &xr::ApplicationInfo {
@@ -2280,10 +2291,7 @@ pub fn android_main(app: AndroidApp) {
         if let Some(result) = landed {
             let result = launch(result, Start::Load, &session, &mut sim, &mut clock, &mut debug, &asset_cache, &scene_context, &passthrough, &environment_depth);
             if let Some((response, _, name)) = debug.pending_load.take() {
-                if result.is_ok() {
-                    link::set_project(name);
-                }
-                debug.loaded(&result);
+                debug.loaded(&result, name);
                 let _ = response.send(result);
             }
         }
@@ -2691,6 +2699,22 @@ pub fn android_main(app: AndroidApp) {
         {
             let _ = response.send(Err(CaptureError::NotYet(shown_frame)));
         }
+        // Attempt once per sample launch. Never attach a live body to a requested
+        // historical frame or send it through the paired desktop's tunnel.
+        if std::mem::take(&mut debug.start_body) && extensions.fb_body_tracking
+            && functor_runtime_common::runtime_settings::floor_locked_requested(debug.config)
+        {
+            debug.body_probe = body::Probe::new(&instance, system, &session);
+        }
+        if debug.body_probe.is_some() {
+            if let Some((_, response)) = debug.pending_capture.take_if(|(frame, _)| {
+                debug.capture_via_link || frame.is_some()
+            }) {
+                let _ = response.send(Err(CaptureError::Unavailable(
+                    "body mirror captures require a local live request".into(),
+                )));
+            }
+        }
         let capture_due = debug.pending_capture.is_some();
         // Run the camera feed while `config` asks and `settings` allows; a
         // passthrough frame clears transparent only while it is composited.
@@ -3011,6 +3035,10 @@ images cannot be posed"
         };
 
         let overlaid = reload_look.is_some() || panel.is_some() || wrist.is_some() || ring.is_some() || mark.is_some();
+        // Keep joints out of the game and debug.last_frame.
+        let mirror = debug.body_probe.as_mut().zip(tracking_reference)
+            .filter(|_| session_focused)
+            .map(|(probe, reference)| probe.mirror(&stage, xr_frame_state.predicted_display_time, reference, &frame));
         let render_eye = |camera: &functor_runtime_common::Camera, projection: &Matrix4<f32>, width, height| {
             functor_runtime_common::render_frame_with_projection(
                 &gl,
@@ -3018,7 +3046,7 @@ images cannot be posed"
                 asset_cache.clone(),
                 &scene_context,
                 &shadow_map,
-                &frame,
+                mirror.as_ref().unwrap_or(&frame),
                 camera,
                 projection,
                 &lod_camera,
@@ -3041,6 +3069,7 @@ images cannot be posed"
                 views.len() == 2
                     && shared.matches(eyes[0].samples)
                     && (captured_eyes.is_none() || shared.capture_supported)
+                    && mirror.is_none()
                     && !overlaid
                     && visitor.is_none()
                     && depth_image.is_none()
