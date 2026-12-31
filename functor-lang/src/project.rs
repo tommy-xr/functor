@@ -730,12 +730,15 @@ fn source_dirs(dir: &Path, entry: &Path, selected: Option<&Path>) -> std::io::Re
         // candidate. Explicit project selection reports those errors above.
         let Ok(bytes) = std::fs::read(&file) else { continue };
         let Ok(json) = serde_json::from_slice::<serde_json::Value>(&bytes) else { continue };
-        let owns = if let Some(entries) = json.get("entries").and_then(|v| v.as_object()) {
-            entries.values().any(|v| {
+        use serde_json::Value;
+        let Some(manifest) = json.as_object() else { continue };
+        let owns = match (manifest.get("entry"), manifest.get("entries")) {
+            (None, None) => root.join("game.fun") == path,
+            (Some(Value::String(name)), None) => root.join(name) == path,
+            (None, Some(Value::Object(entries))) => entries.values().any(|v| {
                 v.as_str().or_else(|| v.get("file")?.as_str()).is_some_and(|name| root.join(name) == path)
-            })
-        } else {
-            root.join(json["entry"].as_str().unwrap_or("game.fun")) == path
+            }),
+            _ => continue,
         };
         if owns {
             return resolve_sources(root, &entry_dir, &json);
@@ -757,7 +760,16 @@ fn resolve_sources(root: &Path, entry_dir: &Path, json: &serde_json::Value) -> s
         if name.is_empty() || Path::new(name).is_absolute() {
             return Err(invalid());
         }
-        let path = root.join(name).canonicalize()
+        // Export must preserve the entire route to the sources. A directory
+        // link could be wiped with the output even when its target survives.
+        let mut declared = root.to_path_buf();
+        for component in Path::new(name).components() {
+            declared.push(component);
+            if declared.is_symlink() {
+                return Err(Error::other(format!("sources: {name} contains a directory symlink")));
+            }
+        }
+        let path = declared.canonicalize()
             .map_err(|e| Error::other(format!("sources: {name}: {e}")))?;
         if !path.is_dir() || path == boundary || !path.starts_with(boundary) {
             return Err(Error::other(format!("sources: {name} must be a directory in the project or a sibling")));

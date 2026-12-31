@@ -348,6 +348,22 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
+    fn source_link_in_output_survives_a_refused_export() {
+        let dir = TestDir::new("shared-link");
+        dir.write("game.fun", "let init = 0");
+        dir.write("functor.json", r#"{"sources":["dist/web/shared"]}"#);
+        dir.write("dist/web/notes.txt", "keep");
+        dir.write("common/data.fun", "let answer = 42");
+        let link = dir.path().join("dist/web/shared");
+        std::os::unix::fs::symlink("../../common", &link).unwrap();
+        let wd = dir.path().to_str().unwrap();
+        let err = export_functor_lang_wasm(wd, "game.fun", false, "visible", "", "", &[]).unwrap_err();
+        assert!(err.to_string().contains("directory symlink"));
+        assert!(link.join("data.fun").exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn shared_sibling_alias_fails_before_rendering_the_index() {
         let dir = TestDir::new("shared-alias");
         dir.write("functor.json", r#"{"sources":["shared"]}"#);

@@ -2528,8 +2528,10 @@ fn selected_root_wins_when_two_manifests_claim_the_same_entry() {
     let outer = Some(scratch.dir.as_path());
     assert_eq!(project_files_in(&entry, outer).unwrap().len(), 2);
     assert_eq!(project_files_in(&entry, Some(&app)).unwrap(), [entry.clone()]);
-    fs::write(app.join("functor.json"), "{").unwrap();
-    assert_eq!(project_files_in(&entry, None).unwrap().len(), 2);
+    for invalid in [r#"{"entry":42,"sources":["missing"]}"#, r#"{"entries":[]}"#, "null", "{"] {
+        fs::write(app.join("functor.json"), invalid).unwrap();
+        assert_eq!(project_files_in(&entry, None).unwrap().len(), 2);
+    }
     assert!(project_files_in(&entry, Some(&app)).is_err());
     load_with_bundled_modules_in(&entry, &Default::default(), &[], outer)
         .unwrap_or_else(|e| panic!("{}", e.render()));
