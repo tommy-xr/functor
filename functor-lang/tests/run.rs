@@ -2639,3 +2639,18 @@ fn negative_number_sub_pattern() {
                let main = () => [sign((-1.0, 5.0)), sign((2.0, 5.0))]";
     assert_eq!(main_result(src), "[\"neg\", \"other\"]");
 }
+
+#[test]
+fn text_compact_formats_large_scores_and_promotes_at_rounding_boundaries() {
+    for (input, expected) in [
+        ("0.0", "0"), ("42.25", "42.25"), ("999.0", "999"),
+        ("1000.0", "1K"), ("1234.0", "1.23K"), ("12000.0", "12K"),
+        ("999400.0", "999K"), ("999999.0", "1M"), ("1e6", "1M"),
+        ("-1.23e9", "-1.23B"), ("1e12", "1T"), ("1e15", "1e15"),
+        ("1.234e100", "1.23e100"), ("1.7976931348623157e308", "1.8e308"),
+        ("1.0 / 0.0", "inf"), ("0.0 / 0.0", "NaN"),
+    ] {
+        let src = format!("let main = () => Text.compact({input})");
+        assert_eq!(main_result(&src), format!("{expected:?}"), "{input}");
+    }
+}

@@ -145,6 +145,7 @@ let sumList = (xs: List<float>): float =>     // list PATTERNS: [] / [a,b] / [h,
   match xs with
   | [] => 0.0
   | [head, ..rest] => head + sumList(rest)    // refutable; needs a catch-all or [..r]
+let score = Text.compact(1234.0)              // "1.23K", then M, B, T, scientific from 1e15
 let s = "text\n"                              // strings: escapes \" \\ \n \t
 let label = $"score: {threshold}; {{ready}}"  // interpolation: `$"…"` with full expressions in {}
                                               //   strings inline raw; other values use canonical
