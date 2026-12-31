@@ -860,6 +860,18 @@ fn single_file_project_adds_only_the_core_modules() {
 }
 
 #[test]
+fn nested_ctor_qualified_options_in_a_tuple() {
+    let src = "let sum = (pair) => match pair with
+  | (Option.Some(x), Option.Some(y)) => x + y
+  | _ => 0.0
+let main = () => (sum((Option.Some(2.0), Option.Some(3.0))), sum((Option.Some(4.0), Option.None)))";
+    let files = [("game.fun", src)];
+    let errors = load("nested-check", &files).check();
+    assert!(errors.is_empty(), "{errors:?}");
+    assert_eq!(run_main("nested-run", &files).to_string(), "(5, 0)");
+}
+
+#[test]
 fn bundled_option_module_runs_and_checks() {
     let src = "let main = () =>\n\
                let kept = Option.Some(20.0)\n\
@@ -2482,16 +2494,4 @@ fn hovering_an_impure_external_shows_its_read_classes() {
         Some("impure[file]\nT.peek : (string) => bool")
     );
     assert_eq!(hover("T.pure").as_deref(), Some("T.pure : () => float"));
-}
-
-#[test]
-fn nested_ctor_qualified_options_in_a_tuple() {
-    let src = "let sum = (pair) => match pair with
-  | (Option.Some(x), Option.Some(y)) => x + y
-  | _ => 0.0
-let main = () => (sum((Option.Some(2.0), Option.Some(3.0))), sum((Option.Some(4.0), Option.None)))";
-    let files = [("game.fun", src)];
-    let errors = load("nested-check", &files).check();
-    assert!(errors.is_empty(), "{errors:?}");
-    assert_eq!(run_main("nested-run", &files).to_string(), "(5, 0)");
 }
