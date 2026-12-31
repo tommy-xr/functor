@@ -231,6 +231,7 @@ impl<'m> Context<'m> {
         Walker {
             cx: self,
             lets: HashMap::new(),
+            mutable: HashSet::new(),
             ran: HashSet::new(),
             kept: HashSet::new(),
             fields: HashSet::new(),
@@ -349,6 +350,7 @@ struct Walker<'c, 'm> {
     cx: &'c Context<'m>,
     /// `let` values in scope, so a local lambda counts where it is called.
     lets: HashMap<u32, &'m Expr>,
+    mutable: HashSet<u32>,
     /// `let` bindings already run, so a local called twice is walked once.
     ran: HashSet<u32>,
     /// `let` bindings whose held code is already collected.
@@ -425,6 +427,15 @@ impl<'m> Walker<'_, 'm> {
                 for arg in args {
                     self.now(arg, !stores);
                 }
+                // Only an actual call can run a returned lambda. A stored
+                // callback or a partial application just keeps the value.
+                if let Some((lambda, true)) = self.local_value(callee, &mut 32) {
+                    if let ExprKind::Lambda { params, .. } = &lambda.kind {
+                        if args.len() >= params.len() && self.fields.insert(lambda.id.raw()) {
+                            self.now(lambda, true);
+                        }
+                    }
+                }
                 // `make(a)(b)` runs code `make` returned.
                 if runs && !ctor {
                     self.held_root(callee, expr.span);
@@ -432,12 +443,16 @@ impl<'m> Walker<'_, 'm> {
             }
             ExprKind::Let {
                 binding,
+                mutable,
                 value,
                 body,
                 ..
             } => {
                 self.now(value, false);
                 self.lets.insert(binding.0, value);
+                if *mutable {
+                    self.mutable.insert(binding.0);
+                }
                 self.now(body, runs);
             }
             ExprKind::Assign { value, rest, .. } => {
@@ -474,6 +489,36 @@ impl<'m> Walker<'_, 'm> {
                 }
                 crate::rebind::each_child(expr, &mut |child| self.now(child, false));
             }
+        }
+    }
+
+    /// Resolve a literal and whether it came through a call, e.g.
+    /// `a.mk().read`. Share one budget across both sides of each lookup
+    /// so a chain of reused factories cannot expand exponentially.
+    fn local_value(&self, expr: &'m Expr, budget: &mut u8) -> Option<(&'m Expr, bool)> {
+        *budget = budget.checked_sub(1)?;
+        match &expr.kind {
+            ExprKind::Local { binding, .. } if !self.mutable.contains(&binding.0) => {
+                self.local_value(self.lets.get(&binding.0)?, budget)
+            }
+            ExprKind::FieldAccess { object, field } => {
+                let (record, called) = self.local_value(object, budget)?;
+                let ExprKind::Record(fields) = &record.kind else { return None };
+                let member = fields.iter().find(|f| &f.name == field)?;
+                let (value, returned) = self.local_value(&member.value, budget)?;
+                Some((value, called || returned))
+            }
+            ExprKind::Call { callee, args } => {
+                let (function, _) = self.local_value(callee, budget)?;
+                let ExprKind::Lambda { params, body, .. } = &function.kind else { return None };
+                if args.len() != params.len() {
+                    return None;
+                }
+                let (value, _) = self.local_value(body, budget)?;
+                Some((value, true))
+            }
+            ExprKind::Lambda { .. } | ExprKind::Record(_) => Some((expr, false)),
+            _ => None,
         }
     }
 
@@ -615,11 +660,15 @@ impl<'m> Walker<'_, 'm> {
             // (`let load = … in { size: load() }`) holds nothing.
             ExprKind::Let {
                 binding,
+                mutable,
                 value,
                 body,
                 ..
             } => {
                 self.lets.insert(binding.0, value);
+                if *mutable {
+                    self.mutable.insert(binding.0);
+                }
                 self.held(body);
             }
             ExprKind::Local { binding, .. } => {

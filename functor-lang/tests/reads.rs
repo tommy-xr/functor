@@ -466,6 +466,47 @@ fn a_local_records_field_is_charged_alone() {
     }
 }
 
+#[test]
+fn local_record_results_are_charged_only_when_called() {
+    let factory = "let a = { mk: () => () => File.exists(\"x\") } in";
+    let record = "let a = { mk: () => { read: (p) => File.exists(p), ok: () => true } } in";
+    for (body, reads) in [
+        (format!("{factory} a.mk()()"), true),
+        (format!("{factory} let b = a.mk() in b()"), true),
+        (format!("{factory} let b = a.mk() in true"), false),
+        (format!("{record} a.mk().read(\"x\")"), true),
+        (format!("{record} let b = a.mk() in b.ok()"), false),
+        (format!("{record} let b = a.mk() in b.ok() && b.read(\"x\")"), true),
+        (
+            "let a = { mk: () => (p, q) => File.exists(p) } in let b = a.mk()(\"x\") in true".into(),
+            false,
+        ),
+        (
+            "let mut a = { mk: () => () => File.exists(\"x\") } in \
+             a := { mk: () => () => true }; a.mk()()".into(),
+            false,
+        ),
+    ] {
+        let errors = phase(&format!("let draw = (m, tts) => {body}\n"));
+        assert_eq!(errors.len(), usize::from(reads), "{body}: {errors:?}");
+        if reads {
+            assert!(errors[0].contains("File.exists"), "{errors:?}");
+        }
+    }
+}
+
+#[test]
+fn building_or_discarding_a_factory_result_does_not_call_it() {
+    let errors = phase(
+        "let exported = let api = { mk: () => () => File.exists(\"x\") } in api.mk\n\
+         let make = () => let h = { mk: () => let n = File.size(\"x\") in (x) => x + n } in\n\
+           let f = h.mk() in { step: (x) => f(x) }\n\
+         let built = make()\n\
+         let draw = (m, tts) => let b = exported() in let a = built in a.step(1.0)\n",
+    );
+    assert!(errors.is_empty(), "{errors:?}");
+}
+
 /// Each field is walked once, however many calls reach it.
 #[test]
 fn nested_local_records_are_walked_once() {
