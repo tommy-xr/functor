@@ -165,7 +165,7 @@ when absent (`skip_serializing_if`). Every line of `--json` output is one of the
 | `command_started`  | `command` (string), `project` (string?), `env` (string?)     | a command begins |
 | `command_finished` | `ok` (bool), `duration_ms` (number)                          | a command ends |
 | `functor_lang_loaded`       | `entry` (string), `sibling_count` (number)                   | `build` typecheck passes |
-| `diagnostic`       | `severity` (`"error"`\|`"warning"`), `code` (string), `file` (string?), `line` (number?), `col` (number?), `end_line` (number?), `end_col` (number?), `message` (string), `source_line` (string?), `related` (array?) | a Functor Lang check / load error |
+| `diagnostic`       | `severity` (`"error"`\|`"warning"`), `code` (string), `file` (string?), `line` (number?), `col` (number?), `end_line` (number?), `end_col` (number?), `message` (string), `source_line` (string?), `related` (array?) | a Functor Lang check, load or test failure |
 | `server_listening` | `url` (string)                                               | the wasm dev server binds |
 | `info`             | `message` (string)                                           | neutral status (e.g. hot-reload hint, a push ack) |
 | `warning`          | `message` (string)                                           | non-fatal issue (e.g. ignored wasm runner args) |

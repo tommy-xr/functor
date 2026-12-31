@@ -3,10 +3,7 @@
 
 use std::process::Command;
 
-/// The `diagnostic` and `error` events of `functor --json <command>` on a
-/// project of `files`, as `type code start end`.
-/// `command` may hold several words.
-fn events(command: &str, config: &str, files: &[(&str, &str)]) -> Vec<String> {
+fn json_events(command: &str, config: &str, files: &[(&str, &str)]) -> Vec<serde_json::Value> {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path().join("project");
     std::fs::create_dir(&dir).unwrap();
@@ -25,6 +22,15 @@ fn events(command: &str, config: &str, files: &[(&str, &str)]) -> Vec<String> {
         .unwrap()
         .lines()
         .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+        .collect()
+}
+
+/// The `diagnostic` and `error` events of `functor --json <command>` on a
+/// project of `files`, as `type code start end`.
+/// `command` may hold several words.
+fn events(command: &str, config: &str, files: &[(&str, &str)]) -> Vec<String> {
+    json_events(command, config, files)
+        .into_iter()
         .filter(|event| event["type"] == "diagnostic" || event["type"] == "error")
         .map(|event| {
             let kind = event["type"].as_str().unwrap();
@@ -130,17 +136,10 @@ fn a_web_entry_outside_the_project_is_an_entry_fault() {
 /// The fields consumers read before there were codes.
 #[test]
 fn the_other_fields_stay() {
-    let dir = tempfile::tempdir().unwrap();
-    std::fs::write(dir.path().join("functor.json"), ONE).unwrap();
-    std::fs::write(dir.path().join("game.fun"), "let a = 1.0 + \"x\"\n").unwrap();
-    let run = Command::new(env!("CARGO_BIN_EXE_functor"))
-        .current_dir(dir.path())
-        .args(["--json", "build"])
-        .output()
+    let event = json_events("build", ONE, &[("game.fun", "let a = 1.0 + \"x\"\n")])
+        .into_iter()
+        .find(|e| e["type"] == "diagnostic")
         .unwrap();
-    let out = String::from_utf8(run.stdout).unwrap();
-    let line = out.lines().find(|line| line.contains("\"diagnostic\"")).unwrap();
-    let event: serde_json::Value = serde_json::from_str(line).unwrap();
     assert_eq!(event["severity"], "error");
     assert!(event["file"].as_str().unwrap().ends_with("game.fun"));
     assert_eq!((&event["line"], &event["col"]), (&1.into(), &15.into()));
@@ -159,23 +158,13 @@ fn test_tells_a_false_expect_from_a_broken_one() {
 }
 
 #[test]
-fn an_expect_that_errors_points_at_where_too() {
-    let dir = tempfile::tempdir().unwrap();
-    std::fs::write(dir.path().join("functor.json"), ONE).unwrap();
+fn an_errored_expect_points_to_the_failing_contract_clause() {
     // `2 > 0` holds, so only the second clause can be the one that failed.
     let half = "let half = (x: float): float\n  requires x > 0.0\n  requires x < 2.0 => x / 2.0\n";
-    std::fs::write(dir.path().join("utils.fun"), half).unwrap();
-    std::fs::write(dir.path().join("game.fun"), "expect Utils.half(2.0) == 1.0\nexpect 1.0 == 2.0\n").unwrap();
-    let run = Command::new(env!("CARGO_BIN_EXE_functor"))
-        .current_dir(dir.path())
-        .args(["--json", "test"])
-        .output()
-        .unwrap();
-    let events: Vec<serde_json::Value> = String::from_utf8(run.stdout)
-        .unwrap()
-        .lines()
-        .map(|line| serde_json::from_str(line).unwrap())
-        .filter(|event: &serde_json::Value| event["type"] == "diagnostic")
+    let game = "expect Utils.half(2.0) == 1.0\nexpect 1.0 == 2.0\n";
+    let events: Vec<_> = json_events("test", ONE, &[("utils.fun", half), ("game.fun", game)])
+        .into_iter()
+        .filter(|event| event["type"] == "diagnostic")
         .collect();
     let [errored, failed] = &events[..] else { panic!("{events:?}") };
     let [cause] = &errored["related"].as_array().unwrap()[..] else { panic!("{errored}") };
