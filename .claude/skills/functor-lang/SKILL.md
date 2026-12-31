@@ -867,7 +867,10 @@ at step 5: `invariant` failed — model: { …, health: -5 }
 - The `replay` command plays that input and its faults again, without the expects: it exits
   non-zero while the game still fails, and zero once it doesn't. Then run
   `test --play` again: other input may reach the same bug. The file is outside
-  the project; copy it somewhere to keep it.
+  the project. Copy it to `replays/<name>.json` beside `functor.json` and
+  commit it to keep the regression test. Plain `functor test` runs these files
+  in filename order after the expects pass, against the selected entry.
+  It stops at the first failure. Explicit `--play` runs skip this directory.
 - A new failure (not a `--replay`) is then drawn: the last two seconds up to it
   as a GIF beside the replay file (the last frame also as a PNG), captioned with the part of
   `invariant` found false and the fields that step changed, and prints its path.

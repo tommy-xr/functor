@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use functor_runtime_common::failure_gif;
 use functor_runtime_common::play_test::{self, Found, Game, Replay, STEPS};
 
-use super::functor_lang_project::{read_project_files, FunctorLangProject};
+use super::functor_lang_project::FunctorLangProject;
 use crate::{command_line, quote};
 use crate::output::{emit, CodedError, Event, Severity};
 
@@ -22,38 +22,15 @@ const DRAW_WITHIN: Duration = Duration::from_secs(60);
 /// again. With `gif`, only draw the replay's.
 pub fn execute(
     project: &FunctorLangProject,
+    loaded: &functor_lang::project::Project,
     working_directory: &str,
     games: u64,
     replay: Option<&Path>,
     gif: Option<&Path>,
     flags: &[(&str, String)],
 ) -> Result<(), Error> {
-    let replay = match replay {
-        Some(path) => {
-            let explain = |e: String| Error::other(format!("{}: {e}", path.display()));
-            let text = std::fs::read_to_string(path).map_err(|e| explain(e.to_string()))?;
-            Some(Replay::parse(&text).map_err(explain)?)
-        }
-        None => None,
-    };
-    let entry = project.entry_path(working_directory)?;
-    let sources = read_project_files(&entry)
-        .map_err(|e| CodedError::new(functor_lang::Code::LoadUnreadable, e.to_string()))?;
-    let game = Game::load(sources.clone(), project.entry_role()).map_err(|message| {
-        // It fails with only text; loading the same files again finds the
-        // code and position.
-        let folder = entry.parent().unwrap_or(Path::new(""));
-        let sources = sources.into_iter().map(|(name, src)| (folder.join(name), src)).collect();
-        let bundled = functor_prelude::bundled_modules();
-        let fault = functor_lang::project::load_sources_with_bundled_modules(sources, &bundled)
-            .map_err(CodedError::located)
-            .and_then(|loaded| project.check_contract(&loaded))
-            .err();
-        match fault.as_ref().and_then(CodedError::of) {
-            Some(fault) => fault.reworded(message),
-            None => Error::other(message),
-        }
-    })?;
+    let replay = replay.map(read_replay).transpose()?;
+    let game = load_game(project, loaded)?;
     if let (Some(gif), Some(Replay { game: seed, acts, faults, fingerprint, step, failure, .. })) = (gif, &replay) {
         let picture = play_test::picture(&game, *seed, acts, faults).map_err(Error::other)?;
         // Not the game that failed if its code was edited since, or a data
@@ -67,10 +44,78 @@ pub fn execute(
         functor_runtime_desktop::write_failure(&project.entry, picture, gif);
         return Ok(());
     }
+    run(&game, replay, games, flags)
+}
+
+/// Run only the fixtures the project has kept. Each play starts from init.
+pub fn committed(
+    project: &FunctorLangProject,
+    loaded: &functor_lang::project::Project,
+    working_directory: &str,
+) -> Result<(), Error> {
+    let dir = Path::new(working_directory).join("replays");
+    let entries = match std::fs::read_dir(&dir) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound && !dir.is_symlink() => return Ok(()),
+        Err(e) => return Err(Error::other(format!("{}: {e}", dir.display()))),
+    };
+    let mut paths = Vec::new();
+    for entry in entries {
+        let path = entry?.path();
+        if path.extension().is_some_and(|ext| ext == "json") {
+            paths.push(path);
+        }
+    }
+    paths.sort();
+    let mut game = None;
+    for path in paths {
+        let meta = path.metadata().map_err(|e| Error::other(format!("{}: {e}", path.display())))?;
+        if !meta.is_file() {
+            continue;
+        }
+        emit(Event::Info { message: format!("replay {}", path.display()) });
+        let replay = read_replay(&path)?;
+        let game = match &game {
+            Some(game) => game,
+            None => game.insert(load_game(project, loaded)?),
+        };
+        run(game, Some(replay), 0, &[]).map_err(|e| Error::other(format!("{}: {e}", path.display())))?;
+    }
+    Ok(())
+}
+
+fn read_replay(path: &Path) -> Result<Replay, Error> {
+    let explain = |e: String| Error::other(format!("{}: {e}", path.display()));
+    let text = std::fs::read_to_string(path).map_err(|e| explain(e.to_string()))?;
+    Replay::parse(&text).map_err(explain)
+}
+
+fn load_game(project: &FunctorLangProject, loaded: &functor_lang::project::Project) -> Result<Game, Error> {
+    // Use the exact sources checked and tested. Bundled modules live outside
+    // the entry folder and the embedded player supplies them itself.
+    let files = loaded.sources.files();
+    let folder = files[0].path.parent();
+    let mut sources = Vec::new();
+    for file in files.iter().filter(|file| file.path.parent() == folder) {
+        let name = file.path.file_name().and_then(|name| name.to_str())
+            .ok_or_else(|| Error::other(format!("invalid project filename: {}", file.path.display())))?;
+        sources.push((name.to_string(), file.src.clone()));
+    }
+    Game::load(sources, project.entry_role()).map_err(|message| {
+        // The player gives only text. Recover the diagnostic code and position.
+        let fault = project.check_contract(loaded).err();
+        match fault.as_ref().and_then(CodedError::of) {
+            Some(fault) => fault.reworded(message),
+            None => Error::other(message),
+        }
+    })
+}
+
+fn run(game: &Game, replay: Option<Replay>, games: u64, flags: &[(&str, String)]) -> Result<(), Error> {
     let info = |message: String| emit(Event::Info { message });
     match &replay {
         Some(replay) => info(format!("replaying game {}, which failed at step {}", replay.game, replay.step)),
-        None => info(format!("play-testing: up to {games} game(s) of {STEPS} steps, {}", inputs(&game))),
+        None => info(format!("play-testing: up to {games} game(s) of {STEPS} steps, {}", inputs(game))),
     }
     if !game.has_invariant {
         info("no `invariant`, so only runtime errors can fail".to_string());
@@ -80,16 +125,16 @@ pub fn execute(
     log::set_max_level(log::LevelFilter::Off);
     let found = match &replay {
         // To the end: an edit may only have put the failure off.
-        Some(Replay { game: seed, acts, faults, .. }) => play_test::play(&game, *seed, acts, faults, STEPS)
+        Some(Replay { game: seed, acts, faults, .. }) => play_test::play(game, *seed, acts, faults, STEPS)
             .map(|failure| Some(Found { game: *seed, failure: failure?, acts: acts.clone(), faults: faults.clone() })),
-        None => play_test::search(&game, games).map(|found| {
+        None => play_test::search(game, games).map(|found| {
             let found = found?;
             // Replaying a late failure many times can take a minute.
             info(format!(
                 "game {} failed at step {}; finding the shortest input that still does…",
                 found.game, found.failure.step
             ));
-            Some(play_test::shrink(&game, found))
+            Some(play_test::shrink(game, found))
         }),
     };
     log::set_max_level(level);
@@ -121,7 +166,7 @@ pub fn execute(
         }
     }
     // A replay draws nothing: it is the quick check of an edit.
-    let saved = replay.is_none().then(|| save(&game, &found));
+    let saved = replay.is_none().then(|| save(game, &found));
     match &saved {
         Some(Ok(path)) => {
             let file = quote(&path.display().to_string());
