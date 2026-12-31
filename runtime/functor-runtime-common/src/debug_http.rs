@@ -210,6 +210,11 @@ fn handle_launch(mut stream: TcpStream, tx: &mpsc::Sender<DebugRequest>, launch:
     let path = if let Some(rest) = path.strip_prefix("/launch/") {
         let (id, route) = rest.split_at(rest.find('/').unwrap_or(rest.len()));
         if id.is_empty() || Some(id) != launch {
+            // Unread uploads can reset the connection and hide the rejection.
+            let max = debug_protocol::MAX_ASSET_BYTES + 2 * debug_protocol::MAX_ASSET_PATH_BYTES + 4;
+            if let Some(len) = content_length.filter(|n| *n <= max) {
+                let _ = std::io::copy(&mut reader.take(len as u64), &mut std::io::sink());
+            }
             respond_text(&mut stream, cors_origin, 409, "Conflict", "different runtime launch");
             return Some(());
         }
@@ -1765,6 +1770,12 @@ mod tests {
             let response = send(launch, "POST /launch/one/reset");
             assert!(response.starts_with("HTTP/1.1 409"), "{response}");
         }
+        let body = "a".repeat(128 * 1024);
+        let upload = connect(&listener, format!(
+            "POST /launch/one/asset HTTP/1.1\r\nContent-Length: {}\r\n\r\n{body}", body.len()
+        ));
+        handle_launch(listener.accept().unwrap().0, &tx, Some("two")).unwrap();
+        assert!(upload.join().unwrap().starts_with("HTTP/1.1 409"));
         assert!(rx.try_recv().is_err());
     }
 
