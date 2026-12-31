@@ -113,7 +113,7 @@ let shapes = [c, Rect(3.0, 4.0), Point]       // bare Point IS the value
 let area = (s: Shape): float =>
   match s with                                // match: | pattern => full-expression body
   | Circle(r) => 3.14 * r * r                 // ctor patterns bind positionally
-  | Rect(w, _) => w * w                       // sub-patterns: names, _, or literals (no deeper nesting)
+  | Rect(w, _) => w * w                       // sub-patterns: names, _, literals or constructors
   | Point => 0.0                              // exhaustiveness checked when s's type is known
 
 let sizeOf = (s: Shape): string =>
@@ -381,7 +381,7 @@ let grab = (s) =>
   the replay log. The shell draws its own red mic mark while recording.
   Show every stage: on `Listening` a mark + meter (and an `Effect.haptic`
   when `seconds == 0.0`), on `Sending` a spinner, on `Sent` the answer —
-  `examples/voice-note`. Patterns don't nest: match `Mic.Sent(response)`,
+  `examples/voice-note`. You can match `Mic.Sent(response)`,
   then `response` in a parenthesized inner match. Desktop records the default
   input; `--headless`/`--hidden`/captures record a fixed 1 s tone.
 - **`Key` is a built-in module**: `Key.t`, the variant the `input` hook's
@@ -1089,10 +1089,10 @@ let ordered = 4px < 16px            // …and >, <=, >=, ==, != (all derived)
   pattern vars can't (they are forced lowercase).
 - **Patterns are minimal**: `Ctor(x, _)` / `Ctor` / `(x, _)` (tuple) /
   bare name / `_` / literals (`true`, `false`, numbers incl. negative,
-  strings — equality match). Ctor and tuple sub-patterns are names, `_`, or a
-  LITERAL (`| ("Enter", true) =>`, `| Circle(0.0) =>` — number incl. negative,
-  string, bool) — but still no deeper nesting (no ctor/tuple/list inside).
-  A literal sub-pattern is REFUTABLE, so a tuple/ctor arm with one no longer
+  strings — equality match). Inside a constructor or tuple use names, `_`,
+  literals or nested constructors, e.g. `| (Option.Some(x), Option.Some(y)) => x + y`.
+  Tuple and list patterns themselves stay at the top level.
+  Literal and constructor sub-patterns are REFUTABLE, so an arm with one never
   counts toward exhaustiveness (`| ("Enter", true) =>` needs a catch-all; a
   lone `| Circle(0.0) =>` still leaves `Circle` "missing"). This is
   conservative — even a nominally-total set like `(true, _) | (false, _)`
