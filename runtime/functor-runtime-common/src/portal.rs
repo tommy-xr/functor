@@ -305,22 +305,35 @@ pub(crate) struct Views<'a> {
     pub through: Vec<Seen<'a>>,
 }
 
+impl Frame {
+    /// Picks and overlays must follow the same eye through a portal as the main pass.
+    pub fn close_up_at(&self, eye: [f32; 3]) -> Option<&crate::close_up::CloseUp> {
+        let inside = crossed_portal(self, eye).map_or(self, |portal| &portal.frame);
+        inside.close_up.as_deref()
+    }
+}
+
+fn crossed_portal(frame: &Frame, eye: [f32; 3]) -> Option<&PortalPass> {
+    let from = frame.portals_from.unwrap_or(frame.camera.eye);
+    let (from, eye) = (Vector3::from(from), Vector3::from(eye));
+    frame
+        .portals
+        .iter()
+        .filter_map(|p| Some((p.opening.crossed(from, eye)?, p)))
+        .min_by(|(a, _), (b, _)| a.total_cmp(b))
+        .map(|(_, portal)| portal)
+}
+
 impl<'a> Views<'a> {
     /// `frame` is the space the player was in at `portals_from`. An eye gone
     /// from there through a portal is in the portal's frame already, and sees
     /// this one back through the opening (one eye of a stereo pair goes first).
     pub fn of(frame: &'a Frame, eye: [f32; 3]) -> Views<'a> {
-        let from = frame.portals_from.unwrap_or(frame.camera.eye);
-        let (from, eye) = (Vector3::from(from), Vector3::from(eye));
-        let first = frame
-            .portals
-            .iter()
-            .filter_map(|p| Some((p.opening.crossed(from, eye)?, p)))
-            .min_by(|(a, _), (b, _)| a.total_cmp(b));
+        let first = crossed_portal(frame, eye);
         match first {
-            Some((_, portal)) => {
+            Some(portal) => {
                 let place = Place::default().beyond(&portal.opening, portal.there.as_ref());
-                let eye = place.point(eye);
+                let eye = place.point(eye.into());
                 let back = Seen {
                     opening: Cow::Owned(portal.there.as_ref().unwrap_or(&portal.opening).reversed()),
                     there: portal.there.as_ref().map(|_| Cow::Owned(portal.opening.reversed())),
@@ -335,7 +348,7 @@ impl<'a> Views<'a> {
             None => Views {
                 inside: frame,
                 place: Place::default(),
-                through: facing(frame, eye).collect(),
+                through: facing(frame, eye.into()).collect(),
             },
         }
     }
@@ -661,6 +674,9 @@ mod tests {
         camera.eye = [0.0, 1.0, 0.03];
         let inside = Frame::new(camera.clone(), Scene3D::sphere());
         let frame = Frame::with_portal(Frame::new(camera, Scene3D::cube()), door(), inside);
+        let frame = Frame::with_close_up(frame, 0.01, Scene3D::cube());
+        assert!(frame.close_up_at([-0.03, 1.0, 0.01]).is_some());
+        assert!(frame.close_up_at([0.03, 1.0, -0.01]).is_none());
         let near = Views::of(&frame, [-0.03, 1.0, 0.01]);
         assert_eq!(near.inside.scene, Scene3D::cube());
         assert_eq!(near.through[0].frame.scene, Scene3D::sphere());

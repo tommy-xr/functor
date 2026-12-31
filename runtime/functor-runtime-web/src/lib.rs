@@ -2095,6 +2095,7 @@ async fn run_async() -> Result<(), JsValue> {
                     &view_camera,
                     viewport,
                     &debug_lines,
+                    frame.close_up_at(view_camera.eye).filter(|_| diagnostics.render_mode != functor_runtime_common::DebugRenderMode::Transparent),
                 );
             }
 

@@ -4391,6 +4391,7 @@ Escape again to quit"
                             camera,
                             *eye_viewport,
                             &debug_lines,
+                            drawn_frame.close_up_at(camera.eye).filter(|_| diagnostics.render_mode != functor_runtime_common::DebugRenderMode::Transparent),
                         );
                     }
                 }
@@ -4436,7 +4437,7 @@ Escape again to quit"
                     diagnostics.render_mode,
                 );
             }
-            let close_up = drawn_frame.close_up.as_deref().filter(|_| {
+            let close_up = drawn_frame.close_up_at(view_camera.eye).filter(|_| {
                 diagnostics.render_mode != functor_runtime_common::DebugRenderMode::Transparent
             });
             for (at, resp) in picks.drain(..) {
@@ -4488,6 +4489,7 @@ Escape again to quit"
                     &view_camera,
                     viewport,
                     &debug_lines,
+                    close_up,
                 );
             }
             let render_ns = render_started.elapsed().as_nanos() as u64;

@@ -526,6 +526,12 @@ are ignored — declare Frame.withWebPage on the main frame",
     let real_room = inside.passthrough || inside.surface_grid.is_some() || inside.fused_room.is_some();
     let (before, after) = if real_room { (openings, None) } else { (None, openings) };
     if let Some(openings) = before {
+        // Portal masks write world depth even when the room draws them first.
+        if inside.close_up.as_ref().is_some_and(|close| {
+            crate::close_up::slice_projection(&main_projection, close.near).is_some()
+        }) {
+            unsafe { gl.depth_range_f32(crate::close_up::DEPTH, 1.0) };
+        }
         openings();
     }
 
@@ -1479,7 +1485,13 @@ fn forward_pass(
             scene_context.draw_texts(&render_context, &projection_matrix, &view_matrix);
         }
         if let Some((close, projection)) = slice {
-            // A context of its own: shaders keep a pass's projection.
+            // The world frustum excludes this slice. Cull its terrain against
+            // the projection actually used by the close-up shaders.
+            let make_context = |blend, opacity, stage| RenderContext {
+                lod_view_projections: [projection * view_matrix; 2],
+                lod_frustum_count: 1,
+                ..make_context(blend, opacity, stage)
+            };
             let context = make_context(pass_blends, render_context.opacity_stage, None);
             let mut root_material = BasicMaterial::create();
             root_material.initialize(&context);
@@ -1666,6 +1678,7 @@ pub fn render_debug_lines(
     camera: &Camera,
     viewport: Viewport,
     lines: &[crate::physics::DebugLine],
+    close_up: Option<&crate::close_up::CloseUp>,
 ) {
     if lines.is_empty() {
         return;
@@ -1786,7 +1799,16 @@ pub fn render_debug_lines(
         // pixels lose the depth test to the coincident face (z-fighting).
         // LEQUAL lets equal-depth line pixels win; restore LESS after.
         gl.depth_func(glow::LEQUAL);
+        let sliced = close_up.is_some_and(|close| {
+            crate::close_up::slice_projection(&camera.projection_matrix(viewport.aspect()), close.near).is_some()
+        });
+        if sliced {
+            gl.depth_range_f32(crate::close_up::DEPTH, 1.0);
+        }
         gl.draw_arrays(glow::LINES, 0, (vertices.len() / 7) as i32);
+        if sliced {
+            gl.depth_range_f32(0.0, 1.0);
+        }
         gl.depth_func(glow::LESS);
 
         gl.bind_vertex_array(None);

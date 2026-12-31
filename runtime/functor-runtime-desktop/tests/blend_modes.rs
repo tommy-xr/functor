@@ -357,6 +357,15 @@ fn a_close_up_draws_before_the_near_plane(h: &Harness) {
         assert!((hit.position[2] - z).abs() < 1e-4, "pick at {z}: {:?}", hit.position);
     }
 
+    // A real-room portal draws before the world. Its near-clipped mask
+    // must still be behind a close-up.
+    let opening = functor_runtime_common::portal::Opening::new(vec![
+        [-0.5, -0.5, -0.08], [0.5, -0.5, -0.08], [0.5, 0.5, -0.08], [-0.5, 0.5, -0.08],
+    ]).unwrap();
+    let room = Frame::with_passthrough(held(vec![solid(red, -0.05)]));
+    let portal = Frame::with_portal(room, opening, frame(vec![solid(blue, -1.0)]));
+    assert_near(h.pixel(&portal), linear(red), "close up over a room portal");
+
     // What a shell adds is still hidden by the wall, and by what is held.
     let over = |drawn: &Frame, z| {
         h.pixel(drawn);
@@ -522,7 +531,7 @@ impl<'a> Harness<'a> {
             gl.tex_storage_2d(glow::TEXTURE_2D, 1, glow::RGBA32F, 1, 1);
             let depth = gl.create_renderbuffer().expect("renderbuffer");
             gl.bind_renderbuffer(glow::RENDERBUFFER, Some(depth));
-            gl.renderbuffer_storage(glow::RENDERBUFFER, glow::DEPTH_COMPONENT24, 1, 1);
+            gl.renderbuffer_storage(glow::RENDERBUFFER, glow::DEPTH24_STENCIL8, 1, 1);
             let fbo = gl.create_framebuffer().expect("fbo");
             gl.bind_framebuffer(glow::FRAMEBUFFER, Some(fbo));
             gl.framebuffer_texture_2d(
@@ -534,7 +543,7 @@ impl<'a> Harness<'a> {
             );
             gl.framebuffer_renderbuffer(
                 glow::FRAMEBUFFER,
-                glow::DEPTH_ATTACHMENT,
+                glow::DEPTH_STENCIL_ATTACHMENT,
                 glow::RENDERBUFFER,
                 Some(depth),
             );
