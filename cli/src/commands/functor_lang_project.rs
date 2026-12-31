@@ -803,8 +803,8 @@ value `config` doesn't use"
     /// let an editor save land in between). A failure here is therefore a
     /// *runtime* one, rendered as a positioned diagnostic at the `expect`
     /// that produced it.
-    pub fn test(&self, project: &functor_lang::project::Project) -> Result<(), Error> {
-        let run = match functor_runtime_common::functor_lang_test::run_expects_in(project) {
+    pub fn test(&self, project: &functor_lang::project::Project, directory: &str, media: Option<&Path>) -> Result<(), Error> {
+        let run = match functor_runtime_common::functor_lang_test::run_with_media(project, media.is_some()) {
             Ok(run) => run,
             Err(e) => {
                 let source_line = std::fs::read_to_string(&e.path)
@@ -833,14 +833,59 @@ value `config` doesn't use"
         }
         let (passed, failed) = (run.passed(), run.failed());
         if failed > 0 {
+            if let Some(dir) = media {
+                self.write_views(directory, dir, run.cases)?;
+            }
             return Err(Error::other(format!(
                 "{} expect(s): {passed} passed, {failed} failed",
-                run.total()
+                passed + failed
             )));
         }
         emit(Event::Info {
             message: format!("{} expect(s): {passed} passed", run.total()),
         });
+        Ok(())
+    }
+
+    fn write_views(
+        &self,
+        directory: &str,
+        output: &Path,
+        cases: Vec<functor_runtime_common::functor_lang_test::ExpectCase>,
+    ) -> Result<(), Error> {
+        use functor_runtime_common::{play_test::Picture, FrameTime};
+        let cwd = std::env::current_dir()?;
+        let output = cwd.join(output);
+        for (index, case) in cases.into_iter().enumerate() {
+            let Some(failure) = case.failure else { continue };
+            if case.frames.is_empty() {
+                continue;
+            }
+            let path = output.join(format!("expect-{}", index + 1));
+            let picture = Picture {
+                step: case.frames.len() as u32 - 1,
+                heading: format!("EXPECT FAILED AT LINE {}", case.line),
+                message: failure.message,
+                details: Default::default(),
+                frames: case.frames.into_iter().enumerate().map(|(i, frame)| {
+                    (frame, FrameTime { tts: i as f32 / 20.0, dts: 0.05 })
+                }).collect(),
+            };
+            // Only publish files from this run, even if an older pair exists.
+            std::fs::create_dir_all(&output)?;
+            let temp = tempfile::tempdir_in(&output)?;
+            let staged = temp.path().join("picture");
+            std::env::set_current_dir(directory)?;
+            functor_runtime_desktop::write_failure(&self.entry, picture, staged.clone());
+            std::env::set_current_dir(&cwd)?;
+            if !staged.with_extension("png").is_file() || !staged.with_extension("gif").is_file() {
+                return Err(Error::other(format!("could not draw {}", path.display())));
+            }
+            for ext in ["png", "gif"] {
+                std::fs::rename(staged.with_extension(ext), path.with_extension(ext))?;
+            }
+            emit(Event::Info { message: format!("{}.png and {}.gif", path.display(), path.display()) });
+        }
         Ok(())
     }
 
