@@ -1,0 +1,5 @@
+# Releasing Space throws a fourth burst at frame 121.
+#   functor -d examples/particles run native -- --input-script particles.script \
+#     --capture-at-frame 145 --capture-size 1600x1200
+120 Space down
+121 Space up

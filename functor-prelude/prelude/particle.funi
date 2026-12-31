@@ -1,0 +1,68 @@
+//! Particles for `Scene.particles`: chips, sparks, smoke and dust.
+//!
+//! Describe each particle ONCE, as it is born: an `Instance.t` for where it
+//! starts, its size, turn and tint, then `Particle.thrown` for how it leaves.
+//! What they share — gravity, drag, fading — is a `motion`. The engine works
+//! out where each is from the clock, so nothing is stepped and any clock
+//! (paused, in slow motion, rewound) draws the same picture.
+//!
+//! ```functor
+//! let chips = Particle.motion() |> Particle.gravity(9.8) |> Particle.bounce(0.3)
+//! let smoke = Particle.motion() |> Particle.drag(2.5) |> Particle.rise(0.1)
+//!   |> Particle.grow(8.0) |> Particle.fade(Color.rgb(0.0, 0.0, 0.0), 1.5)
+//! // In `update`, once per hit:
+//! let chip = (now, at, away) => Instance.at(at) |> Instance.scale(0.04)
+//!   |> Particle.thrown(away, 540deg, now, 6.0) |> Particle.landsAt(0.0)
+//! // In `draw`:
+//! Scene.cube() |> Scene.lit(grey) |> Scene.particles(model.clock, chips, model.chips)
+//! ```
+
+/// One particle, as it was born.
+type t = host
+
+/// What a list of particles has in common.
+type motion = host
+
+/// Throw `instance` at `velocity` (units a second), spinning at `spin` a
+/// second about its own X axis. It is there from `born`, on the clock given to
+/// `Scene.particles`, for `life` seconds.
+let thrown : (Vec3.t, Angle.t, float, float, Instance.t) => t
+
+/// Give the particle a floor at `height`: it bounces, slides to a stop and
+/// settles on a face, as a box of its size would, for the rest of its life (after 16
+/// bounces, whatever its `bounce`). Born further than 0.1 under it, it falls
+/// on. Needs a motion without `drag`.
+let landsAt : (float, t) => t
+
+/// No pull, no drag, no change: each particle flies straight on.
+let motion : () => motion
+
+/// Pull downward, units/s².
+let gravity : (float, motion) => motion
+
+/// How fast the throw dies away, per second: at 2.5, thrown at 5, it goes 2
+/// units in all. Gravity and `rise` are not slowed.
+let drag : (float, motion) => motion
+
+/// The speed, units a second, at which it drifts up once `drag` has stopped it.
+let rise : (float, motion) => motion
+
+/// Growth per second at first, as a fraction of its size at birth, slowing
+/// with `drag`: with 8 and a drag of 2 it ends 5 times as big.
+let grow : (float, motion) => motion
+
+/// The last part of its life over which it shrinks to nothing: 1 is all of
+/// it, 0.1 the last tenth.
+let shrink : (float, motion) => motion
+
+/// Seconds it takes to come up from black to its tint.
+let appear : (float, motion) => motion
+
+/// The tint it goes to by the end of its life: what is left of its own is the
+/// part of its life left, to the `power`. Black, on an additive material,
+/// fades it out.
+let fade : (Color.t, float, motion) => motion
+
+/// How much of its speed downward it keeps, upward, when it lands (0.3 unless
+/// told).
+let bounce : (float, motion) => motion
