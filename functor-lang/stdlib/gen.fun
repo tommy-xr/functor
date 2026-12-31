@@ -197,10 +197,9 @@ let branch = (source: t<'a>, pack: ('a) => 'b, unpack: ('b) => Option.t<'a>): t<
 let convert = (source: t<'a>, pack: ('a) => 'b, unpack: ('b) => 'a): t<'b> =>
   branch(source, pack, (value) => Option.Some(unpack(value)))
 
-/// Draw uniformly from alternatives. Try each alternative's edges, then shrink
-/// toward the first edge and through the matching branch. Use disjoint branches
-/// whose shrinkers return an empty list for values of other branches.
-let oneOf = (first: t<'a>, others: List<t<'a>>): t<'a> =>
+/// Draw uniformly from disjoint alternatives. Each shrinker must ignore
+/// values of the other alternatives.
+let alternatives = (first: t<'a>, others: List<t<'a>>): t<'a> =>
   let sources = List.cons(first, others) in
   let edges = List.concatMap((g) => match g with | Sampled(xs, _, _) => xs, sources) in
   Sampled(edges,
@@ -208,9 +207,39 @@ let oneOf = (first: t<'a>, others: List<t<'a>>): t<'a> =>
       let (i, next) = Random.range(0.0, List.length(sources), seed) in
       match List.nth(Math.floor(i), sources) |> Option.defaultValue(first) with
       | Sampled(_, draw, _) => draw(next),
-    (value) =>
-      // The first edge must stay terminal even when another branch accepts it.
+    (value) => List.concatMap((g) => match g with | Sampled(_, _, shrink) => shrink(value), sources))
+
+/// Draw from disjoint alternatives and shrink toward the first edge before
+/// simplifying the payload. The first edge itself is terminal.
+let oneOf = (first: t<'a>, others: List<t<'a>>): t<'a> =>
+  match alternatives(first, others) with
+  | Sampled(edges, draw, shrink) =>
+    Sampled(edges, draw, (value) =>
       let simple = List.take(1.0, edges) in
-      if List.any((x) => x == value, simple) then [] else
-      let smaller = List.concatMap((g) => match g with | Sampled(_, _, shrink) => shrink(value), sources) in
-      simple |> List.append(smaller))
+      if List.any((x) => x == value, simple) then [] else simple |> List.append(shrink(value)))
+
+/// Direct recursive variants, from base values at level 1 through level 10.
+/// Grow one deterministic path per level. Sample siblings independently, biasing
+/// wide constructors toward leaves so the expected tree stays small.
+let recursive = (width: float, base: t<'a>, grow: (t<'a>, t<'a>) => t<'a>): t<'a> =>
+  match base with
+  | Sampled(roots, leaf, _) =>
+    let step = (state, level) =>
+      let (previous, frontier) = state in
+      match previous with
+      | Sampled(edges, draw, shrink) =>
+        let sibling = (seed) =>
+          let (coin, next) = Random.step(seed) in
+          if coin * (width - 1.0) <= 1.0 then draw(next) else leaf(next) in
+        let branch = grow(Sampled(frontier, draw, shrink), Sampled(List.take(1.0, roots), sibling, shrink)) in
+        match branch with
+        | Sampled(added, _, _) =>
+          match oneOf(base, [branch]) with
+          | Sampled(_, sample, reduce) =>
+            // Exercise all payload edges once. Later levels extend one path
+            // so nested recursive payloads add edges instead of multiplying them.
+            let next = List.take(1.0, added) in
+            let more = if level == 0.0 then added else next in
+            (Sampled(edges |> List.append(more), sample, reduce), next) in
+    let (generator, _) = List.fold(step, (base, List.take(1.0, roots)), List.range(9.0)) in
+    generator

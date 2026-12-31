@@ -471,8 +471,8 @@ fn derived_variants_cover_constructors_and_shrink_payloads() {
 }
 
 #[test]
-fn recursive_variants_require_an_explicit_generator() {
-    let src = "type Tree = | Leaf | Fork(a: Tree, b: Tree)
+fn variants_without_a_base_case_require_an_explicit_generator() {
+    let src = "type Tree = | Fork(a: Tree, b: Tree)
                expect forall (x: Tree) => true";
     let err = load_sources_with_prelude(vec![(PathBuf::from("game.fun"), src.into())], &[]).err().unwrap();
     assert!(err.message.contains("x in source"), "{}", err.message);
@@ -486,4 +486,45 @@ fn overlapping_choices_cannot_shrink_away_from_the_first_edge() {
     for result in reports(src) {
         assert!(matches!(result.outcome, ExpectOutcome::Pass), "{:?}", result.outcome);
     }
+}
+
+#[test]
+fn recursive_trees_visit_each_level_and_stop_at_ten() {
+    let tree = "type Tree = | Fork(a: Tree, b: Tree) | Leaf
+        let depth = (t: Tree): float => match t with
+          | Leaf => 1.0
+          | Fork(a, b) => 1.0 + Math.max(depth(a), depth(b))";
+    let mut src = format!("{tree}\nexpect forall (t: Tree) => depth(t) <= 10.0\n");
+    for level in 1..=10 {
+        src.push_str(&format!("expect forall 1 (t: Tree) => depth(t) != {level}.0\n"));
+    }
+    let out = reports(&src);
+    assert!(matches!(out[0].outcome, ExpectOutcome::Pass), "{:?}", out[0].outcome);
+    for (level, result) in out[1..].iter().enumerate() {
+        assert!(matches!(result.outcome, ExpectOutcome::Fail(_)), "missed level {}: {:?}", level + 1, result.outcome);
+    }
+    assert_eq!(out[3].counterexample.as_deref(), Some("t = Fork(Fork(Leaf, Leaf), Leaf)"));
+}
+
+#[test]
+fn recursive_shrinking_does_not_grow_a_short_chain() {
+    let src = "type Chain<'a> = | End | Link(head: 'a, tail: Chain<'a>)
+               expect forall (xs: Chain<float>) => xs == End";
+    assert_eq!(case(src), "xs = Link(0, End)");
+}
+
+#[test]
+fn nested_recursive_generators_share_payload_sources() {
+    let src = "type Chain<'a> = | End | Link(head: 'a, tail: Chain<'a>)
+               expect forall 1 (x: Chain<Chain<Chain<Chain<float>>>>) => true";
+    let report = budgeted(src, 100_000);
+    assert!(matches!(report.outcome, ExpectOutcome::Pass), "{:?}", report.outcome);
+}
+
+#[test]
+fn recursive_children_count_against_the_whole_derivation_budget() {
+    let fields = (0..32).map(|n| format!("t{n}: Tree")).collect::<Vec<_>>().join(", ");
+    let src = format!("type Tree = | Leaf | A({fields}) | B({fields})\nexpect forall (t: Tree) => true");
+    let err = load_sources_with_prelude(vec![(PathBuf::from("game.fun"), src)], &[]).err().expect("over budget");
+    assert!(err.message.contains("x in source"), "{}", err.message);
 }

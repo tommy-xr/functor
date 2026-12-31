@@ -721,10 +721,15 @@ expect forall 20 (mm in Gen.float(0.0, 40.0)) => clamp(mm) >= 0.0  // 20 cases
   Lists draw up to 8 items, halving the bound per nested list down to 1.
   Options try `Option.None` first and shrink toward it.
   Records and variants derive from their fields, including generic types.
-  Variants try each constructor and shrink toward the first constructor,
+  Variants try each constructor and shrink toward the first base constructor,
   then simpler fields. Derivation allows 64 nodes, counting each type and
-  constructor, and up to 64 nodes per substituted field type. Use an explicit source for
-  recursive or larger types.
+  constructor, and up to 64 nodes per substituted field type.
+  Direct recursive variants like `type Tree = | Leaf | Fork(a: Tree, b: Tree)`
+  grow from a base constructor at level 1 through level 10. Each level extends
+  one branch for a deterministic edge, then sampling varies the branches.
+  This tests bounded examples. An inductive proof also needs the general step
+  from smaller subtrees to their parent. Use explicit generators for mutual or
+  nested recursion, changing type parameters, or larger types.
   Mix with `in` freely. Use `Gen.int(lo, hi)` for whole numbers.
 - Generators: `Gen.float(a, b)` and `Gen.int(a, b)` (whole floats; bounds in
   either order, and an `int` range must contain a whole number) and `Gen.bool`.
