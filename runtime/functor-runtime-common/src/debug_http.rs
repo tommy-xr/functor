@@ -23,6 +23,8 @@ use crate::{inspector, physics_summary, scene_summary, ui_controls};
 const MAX_HEADER_LINE_BYTES: u64 = 8 * 1024;
 const MAX_HEADER_LINES: usize = 64;
 const MAX_COMMAND_BYTES: usize = 64 * 1024;
+const MAX_UPLOAD_BODY_BYTES: usize =
+    debug_protocol::MAX_ASSET_BYTES + 2 * debug_protocol::MAX_ASSET_PATH_BYTES + 4;
 const CLIENT_TIMEOUT: Duration = Duration::from_secs(10);
 const RUNTIME_REPLY_TIMEOUT: Duration = Duration::from_secs(30);
 /// A capture is answered at the end of the next rendered frame; give up
@@ -48,13 +50,14 @@ pub fn spawn(
 }
 
 fn spawn_listener(listener: TcpListener) -> std::io::Result<mpsc::Receiver<DebugRequest>> {
+    let launch = std::env::var(debug_protocol::LAUNCH_ID_ENV).ok();
     let (tx, rx) = mpsc::channel::<DebugRequest>();
     std::thread::Builder::new()
         .name("functor-debug-http".to_string())
         .spawn(move || {
             for stream in listener.incoming() {
                 let Ok(stream) = stream else { continue };
-                if handle(stream, &tx).is_none() {
+                if handle_launch(stream, &tx, launch.as_deref()).is_none() {
                     break;
                 }
             }
@@ -141,7 +144,12 @@ fn ask<Q, T>(
 }
 
 /// `None` means the frame-loop receiver is gone and the accept loop should end.
-fn handle(mut stream: TcpStream, tx: &mpsc::Sender<DebugRequest>) -> Option<()> {
+#[cfg(test)]
+fn handle(stream: TcpStream, tx: &mpsc::Sender<DebugRequest>) -> Option<()> {
+    handle_launch(stream, tx, None)
+}
+
+fn handle_launch(mut stream: TcpStream, tx: &mpsc::Sender<DebugRequest>, launch: Option<&str>) -> Option<()> {
     let _ = stream.set_read_timeout(Some(CLIENT_TIMEOUT));
     let _ = stream.set_write_timeout(Some(CLIENT_TIMEOUT));
     let mut reader = match stream.try_clone() {
@@ -199,6 +207,34 @@ fn handle(mut stream: TcpStream, tx: &mpsc::Sender<DebugRequest>) -> Option<()> 
     }
     let cors_origin = origin.as_deref();
 
+    // A stale launcher must fail before dispatch. Older servers also
+    // reject these paths as unknown if the port has been reused.
+    let path = if let Some(rest) = path.strip_prefix(debug_protocol::LAUNCH_PATH_PREFIX) {
+        let (id, route) = rest.split_at(rest.find('/').unwrap_or(rest.len()));
+        if id.is_empty() || Some(id) != launch {
+            // Unread uploads can reset the connection and hide the rejection.
+            // Keep the serial listener available even for a stalled sender.
+            if method == "POST" {
+                let deadline = Instant::now() + Duration::from_secs(1);
+                let mut left = content_length.unwrap_or(0).min(MAX_UPLOAD_BODY_BYTES);
+                let _ = stream.set_read_timeout(Some(Duration::from_millis(100)));
+                while left > 0 && Instant::now() < deadline {
+                    let n = match reader.fill_buf() {
+                        Ok([]) | Err(_) => break,
+                        Ok(bytes) => bytes.len().min(left),
+                    };
+                    reader.consume(n);
+                    left -= n;
+                }
+            }
+            respond_text(&mut stream, cors_origin, 409, "Conflict", "different runtime launch");
+            return Some(());
+        }
+        route
+    } else {
+        path
+    };
+
     match (method, path) {
         ("OPTIONS", path) if is_protocol_path(path) => respond_bytes(
             &mut stream,
@@ -214,7 +250,7 @@ fn handle(mut stream: TcpStream, tx: &mpsc::Sender<DebugRequest>) -> Option<()> 
             200,
             "OK",
             "application/json",
-            debug_protocol::discovery_json().as_bytes(),
+            debug_protocol::launch_discovery(launch).as_bytes(),
         ),
         ("POST", "/capture") => {
             // Capture takes no body, but one sent must still be read: closing
@@ -972,7 +1008,7 @@ fn handle(mut stream: TcpStream, tx: &mpsc::Sender<DebugRequest>) -> Option<()> 
             let body = match read_body(
                 &mut reader,
                 content_length,
-                debug_protocol::MAX_ASSET_BYTES + 2 * debug_protocol::MAX_ASSET_PATH_BYTES + 4,
+                MAX_UPLOAD_BODY_BYTES,
             ) {
                 Ok(body) => body,
                 Err(BodyError::MissingLength | BodyError::TooLarge) => {
@@ -1726,6 +1762,33 @@ mod tests {
             stream.read_to_string(&mut response).unwrap();
             response
         })
+    }
+
+    #[test]
+    fn scoped_routes_check_the_launch_before_dispatch() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let (tx, rx) = mpsc::channel();
+        let send = |launch, request: &str| {
+            let client = connect(&listener, format!("{request} HTTP/1.1\r\nContent-Length: 0\r\n\r\n"));
+            handle_launch(listener.accept().unwrap().0, &tx, launch).unwrap();
+            client.join().unwrap()
+        };
+        for route in ["GET /", "GET /launch/one/"] {
+            let response = send(Some("one"), route);
+            let (_, body) = response.split_once("\r\n\r\n").unwrap();
+            assert_eq!(serde_json::from_str::<serde_json::Value>(body).unwrap()["launch_id"], "one");
+        }
+        for launch in [Some("two"), None] {
+            let response = send(launch, "POST /launch/one/reset");
+            assert!(response.starts_with("HTTP/1.1 409"), "{response}");
+        }
+        let body = "a".repeat(128 * 1024);
+        let upload = connect(&listener, format!(
+            "POST /launch/one/reload-asset HTTP/1.1\r\nContent-Length: {}\r\n\r\n{body}", body.len()
+        ));
+        handle_launch(listener.accept().unwrap().0, &tx, Some("two")).unwrap();
+        assert!(upload.join().unwrap().starts_with("HTTP/1.1 409"));
+        assert!(rx.try_recv().is_err());
     }
 
     #[test]

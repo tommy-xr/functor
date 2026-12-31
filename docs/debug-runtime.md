@@ -126,6 +126,21 @@ timeline, a fusing room or head tracking keeps the usual 60 Hz.
 
 `GET /` returns this list as JSON (discoverability).
 
+### Launch identity (protocol v74)
+
+A launcher can set `FUNCTOR_DEBUG_LAUNCH_ID` to a fresh UUID for each child.
+Verify that `GET /` at the reported address returns that `launch_id` before
+sending commands. Use the address directly and refuse redirects.
+
+Prefix every subsequent path with `/launch/<id>`, as in
+`GET /launch/<id>/state`. A v74 runtime with a different or missing ID rejects
+the request before dispatch with 409. Older runtimes reject the unknown path.
+An unfinished upload can lose the response when the server stops draining it.
+Stop the stale session and launch again. The ID is public. Clients attaching by
+address can still use unscoped paths.
+
+### Routes
+
 | Method & path | Purpose |
 | --- | --- |
 | `POST /capture` | PNG (`image/png`) of the next rendered frame, or with `?frame=N` of game frame N or later — see [below](#post-captureframen--the-picture-of-a-stepped-frame-protocol-v70). The `X-Functor-Frame` response header names the game frame shown (protocol v70). While the game is failing (`/state.errors.failing`) the picture may be stale under its error card, and the `X-Functor-Step-Error` response header says why |
