@@ -238,7 +238,9 @@ pub fn gains(listener: &Listener, gain: f32, position: Option<[f32; 3]>) -> [f32
             equal_power(heard.pan, gain * heard.gain)
         }
     };
-    [left, right].map(|gain| if gain.is_finite() { gain } else { 0.0 })
+    // Leave room to sum all 128 voices and ramp between opposite gains.
+    let bound = f32::MAX / 256.0;
+    [left, right].map(|gain| if gain.is_finite() { gain.clamp(-bound, bound) } else { 0.0 })
 }
 
 /// A sound's bytes: uploaded (remote-dev) bytes, else the file the way models

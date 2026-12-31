@@ -1609,11 +1609,15 @@ desktop runtime's --headless/--debug-port path"
             let result = device_files.accept(reply).map(|(status, locator)| {
                 // Wake the original entry-relative request even on a missing
                 // reply. Uploaded assets also have a project-root locator.
-                audio.player.evict_asset(&path);
+                // A candidate project's files must not stop running loops.
+                // A successful switch evicts all of them together.
+                if !debug.audio_session_changed {
+                    audio.player.evict_asset(&path);
+                }
                 if let Some(locator) = locator {
                     asset_cache.evict(&locator);
                     scene_context.evict_asset(&locator);
-                    if locator != path {
+                    if !debug.audio_session_changed && locator != path {
                         audio.player.evict_asset(&locator);
                     }
                 }

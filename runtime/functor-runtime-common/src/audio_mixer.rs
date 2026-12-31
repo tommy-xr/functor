@@ -1177,6 +1177,11 @@ mod tests {
         assert!(flat < RATE as usize / 20, "{flat} samples at the ceiling");
         render(&mut mixer, RATE as usize);
         assert!(mixer.limit > 0.99, "it lets go: {}", mixer.limit);
+        let mut loud = AudioCommand::play_one_shot("a.wav".into());
+        let AudioCommand::PlayOneShot { gain, .. } = &mut loud;
+        *gain = f32::MAX;
+        one_shots(&mut player, vec![loud; 2]);
+        assert!(render(&mut mixer, 256).iter().flatten().all(|s| s.is_finite()));
     }
 
     #[test]
