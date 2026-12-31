@@ -232,13 +232,16 @@ fn visit(expr: &Expr, targets: &Targets, consider: &mut impl FnMut(Span, Span)) 
     }
 }
 
-/// A constructor name in a pattern references its [`VariantDecl`]. The
-/// clickable region is the name part only — sub-patterns are binders, not
-/// references (and today they cannot nest further constructors).
+/// Each constructor name refers to its own variant declaration.
 fn pattern_refs(pattern: &Pattern, targets: &Targets, consider: &mut impl FnMut(Span, Span)) {
     if let PatternKind::Ctor { name, .. } = &pattern.kind {
         let region = name_region(pattern.span, name);
         offer(region, targets.ctors.get(name), consider);
+    }
+    if let PatternKind::Ctor { args, .. } | PatternKind::Tuple(args) = &pattern.kind {
+        for arg in args {
+            pattern_refs(arg, targets, consider);
+        }
     }
 }
 
@@ -385,6 +388,13 @@ mod tests {
         let src =
             format!("{SHAPE}let f = (s: Shape): float => match s with | Circle(r) => r | _ => 0.0");
         assert_eq!(def_at(&src, "Circle(r)"), Some("Circle(r: float)"));
+    }
+
+    #[test]
+    fn nested_ctor_and_its_binder_resolve() {
+        let src = format!("{SHAPE}type Box = | Wrapped(s: Shape)\nlet f = (v) => match v with | (Wrapped(Circle(r)), _) => r | _ => 0.0");
+        assert_eq!(def_at(&src, "Circle(r)"), Some("Circle(r: float)"));
+        assert_eq!(def_at(&src, "r | _"), Some("r"));
     }
 
     #[test]

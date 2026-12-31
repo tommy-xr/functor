@@ -411,9 +411,7 @@ pub struct Pattern {
     pub span: Span,
 }
 
-/// The deliberately-minimal B5 pattern language: constructor patterns whose
-/// sub-patterns are variable bindings or `_` (no deeper nesting), bare
-/// variables, `_`, and literal (equality) patterns.
+/// Tuple and constructor fields accept names, wildcards, literals and constructors.
 #[derive(Debug)]
 pub enum PatternKind {
     /// `_` — matches anything, binds nothing.
@@ -426,8 +424,7 @@ pub enum PatternKind {
         name: String,
         args: Vec<Pattern>,
     },
-    /// `(x, _)` — element sub-patterns are variable bindings or `_` only
-    /// (like ctor patterns); arity must match the matched tuple exactly.
+    /// `(x, _)` — arity must match the tuple exactly.
     Tuple(Vec<Pattern>),
     /// `[]` (empty), `[a, b]` (exact length), `[head, ..rest]` (at least
     /// `items.len()`, `rest` binds the remainder as a list). Element and

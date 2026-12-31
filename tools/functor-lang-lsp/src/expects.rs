@@ -215,15 +215,10 @@ mod tests {
     }
 
     fn rows_for(src: &str, budget: u64) -> Vec<Row> {
-        let dir = std::env::temp_dir().join(format!("functor-lsp-expects-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("game.fun");
-        std::fs::write(&path, src).unwrap();
-        let (rows, _uris) =
-            evaluate_rows(None, Some((path, src.to_string())), Default::default(), budget, uri)
-                .expect("loadable source");
-        let _ = std::fs::remove_dir_all(&dir);
+        // Single-file evaluation reads the buffer, so parallel tests need no shared files.
+        let single = ("game.fun".into(), src.to_string());
+        let (rows, _) = evaluate_rows(None, Some(single), Default::default(), budget, uri)
+            .expect("loadable source");
         rows
     }
 
