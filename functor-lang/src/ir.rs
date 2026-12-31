@@ -375,12 +375,12 @@ pub enum PatternKind {
         name: String,
         args: Vec<Pattern>,
     },
-    /// `(x, _)` — sub-patterns are bindings or `_`; arity must match.
+    /// `(x, _)` — arity must match.
     Tuple(Vec<Pattern>),
     /// `[]` (empty), `[a, b]` (exact length), `[head, ..rest]` (at least
     /// `items.len()`, `rest` binds the remainder as a list). Element and
-    /// tail sub-patterns are variable bindings or `_` only (like tuple/ctor
-    /// patterns). `tail: None` means an exact-length match.
+    /// tail sub-patterns are variable bindings or `_` only.
+    /// `tail: None` means an exact-length match.
     List {
         items: Vec<Pattern>,
         tail: Option<Box<Pattern>>,

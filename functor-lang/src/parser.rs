@@ -23,7 +23,7 @@
 //! pattern   := "_" | lowerIdent | upperIdent ("(" subpat,+ ")")?
 //!            | tuplePat | "true" | "false" | "-"? number | string
 //! tuplePat  := "(" subpat ("," subpat)+ ","? ")"
-//! subpat    := "_" | lowerIdent
+//! subpat    := "_" | lowerIdent | literal | upperIdent ("(" subpat,+ ")")?
 //! pipeline  := cmp ("|>" cmp)*
 //! cmp       := add (("<" | ">" | "<=" | ">=" | "==" | "!=") add)*
 //!                                                   (left-assoc)
@@ -1351,7 +1351,7 @@ and an `else` branch)",
         })
     }
 
-    /// `(x, _)` / `(a, b, c)` — sub-patterns are variable bindings or `_`
+    /// `(x, _)` / `(a, b, c)` — names, wildcards, literals or constructors
     /// only (like ctor patterns); at least two elements.
     fn tuple_pattern(&mut self) -> Result<Pattern, ParseError> {
         let open = self.expect(TokenKind::LParen, "`(`")?;
@@ -1381,8 +1381,7 @@ and an `else` branch)",
         })
     }
 
-    /// `Circle(r, _)` / `Point` — sub-patterns are variable bindings or `_`
-    /// only (the deliberately-minimal B5 pattern language; no nesting).
+    /// `Circle(r, _)` / `Point`.
     fn ctor_pattern(&mut self) -> Result<Pattern, ParseError> {
         let (mut name, mut name_span) = self.expect_ident("a constructor name")?;
         // Module-qualified: `Utils.Circle(r)`, or `Game.Server.Spawn(id)` for
@@ -1418,61 +1417,23 @@ and an `else` branch)",
         })
     }
 
-    /// A sub-pattern of a tuple or constructor pattern: a variable binding,
-    /// `_`, or a LITERAL (number — negative included — string, or bool). These
-    /// stay non-nesting: a nested constructor/tuple/list sub-pattern is still
-    /// refused, so `(Circle(r), _)` does not parse — only the leaves may be
-    /// literals (`("Enter", true)`).
+    /// Constructors can nest inside tuples and constructors. Keep lists
+    /// and tuple products at the top level.
     fn sub_pattern(&mut self) -> Result<Pattern, ParseError> {
-        // A leading `-` folds into a negative number literal (as in the
-        // top-level `pattern`).
-        if self.peek_kind() == &TokenKind::Minus {
-            if let TokenKind::Number(n) = self.nth_kind(1) {
-                let n = *n;
-                let minus = self.bump();
-                let number = self.bump();
-                return Ok(Pattern {
-                    kind: PatternKind::Number(-n),
-                    span: minus.span.to(number.span),
-                });
-            }
+        if matches!(self.peek_kind(), TokenKind::LParen | TokenKind::LBracket) {
+            return self.error("a binding name, `_`, a literal, or a constructor");
         }
-        let span = self.peek().span;
-        let kind = match self.peek_kind() {
-            TokenKind::Number(n) => {
-                let n = *n;
-                self.bump();
-                PatternKind::Number(n)
-            }
-            TokenKind::Str(s) => {
-                let s = s.clone();
-                self.bump();
-                PatternKind::String(s)
-            }
-            TokenKind::True => {
-                self.bump();
-                PatternKind::Bool(true)
-            }
-            TokenKind::False => {
-                self.bump();
-                PatternKind::Bool(false)
-            }
-            TokenKind::Ident(name) if name == "_" => {
-                self.bump();
-                PatternKind::Wildcard
-            }
-            TokenKind::Ident(name) if !starts_uppercase(name) => {
-                let name = name.clone();
-                self.bump();
-                PatternKind::Var(name)
-            }
-            _ => {
-                return self.error(
-                    "a binding name, `_`, or a literal (constructor/tuple patterns do not nest)",
-                )
-            }
-        };
-        Ok(Pattern { kind, span })
+        if self.depth >= MAX_DEPTH {
+            return Err(ParseError {
+                code: Code::ParseDepth,
+                message: "pattern nested too deeply".to_string(),
+                span: self.peek().span,
+            });
+        }
+        self.depth += 1;
+        let pattern = self.pattern();
+        self.depth -= 1;
+        pattern
     }
 
     /// A list element / tail sub-pattern: a variable binding or `_` only.
