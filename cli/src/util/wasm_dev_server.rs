@@ -157,16 +157,22 @@ pub(super) fn project_route(
     root: PathBuf,
     files: HashMap<String, PathBuf>,
 ) -> impl Filter<Extract = (impl warp::Reply,), Error = warp::Rejection> + Clone {
-    // A local shared module must not also be served by the ordinary asset route.
-    // Fold case for the default macOS and Windows filesystems.
+    // Check both the requested path (even after replacement) and its
+    // target (file and directory aliases). Fold case for macOS and Windows.
     let paths: std::collections::HashSet<_> = files.values()
         .map(|path| path.to_string_lossy().to_lowercase()).collect();
+    let paths = std::sync::Arc::new(paths);
     let assets = warp::fs::dir(root).and_then(move |file: warp::filters::fs::File| {
-        std::future::ready(if !paths.is_empty() && paths.contains(&file.path().to_string_lossy().to_lowercase()) {
-            Err(warp::reject::not_found())
-        } else {
+        let paths = paths.clone();
+        async move {
+            if !paths.is_empty() {
+                let target = tokio::fs::canonicalize(file.path()).await.map_err(|_| warp::reject::not_found())?;
+                if [file.path(), &target].iter().any(|p| paths.contains(&p.to_string_lossy().to_lowercase())) {
+                    return Err(warp::reject::not_found());
+                }
+            }
             Ok(file)
-        })
+        }
     });
     let files = std::sync::Arc::new(files);
     warp::get().and(warp::path::full()).and_then(move |p: warp::path::FullPath| {

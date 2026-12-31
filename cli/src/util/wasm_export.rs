@@ -153,6 +153,7 @@ name {RESERVED_ROOT:?} at the project root): {} — rename or move them",
     std::fs::write(pkg.join("functor_runtime_web_bg.wasm"), WASM_FILE)?;
 
     Ok(WasmExport {
+        missing_assets: missing_asset_references(&out, &files.urls),
         out_dir: out,
         file_count: stats.files,
         project_bytes: stats.bytes,
@@ -161,7 +162,6 @@ name {RESERVED_ROOT:?} at the project root): {} — rename or move them",
             + SCRUBBER_JS.len()
             + PAGE_GLUE_JS.len()
             + TIMELINE_MODEL_JS.len()) as u64,
-        missing_assets: missing_asset_references(root, entry),
         shadowed,
         skipped_symlinks: stats.skipped_symlinks,
     })
@@ -242,13 +242,10 @@ fn copy_project(
 /// scan — hence warn-only, never a gate — but it catches the common case:
 /// gitignored models that were never fetched, producing a bundle that
 /// silently renders fallbacks.
-fn missing_asset_references(root: &Path, entry: &str) -> Vec<String> {
-    let Ok(files) = functor_lang::project::project_files_in(&root.join(entry), Some(root)) else {
-        return Vec::new();
-    };
+fn missing_asset_references(root: &Path, files: &[String]) -> Vec<String> {
     let mut missing = BTreeSet::new();
     for path in files {
-        let Ok(src) = std::fs::read_to_string(&path) else {
+        let Ok(src) = std::fs::read_to_string(root.join(path)) else {
             continue;
         };
         // A lex failure just skips the file: the build's typecheck gate
@@ -360,6 +357,13 @@ mod tests {
         assert_eq!(warp::test::request().path("/my%20shared/common.fun").reply(&route).await.status(), 404);
         assert_eq!(warp::test::request().path("/__functor_shared/common.fun").reply(&route).await.status(), 200);
         assert_eq!(warp::test::request().path("/MY%20SHARED/Common.fun").reply(&route).await.status(), 404);
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink("my shared", dir.path().join("alias")).unwrap();
+            assert_eq!(warp::test::request().path("/alias/common.fun").reply(&route).await.status(), 404);
+            std::os::unix::fs::symlink("my shared/common.fun", dir.path().join("alias.txt")).unwrap();
+            assert_eq!(warp::test::request().path("/alias.txt").reply(&route).await.status(), 404);
+        }
         let wd = dir.path().to_str().unwrap();
         let export = export_functor_lang_wasm(wd, "game.fun", false, "visible", "", "", &[]).unwrap();
         assert!(!export.out_dir.join("my shared/common.fun").exists());
@@ -553,7 +557,7 @@ let g = "pkg/tex.png"
 "#,
         );
 
-        let missing = missing_asset_references(dir.path(), "game.fun");
+        let missing = missing_asset_references(dir.path(), &["game.fun".to_owned()]);
         assert_eq!(
             missing,
             vec![
