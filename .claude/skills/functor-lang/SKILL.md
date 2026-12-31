@@ -994,6 +994,8 @@ let ordered = 4px < 16px            // …and >, <=, >=, ==, != (all derived)
   `==` on an angle or duration is **float equality** on the underlying
   radians/seconds, so an accumulated value may miss an exact literal by a
   rounding step — extract and compare within a tolerance where that matters.
+- `Angle.sin`, `Angle.cos` and `Angle.tan` take angles directly and return floats.
+  `Angle.abs` keeps the magnitude and `Angle.wrap` returns a heading in [0, 360) degrees.
 - **Extract at the math boundary**: `Angle.toRadians` / `Angle.toDegrees` and
   `Time.toSeconds` turn a brand back into a `float` — keep the brand in the
   model and in signatures, and unwrap only where plain-float math needs it:
