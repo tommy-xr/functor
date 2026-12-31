@@ -766,7 +766,8 @@ fn launch_scoped(url: &str) -> bool {
     // MCP generates UUIDs on loopback. A gateway may mount a game at /launch/counter.
     reqwest::Url::parse(url).is_ok_and(|u| {
         u.host_str().is_some_and(|host| {
-            host.trim_matches(['[', ']']).parse::<std::net::IpAddr>().is_ok_and(|ip| ip.is_loopback())
+            host.trim_end_matches('.').eq_ignore_ascii_case("localhost")
+                || host.trim_matches(['[', ']']).parse::<std::net::IpAddr>().is_ok_and(|ip| ip.is_loopback())
         })
             && u.path().strip_prefix(LAUNCH_PATH_PREFIX)
                 .is_some_and(|id| uuid::Uuid::try_parse(id).is_ok())
@@ -9053,11 +9054,35 @@ mod tests {
 
     const FIRST: &str = "9879701b-b354-4313-9b45-041f92053601";
 
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_rebound_debug_listener_never_dispatches_a_stale_mcp_reset() {
+        let server = FunctorMcp::new();
+        let original = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = original.local_addr().unwrap();
+        let url = format!("http://{address}");
+        let id = server.sessions.lock().unwrap().insert(
+            url.clone(), Some((sleeping_child("60"), FIRST.into())), None, None,
+        );
+        let target = server.target(&id).await.unwrap();
+        server.sessions.lock().unwrap().remove_url(&url);
+        drop(original);
+
+        // A real debug server without this launch ID now owns the same port.
+        let (_, requests) = functor_runtime_common::debug_http::spawn(address).unwrap();
+        let error = server.post(&target.url, "/reset", String::new()).await.unwrap_err();
+        assert!(error.contains("409"), "{error}");
+        assert!(matches!(requests.try_recv(), Err(std::sync::mpsc::TryRecvError::Empty)));
+    }
+
     #[test]
     fn only_a_local_launch_uuid_is_reserved() {
-        assert!(super::launch_scoped(&format!("http://127.0.0.1:1234/launch/{FIRST}")));
-        assert!(!super::launch_scoped("https://example.org/gateway/launch/first"));
-        assert!(!super::launch_scoped("https://example.org/?next=/launch/first"));
+        for host in ["127.0.0.1", "[::1]", "localhost", "localhost."] {
+            let base = format!("http://{host}:1234");
+            assert!(super::launch_scoped(&format!("{base}/launch/{FIRST}")));
+            assert!(!super::launch_scoped(&format!("{base}/gateway/launch/{FIRST}")));
+            assert!(!super::launch_scoped(&format!("{base}/?next=/launch/{FIRST}")));
+        }
     }
 
     #[tokio::test]
