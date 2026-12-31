@@ -1165,7 +1165,7 @@ of truth for names, argument order, and per-function behavior:
 | `Math` | numeric functions and `Math.pi`; `Math.mod` / `Math.pow` stand in for `%` / `^` |
 | `Bits` | unsigned 32-bit bit ops on whole floats (`and`, `shr`, `popcount`, `extract`, …) for binary formats |
 | `Random` | pure seeded PRNG threaded through the model — no hidden global generator |
-| `Debug` | `Debug.log` — the one impure observability hatch, returns its value unchanged |
+| `Debug` | `Debug.log` prints a value. `Debug.view(x)` offers the final failing case to test runners that collect views. Both return the value unchanged. |
 | `Option` | `Option.Some` / `Option.None`, plus helpers — what every partial accessor answers with |
 | `Result` | `Result.Ok` / `Result.Error`, plus helpers |
 | `Key` / `Mouse` | the variant sets the `input` / `mouseButton` hooks receive (`Key.W`, `Key.Num0`, `Mouse.Left`) |

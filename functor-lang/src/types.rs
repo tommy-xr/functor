@@ -813,6 +813,7 @@ pub fn builtin_signature(b: Builtin) -> Type {
         // Subject-LAST. Debug.log : (String, 'a) => 'a — label first, subject
         // last; logs `label: subject` and returns the subject unchanged (Var(0)
         // is generic, so it's transparent in a pipe).
+        Builtin::DebugView => func(vec![Var(0)], Var(0)),
         Builtin::DebugLog => func(vec![String, Var(0)], Var(0)),
         // Bits.* — u32 values as floats; shift/test/extract are subject-LAST.
         Builtin::BitsComplement | Builtin::BitsPopcount => func(vec![Float], Float),
