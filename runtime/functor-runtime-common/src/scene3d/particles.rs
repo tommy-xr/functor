@@ -135,7 +135,10 @@ impl Particle {
             Some(floor) if self.start.position[1] >= floor - UNDER => {
                 let mut track = self.0 .1.borrow_mut();
                 let track = match &mut *track {
-                    Some(track) if track.motion == *motion => track,
+                    Some(track) if track.motion.gravity == motion.gravity
+                        && track.motion.grow == motion.grow
+                        && track.motion.shrink == motion.shrink
+                        && track.motion.bounce == motion.bounce => track,
                     slot => slot.insert(self.track(floor, motion)),
                 };
                 self.along(track, age, floor)
@@ -286,11 +289,13 @@ impl Particle {
                 turned,
                 spin: leg.spin * RUB,
             };
-            next.position.y =
-                floor + self.size(from, from, motion) * self.half_height(self.turn(turned));
+            let half = self.half_height(self.turn(turned));
+            next.position.y = floor + self.size(from, from, motion) * half;
             next.velocity.y = motion.bounce * (motion.gravity * time - leg.velocity.y);
             legs.push(std::mem::replace(&mut leg, next));
-            if leg.velocity.y < SETTLES {
+            // A growing box may never lift clear after a rebound.
+            let growth = motion.grow * half;
+            if leg.velocity.y - growth < SETTLES {
                 break;
             }
         }
@@ -322,9 +327,12 @@ impl Particle {
             let half = self.half_height(self.turn(leg.turned + leg.spin * time));
             leg.fallen(time, motion.gravity).y - floor - self.size(age, age, motion) * half
         };
-        // Growth can catch the floor while the centre rises. A bounce
-        // already starts in contact, so skip that contact until the apex.
-        let start = if motion.grow > 0.0 && leg.from == 0.0 && clear(0.0) > 0.0 {
+        // During a throw, clamp corners until the apex. Without gravity
+        // there is no apex, but a turning or growing box can still land.
+        let start = if motion.gravity == 0.0 && leg.from == 0.0
+            && (motion.grow > 0.0 || leg.spin != 0.0)
+            && clear(0.0) > 0.0
+        {
             0.0
         } else {
             let near = if motion.grow > 0.0 { f32::INFINITY } else { self.reach() };
@@ -342,7 +350,8 @@ impl Particle {
             .min(0.1 / leg.spin.abs().max(0.001));
         // Bound work for extreme spin, where adding one step can even
         // round back to the same time. Contact is certain by centre crossing.
-        let end = leg.falls_to(floor, motion.gravity).unwrap_or(end).min(end);
+        let crossing = leg.falls_to(floor, motion.gravity).filter(|&t| t < end);
+        let end = crossing.unwrap_or(end);
         if end <= start {
             return None;
         }
@@ -377,7 +386,8 @@ impl Particle {
             }
             before = after;
         }
-        None
+        // A zero-thickness face can round just above the floor at impact.
+        crossing
     }
 }
 
@@ -501,6 +511,10 @@ mod tests {
             gravity: 3.0,
             ..m.clone()
         };
+        for i in (0..60).rev() {
+            let clock = 10.0 + i as f64 / 10.0;
+            assert_eq!(kept.at(clock, &m), Particle::from(chip()).at(clock, &m));
+        }
         for i in (0..60).rev() {
             let clock = 10.0 + i as f64 / 10.0;
             assert_eq!(kept.at(clock, &m), Particle::from(chip()).at(clock, &m));
@@ -665,8 +679,12 @@ mod tests {
     }
 
     #[test]
-    fn a_rising_growing_box_and_a_level_fast_spinner_both_settle() {
-        for (up, spin, grow) in [(0.1, 0.0, 1.0), (0.0, 256.0 * std::f32::consts::PI, 0.0)] {
+    fn growing_and_turning_boxes_settle_without_gravity() {
+        for (up, spin, grow) in [
+            (0.1, 0.0, 1.0),
+            (0.1, std::f32::consts::PI, 0.0),
+            (0.0, 256.0 * std::f32::consts::PI, 0.0),
+        ] {
             let p = Particle::from(ParticleBirth {
                 start: InstanceData::at([0.0, 0.6, 0.0]),
                 velocity: [1.0, up, 0.0],
@@ -679,6 +697,60 @@ mod tests {
             assert_eq!(x(1.0), x(2.0));
             assert!(x(1.0) < 0.4);
         }
+    }
+
+    #[test]
+    fn a_turning_corner_cannot_cancel_a_throw() {
+        let p = Particle::from(ParticleBirth {
+            start: InstanceData::at([0.0, 0.1, 0.0]).scaled_xyz(0.1, 0.1, 1.0),
+            velocity: [1.0, 5.0, 0.0],
+            spin: 40.0,
+            ..chip()
+        });
+        for grow in [0.0, 0.001] {
+            let motion = ParticleMotion { grow, ..thrown() };
+            assert!(height(&p, 0.5, &motion) > 1.3);
+        }
+    }
+
+    #[test]
+    fn growth_can_outpace_a_rebound() {
+        let p = Particle::from(ParticleBirth {
+            start: InstanceData::at([0.0, 1.5, 0.0]),
+            velocity: [1.0, -1.0, 0.0],
+            spin: 0.0,
+            ..chip()
+        });
+        let motion = ParticleMotion { grow: 1.0, ..Default::default() };
+        let x = |age| p.at(10.0 + age, &motion).unwrap().position[0];
+        assert_eq!(x(2.0), x(3.0));
+    }
+
+    #[test]
+    fn a_flat_flake_stops_even_if_the_crossing_rounds_up() {
+        for i in 1..100 {
+            let p = Particle::from(ParticleBirth {
+                start: InstanceData::at([0.0, i as f32 / 10.0, 0.0]).scaled_xyz(0.1, 0.0, 0.1),
+                velocity: [1.0, 0.0, 0.0],
+                spin: 0.0,
+                ..chip()
+            });
+            let x = |age| p.at(10.0 + age, &thrown()).unwrap().position[0];
+            assert_eq!(x(4.0), x(5.0));
+        }
+    }
+
+    #[test]
+    fn colour_changes_reuse_the_floor_track() {
+        let p = Particle::from(chip());
+        p.at(11.0, &thrown()).unwrap();
+        let tinted = ParticleMotion {
+            fade: Some(([0.1; 3], 2.0)),
+            appear: 0.1,
+            ..thrown()
+        };
+        p.at(11.0, &tinted).unwrap();
+        assert_eq!(p.0 .1.borrow().as_ref().unwrap().motion, thrown());
     }
 
     #[test]
