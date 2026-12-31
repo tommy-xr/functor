@@ -28,6 +28,19 @@ let toRadians : (t) => float
 /// tolerance, never with exact `==`.
 let toDegrees : (t) => float
 
+/// Magnitude without wrapping. `Angle.abs(-450deg)` gives `450deg`.
+let abs : (t) => t
+/// Wrap to one turn in [0, 360) degrees, using stored f32 radians.
+/// `Angle.wrap(-90deg)` is approximately `270deg`. Rounding near a full
+/// turn can give a value just below 360 degrees instead of zero.
+let wrap : (t) => t
+/// Sine of an angle, equivalent to `Math.sin(Angle.toRadians(a))`.
+let sin : (t) => float
+/// Cosine of an angle.
+let cos : (t) => float
+/// Tangent of an angle.
+let tan : (t) => float
+
 /// Add two angles. This is what `90deg + 45deg` calls.
 let add : (t, t) => t
 /// Subtract one angle from another. This is what `90deg - 45deg` calls.
