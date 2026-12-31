@@ -1011,7 +1011,10 @@ impl DebugLoopState {
                 }
             }
             Err(message) => {
-                if std::mem::take(&mut self.audio_session_changed) {
+                // Keep the failed load's file queue available to run vr. A
+                // compile error with no file requests can roll back immediately.
+                if self.audio_session_changed && !files.has_pending_requests() {
+                    self.audio_session_changed = false;
                     files.begin(self.running_session.clone());
                     audio.player.retry_reads();
                 }
@@ -2901,7 +2904,7 @@ images cannot be posed"
         let lod_camera = frame.camera.at_head(tracking_reference, tracked_center);
         // Heard from the head, as it is seen.
         // A loading snapshot may still carry the previous game's loops.
-        if debug.pending_load.is_none() && session_focused {
+        if debug.pending_load.is_none() && !debug.audio_session_changed && session_focused {
             audio.player.frame(
                 Listener::from_camera(&lod_camera),
                 one_shots,

@@ -355,7 +355,8 @@ pub struct Player {
     released_before: u64,
     /// The decode thread's inbox (path and ticket) and its results. It ends
     /// with the inbox.
-    decodes: mpsc::Sender<(String, u64)>,
+    session: Arc<()>,
+    decodes: mpsc::SyncSender<DecodeRequest>,
     decoded: mpsc::Receiver<Decoded>,
     /// One-shots waiting for their sound to decode: per sound, every
     /// `playThen` and the newest of the others.
@@ -377,28 +378,28 @@ enum DecodeResult {
     Invalid(String),
 }
 
+type DecodeRequest = (String, u64, std::sync::Weak<()>);
+
 /// Starts the decode thread. If it can't start, asking it fails.
-fn decoder(cache: Arc<AssetCache>, limit: usize) -> (mpsc::Sender<(String, u64)>, mpsc::Receiver<Decoded>) {
-    let (asks, asked) = mpsc::channel::<(String, u64)>();
-    let (done, decoded) = mpsc::channel();
+fn decoder(cache: Arc<AssetCache>, limit: usize) -> (mpsc::SyncSender<DecodeRequest>, mpsc::Receiver<Decoded>) {
+    let (asks, asked) = mpsc::sync_channel::<DecodeRequest>(MAX_VOICES);
+    let (done, decoded) = mpsc::sync_channel(MAX_VOICES);
     let spawned = std::thread::Builder::new().name("functor-sound".to_string()).spawn(move || {
         crate::jobs::lower_priority();
         // Count a shared sound once, even after eviction while it still plays.
         let mut live = Vec::<std::sync::Weak<Sound>>::new();
-        for (name, ticket) in asked {
+        for (name, ticket, session) in asked {
+            // Never start a queued read for a retired project.
+            if session.strong_count() == 0 {
+                continue;
+            }
             let began = Instant::now();
             live.retain(|s| s.strong_count() != 0);
             let used: usize = live.iter().filter_map(|s| s.upgrade()).map(|s| s.samples.capacity()).sum();
             let reader = crate::storage::project_reader();
             let mut read = false;
             let sound = caught(|| {
-                // The headset reader resolves uploads under the entry directory.
-                // A same-named root upload must not mask a nested sound.
-                let bytes = if cfg!(target_os = "android") && reader.is_some() {
-                    crate::io::read_local_asset(&name, reader.as_deref())?
-                } else {
-                    sound_bytes(&cache, reader.as_deref(), &name)?
-                };
+                let bytes = sound_bytes(&cache, reader.as_deref(), &name)?;
                 read = true;
                 Sound::decode(&name, bytes, limit.saturating_sub(used))
             });
@@ -448,6 +449,7 @@ pub fn player(asset_cache: Arc<AssetCache>) -> (Player, Mixer) {
         sounds: HashMap::new(),
         at_capacity: false,
         released_before: 0,
+        session: Arc::new(()),
         decodes,
         decoded,
         waiting: Vec::new(),
@@ -538,6 +540,7 @@ impl Player {
     /// The previous project resumed after a failed load. Its host requests
     /// were cleared by the attempted session switch.
     pub fn retry_reads(&mut self) {
+        self.session = Arc::new(());
         self.sounds.retain(|_, load| !matches!(load, Load::Fetching(_) | Load::Decoding(_)));
     }
 
@@ -559,6 +562,7 @@ impl Player {
 
     /// Forget every sound: another project may use the same paths.
     pub fn evict_all(&mut self) {
+        self.session = Arc::new(());
         self.sounds.clear();
         self.at_capacity = false;
         self.warned.clear();
@@ -575,7 +579,7 @@ impl Player {
 
     fn play(&mut self, command: AudioCommand) {
         let AudioCommand::PlayOneShot { token, sound, gain, position } = &command;
-        if !self.output {
+        if !self.output || (self.waiting.len() >= MAX_VOICES && !self.sounds.contains_key(sound)) {
             return record_one_shot(&command, false);
         }
         let sound = match self.sound(sound) {
@@ -696,9 +700,10 @@ impl Player {
         }
         let ticket = self.next_id;
         self.next_id += 1;
-        let load = match self.decodes.send((path.to_string(), ticket)) {
+        let load = match self.decodes.try_send((path.to_string(), ticket, Arc::downgrade(&self.session))) {
             Ok(()) => Load::Decoding(ticket),
-            Err(_) => self.failed(path, &format!("'{path}': no decode thread")),
+            Err(mpsc::TrySendError::Full(_)) => return Load::Full,
+            Err(mpsc::TrySendError::Disconnected(_)) => self.failed(path, &format!("'{path}': no decode thread")),
         };
         self.sounds.insert(path.to_string(), load.clone());
         load
@@ -738,6 +743,10 @@ impl Player {
                     }
                 };
                 self.sounds.insert(path, load);
+            } else if matches!(sound, DecodeResult::Ready(_)) {
+                // A replacement may have been refused while this stale
+                // result still counted against the sample budget.
+                self.released_before = self.next_id;
             }
         }
     }
@@ -1099,6 +1108,22 @@ mod tests {
         player.decoded = original;
         settle(&mut player, None);
         assert!(matches!(player.sound("a.wav"), Load::Ready(_)));
+    }
+
+    #[test]
+    fn excess_shots_do_not_schedule_decodes() {
+        let _guard = ONE_SHOTS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let (mut player, _, _) = playing(&[]);
+        let (tx, rx) = mpsc::sync_channel(MAX_VOICES + 1);
+        player.decodes = tx;
+        for id in 0..=MAX_VOICES {
+            player.play(AudioCommand::play_one_shot(format!("{id}.wav")));
+        }
+        assert_eq!(player.waiting.len(), MAX_VOICES);
+        player.evict_all();
+        let queued: Vec<_> = rx.try_iter().collect();
+        assert_eq!(queued.len(), MAX_VOICES);
+        assert!(queued.iter().all(|(_, _, session)| session.strong_count() == 0));
     }
 
     #[test]

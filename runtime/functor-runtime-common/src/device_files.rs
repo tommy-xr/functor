@@ -139,6 +139,11 @@ impl DeviceFiles {
         another
     }
 
+    /// A failed top-level file read needs the host to answer before retrying.
+    pub fn has_pending_requests(&self) -> bool {
+        !self.lock().pending.is_empty()
+    }
+
     /// The entry-relative alias used by read() for a nested project's upload.
     pub fn entry_alias<'a>(&self, locator: &'a str) -> Option<&'a str> {
         let state = self.lock();
@@ -475,6 +480,22 @@ mod tests {
             .into_iter()
             .map(|r| (r.path, r.have))
             .collect()
+    }
+
+    #[test]
+    fn sounds_use_exact_uploads_then_entry_relative_files() {
+        let pushed = Arc::new(AssetCache::new());
+        let files = DeviceFiles::new(pushed.clone(), None, DEFAULT_STORE_BYTES);
+        files.begin(Some(session(42, "src/")));
+        let sound = |path| crate::audio::sound_bytes(&pushed, Some(&files), path).unwrap();
+        pushed.replace_uploaded("shot.wav", vec![1]);
+        assert_eq!(sound("shot.wav"), vec![1]);
+        pushed.replace_uploaded("src/shot.wav", vec![2]);
+        assert_eq!(sound("shot.wav"), vec![1]);
+        assert_eq!(sound("src/shot.wav"), vec![2]);
+        pushed.replace_uploaded("src/loop.wav", vec![3]);
+        assert_eq!(sound("loop.wav"), vec![3]);
+        assert!(!files.has_pending_requests());
     }
 
     /// Without a host session it's the pushed files only, as before.
