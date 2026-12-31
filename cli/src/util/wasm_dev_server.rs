@@ -110,6 +110,47 @@ pub(crate) fn project_file_urls(working_directory: &str, entry: &str) -> io::Res
     Ok(WebSources { urls, shared })
 }
 
+// Shared paths are canonical at discovery. Open each component without
+// following links so a replacement cannot redirect the server or exporter.
+pub(super) fn open_shared(path: &Path) -> io::Result<std::fs::File> {
+    #[cfg(unix)]
+    let file = {
+        use rustix::fs::{open, openat, Mode, OFlags};
+        let flags = OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW | OFlags::NONBLOCK;
+        let mut fd = open("/", flags, Mode::empty())?;
+        for component in path.strip_prefix("/").map_err(io::Error::other)? {
+            fd = openat(&fd, component, flags, Mode::empty())?;
+        }
+        std::fs::File::from(fd)
+    };
+    #[cfg(windows)]
+    let file = {
+        use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
+        // Pin parent directories against rename until the file is open.
+        let mut parents = Vec::new();
+        let mut options = std::fs::OpenOptions::new();
+        options.read(true).share_mode(3).custom_flags(0x02200000); // BACKUP_SEMANTICS | OPEN_REPARSE_POINT
+        let ancestors: Vec<_> = path.ancestors().skip(1).collect();
+        for parent in ancestors.into_iter().rev() {
+            if parent.parent().is_none() { continue; }
+            let dir = options.open(parent)?;
+            if dir.metadata()?.file_attributes() & 0x400 != 0 { // FILE_ATTRIBUTE_REPARSE_POINT
+                return Err(io::Error::other("invalid shared directory"));
+            }
+            parents.push(dir);
+        }
+        let module = options.open(path)?;
+        if module.metadata()?.file_attributes() & 0x400 != 0 {
+            return Err(io::Error::other("invalid shared module"));
+        }
+        module
+    };
+    if !file.metadata()?.is_file() {
+        return Err(io::Error::other("invalid shared module"));
+    }
+    Ok(file)
+}
+
 pub(super) fn shared_route(
     files: HashMap<String, PathBuf>,
 ) -> impl Filter<Extract = (String,), Error = warp::Rejection> + Clone {
@@ -118,11 +159,9 @@ pub(super) fn shared_route(
         let file = files.get(p.as_str().trim_start_matches('/')).cloned();
         async move {
             let path = file.ok_or_else(warp::reject::not_found)?;
-            // An editor may have replaced a module or its parent since discovery.
-            if tokio::fs::canonicalize(&path).await.ok().as_ref() != Some(&path) {
-                return Err(warp::reject::not_found());
-            }
-            tokio::fs::read_to_string(path).await.map_err(|_| warp::reject::not_found())
+            tokio::task::spawn_blocking(move || {
+                std::io::read_to_string(open_shared(&path)?)
+            }).await.map_err(|_| warp::reject::not_found())?.map_err(|_| warp::reject::not_found())
         }
     })
 }

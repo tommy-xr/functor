@@ -24,7 +24,7 @@ use std::io::Error;
 use std::path::{Path, PathBuf};
 
 use super::wasm_dev_server::{
-    project_file_urls, render_functor_lang_index, JS_FILE_1, PAGE_GLUE_JS, SCRUBBER_JS,
+    open_shared, project_file_urls, render_functor_lang_index, JS_FILE_1, PAGE_GLUE_JS, SCRUBBER_JS,
     TIMELINE_MODEL_JS, WASM_FILE,
 };
 
@@ -133,7 +133,8 @@ name {RESERVED_ROOT:?} at the project root): {} — rename or move them",
         std::fs::create_dir(out.join("__functor_shared"))?;
     }
     for (url, source) in &files.shared {
-        stats.bytes += std::fs::copy(source, out.join(url))?;
+        let mut module = open_shared(source)?;
+        stats.bytes += std::io::copy(&mut module, &mut std::fs::File::create(out.join(url))?)?;
         stats.files += 1;
     }
 
@@ -365,7 +366,12 @@ mod tests {
         {
             let module = dir.path().join("shared #25%/common.fun");
             fs::rename(&module, module.with_extension("old")).unwrap();
-            std::os::unix::fs::symlink("private.txt", module).unwrap();
+            std::os::unix::fs::symlink("private.txt", &module).unwrap();
+            assert_eq!(warp::test::request().path("/__functor_shared/common.fun").reply(&route).await.status(), 404);
+            let parent = module.parent().unwrap();
+            fs::rename(parent, dir.path().join("moved")).unwrap();
+            dir.write("other/common.fun", "let answer = 0");
+            std::os::unix::fs::symlink("other", parent).unwrap();
             assert_eq!(warp::test::request().path("/__functor_shared/common.fun").reply(&route).await.status(), 404);
         }
     }

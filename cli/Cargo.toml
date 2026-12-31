@@ -76,3 +76,6 @@ schemars = "1.2"
 tempfile = "3"
 # The desktop app, in-process (feature `app`).
 functor-app = { path = "../app/functor-app", optional = true }
+
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "0.38", features = ["fs"] }
