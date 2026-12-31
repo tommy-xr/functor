@@ -371,6 +371,7 @@ struct PendingConnect {
 }
 
 struct ConnectReservation {
+    endpoint: String,
     registry: Weak<Mutex<Registry>>,
     url: String,
     operation_gate: Arc<tokio::sync::Mutex<()>>,
@@ -1096,8 +1097,11 @@ stop an owned session, or restart both an attached runtime and this MCP server, 
         (ids, urls)
     }
 
-    /// Why `url` may not be connected to, if it was revoked.
-    fn refuse_revoked(&self, url: &str) -> Result<(), String> {
+    /// A scoped URL as a second registry key would bypass the owner's operation gate.
+    fn check_attach_url(&self, url: &str) -> Result<(), String> {
+        if reqwest::Url::parse(url).is_ok_and(|u| u.path().starts_with("/launch/")) {
+            return Err("attach to the runtime address without /launch/<id>".into());
+        }
         match self.revoked.contains(url) {
             true => Err(format!(
                 "{url} was this run's game before it switched the app's project, and may be \
@@ -1134,7 +1138,7 @@ impl ConnectReservation {
             .upgrade()
             .ok_or_else(|| "the MCP session registry shut down during connect".to_string())?;
         let mut guard = registry.lock().expect("mcp registry poisoned");
-        guard.refuse_revoked(&self.url)?;
+        guard.check_attach_url(&self.url)?;
         let same_lifecycle = guard
             .pending_connects
             .get(&self.url)
@@ -1154,7 +1158,7 @@ stop it if owned, or restart both the attached runtime and this MCP server",
                 "runtime at {} is stopping; connect did not create a session",
                 self.url
             ))
-        } else if !same_lifecycle {
+        } else if !same_lifecycle || guard.endpoint(&self.url) != self.endpoint {
             Err(format!(
                 "the connection lifecycle for {} changed before insertion",
                 self.url
@@ -1583,6 +1587,8 @@ impl FunctorMcp {
     pub fn new() -> Self {
         Self {
             http: reqwest::Client::builder()
+                // A redirect could replay a command outside its launch.
+                .redirect(reqwest::redirect::Policy::none())
                 .timeout(REQUEST_TIMEOUT)
                 .build()
                 .expect("failed to build the MCP HTTP client"),
@@ -2926,12 +2932,10 @@ impl FunctorMcp {
     }
 
     fn reserve_connect(&self, url: &str) -> ConnectReservation {
-        let (operation_gate, quarantined, closing) = self
-            .sessions
-            .lock()
-            .expect("mcp registry poisoned")
-            .reserve_connect(url);
+        let mut registry = self.sessions.lock().expect("mcp registry poisoned");
+        let (operation_gate, quarantined, closing) = registry.reserve_connect(url);
         ConnectReservation {
+            endpoint: registry.endpoint(url),
             registry: Arc::downgrade(&self.sessions),
             url: url.to_string(),
             operation_gate,
@@ -2948,12 +2952,11 @@ impl FunctorMcp {
         url: &str,
         cancelled: impl Future<Output = ()>,
     ) -> Result<(String, Value), String> {
-        (self.sessions.lock().expect("mcp registry poisoned")).refuse_revoked(url)?;
+        (self.sessions.lock().expect("mcp registry poisoned")).check_attach_url(url)?;
         let reservation = self.reserve_connect(url);
         let target = reservation.target();
         let _operation = acquire_target_operation(&target, cancelled).await?;
-        let endpoint = self.sessions.lock().expect("mcp registry poisoned").endpoint(url);
-        let discovery = self.discover(&endpoint).await?;
+        let discovery = self.discover(&reservation.endpoint).await?;
         // Discovery may have overlapped an owned stop marking this transient
         // lifecycle closing. Recheck atomically with insertion.
         let id = reservation.finish()?;
@@ -8860,8 +8863,7 @@ mod tests {
         ));
 
         let launch = || {
-            let (sender, listening) = tokio::sync::oneshot::channel();
-            sender.send(address).unwrap();
+            let listening = reported(address);
             (listening, sleeping_child("60"))
         };
         let (listening, mut child) = launch();
@@ -8880,6 +8882,13 @@ mod tests {
         server.sessions.lock().unwrap().refuse_taken(&url).unwrap_err();
         drop(connect);
         server.sessions.lock().unwrap().refuse_taken(&url).unwrap();
+    }
+
+    #[cfg(unix)]
+    fn reported(address: std::net::SocketAddr) -> tokio::sync::oneshot::Receiver<std::net::SocketAddr> {
+        let (sender, listening) = tokio::sync::oneshot::channel();
+        sender.send(address).unwrap();
+        listening
     }
 
     #[cfg(unix)]
@@ -8916,9 +8925,8 @@ mod tests {
     #[tokio::test]
     async fn a_child_that_exits_while_discovery_hangs_fails_the_launch_at_once() {
         let url = hanging_http_url().await;
-        let mut child = tokio::process::Command::new("sleep").arg("1").spawn().unwrap();
-        let (sender, listening) = tokio::sync::oneshot::channel();
-        sender.send(url.strip_prefix("http://").unwrap().parse().unwrap()).unwrap();
+        let mut child = sleeping_child("1");
+        let listening = reported(url.strip_prefix("http://").unwrap().parse().unwrap());
         let started = Instant::now();
         let error = FunctorMcp::new().await_runtime(listening, &mut child, "expected").await.unwrap_err();
         assert!(error.contains(&format!("exited before serving {url}")), "{error}");
@@ -8952,8 +8960,7 @@ mod tests {
             ("200 OK", discovery.to_string().into_bytes())
         }).await;
         let mut child = sleeping_child("60");
-        let (sender, listening) = tokio::sync::oneshot::channel();
-        sender.send(url.strip_prefix("http://").unwrap().parse().unwrap()).unwrap();
+        let listening = reported(url.strip_prefix("http://").unwrap().parse().unwrap());
         let error = server.await_runtime(listening, &mut child, "expected").await.unwrap_err();
         assert!(error.contains("different runtime launch"), "{error}");
     }
@@ -8963,13 +8970,23 @@ mod tests {
     async fn owned_requests_and_their_aliases_name_the_launch() {
         let server = FunctorMcp::new();
         let url = fake_runtime(|head, _| {
+            if head.starts_with("get /launch/expected/ ") {
+                let info = serde_json::json!({
+                    "service": super::DEBUG_PROTOCOL_SERVICE,
+                    "protocol_version": super::REQUIRED_PROTOCOL_VERSION,
+                    "launch_id": "expected",
+                });
+                return ("200 OK", info.to_string().into_bytes());
+            }
             ("200 OK", head.lines().next().unwrap().as_bytes().to_vec())
         }).await;
         let child = || sleeping_child("60");
+        let id = server.sessions.lock().unwrap().insert(
+            url.clone(), Some((child(), "expected".into())), None, None,
+        );
+        let (alias, _) = server.attach(&url, std::future::pending()).await.unwrap();
         let (read, target) = {
             let mut registry = server.sessions.lock().unwrap();
-            let id = registry.insert(url.clone(), Some((child(), "expected".into())), None, None);
-            let alias = registry.insert(url.clone(), None, None, None);
             let read = registry.read_url(&alias).unwrap();
             let target = registry.target(&id).unwrap();
             // Stop and reuse the port between resolution and dispatch.
@@ -8981,6 +8998,40 @@ mod tests {
         assert!(get.starts_with("get /launch/expected/state?model=0 "), "{get}");
         let post = server.post(&target.url, "/reset", String::new()).await.unwrap();
         assert!(post.starts_with("post /launch/expected/reset "), "{post}");
+    }
+
+    #[tokio::test]
+    async fn runtime_commands_never_follow_redirects() {
+        let destination = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        destination.set_nonblocking(true).unwrap();
+        let addr = destination.local_addr().unwrap();
+        let url = fake_http_url(format!(
+            "HTTP/1.1 307 Temporary Redirect\r\nLocation: http://{addr}/reset\r\nContent-Length: 0\r\n\r\n"
+        )).await;
+        let error = FunctorMcp::new().post(&format!("{url}/launch/first"), "/reset", String::new())
+            .await.unwrap_err();
+        assert!(error.contains("307"), "{error}");
+        assert_eq!(destination.accept().unwrap_err().kind(), std::io::ErrorKind::WouldBlock);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn an_attach_cannot_outlive_the_launch_it_discovered() {
+        let server = FunctorMcp::new();
+        let url = "http://127.0.0.1:1234";
+        let session = server.sessions.lock().unwrap().insert(
+            url.into(), Some((sleeping_child("60"), "first".into())), None, None,
+        );
+        let pending = server.reserve_connect(url);
+        assert_eq!(pending.endpoint, format!("{url}/launch/first"));
+        let error = server.attach(&pending.endpoint, std::future::pending()).await.unwrap_err();
+        assert!(error.contains("without /launch/"), "{error}");
+        let member = super::GroupMember {
+            session, label: "first".into(), role: "client".into(), url: url.into(),
+        };
+        assert!(server.abandon_group_members(&[member]).await.is_empty());
+        assert!(pending.finish().unwrap_err().contains("changed before insertion"));
+        assert!(server.sessions.lock().unwrap().sessions.is_empty());
     }
 
     // The address comes from the child, and an answer there counts only while
@@ -9015,8 +9066,7 @@ mod tests {
             })
             .await;
             let address = url.strip_prefix("http://").unwrap().parse().unwrap();
-            let (sender, listening) = tokio::sync::oneshot::channel();
-            sender.send(address).unwrap();
+            let listening = reported(address);
             let launched = FunctorMcp::new().await_runtime(listening, &mut child, "expected").await;
             if exits_while_answering {
                 let error = launched.unwrap_err();

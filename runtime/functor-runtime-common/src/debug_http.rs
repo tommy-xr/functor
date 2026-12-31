@@ -23,6 +23,8 @@ use crate::{inspector, physics_summary, scene_summary, ui_controls};
 const MAX_HEADER_LINE_BYTES: u64 = 8 * 1024;
 const MAX_HEADER_LINES: usize = 64;
 const MAX_COMMAND_BYTES: usize = 64 * 1024;
+const MAX_UPLOAD_BODY_BYTES: usize =
+    debug_protocol::MAX_ASSET_BYTES + 2 * debug_protocol::MAX_ASSET_PATH_BYTES + 4;
 const CLIENT_TIMEOUT: Duration = Duration::from_secs(10);
 const RUNTIME_REPLY_TIMEOUT: Duration = Duration::from_secs(30);
 /// A capture is answered at the end of the next rendered frame; give up
@@ -211,9 +213,19 @@ fn handle_launch(mut stream: TcpStream, tx: &mpsc::Sender<DebugRequest>, launch:
         let (id, route) = rest.split_at(rest.find('/').unwrap_or(rest.len()));
         if id.is_empty() || Some(id) != launch {
             // Unread uploads can reset the connection and hide the rejection.
-            let max = debug_protocol::MAX_ASSET_BYTES + 2 * debug_protocol::MAX_ASSET_PATH_BYTES + 4;
-            if let Some(len) = content_length.filter(|n| *n <= max) {
-                let _ = std::io::copy(&mut reader.take(len as u64), &mut std::io::sink());
+            // Keep the serial listener available even for a stalled sender.
+            if method == "POST" {
+                let deadline = Instant::now() + Duration::from_secs(1);
+                let mut left = content_length.unwrap_or(0).min(MAX_UPLOAD_BODY_BYTES);
+                let _ = stream.set_read_timeout(Some(Duration::from_millis(100)));
+                while left > 0 && Instant::now() < deadline {
+                    let n = match reader.fill_buf() {
+                        Ok([]) | Err(_) => break,
+                        Ok(bytes) => bytes.len().min(left),
+                    };
+                    reader.consume(n);
+                    left -= n;
+                }
             }
             respond_text(&mut stream, cors_origin, 409, "Conflict", "different runtime launch");
             return Some(());
@@ -996,7 +1008,7 @@ fn handle_launch(mut stream: TcpStream, tx: &mpsc::Sender<DebugRequest>, launch:
             let body = match read_body(
                 &mut reader,
                 content_length,
-                debug_protocol::MAX_ASSET_BYTES + 2 * debug_protocol::MAX_ASSET_PATH_BYTES + 4,
+                MAX_UPLOAD_BODY_BYTES,
             ) {
                 Ok(body) => body,
                 Err(BodyError::MissingLength | BodyError::TooLarge) => {
@@ -1772,7 +1784,7 @@ mod tests {
         }
         let body = "a".repeat(128 * 1024);
         let upload = connect(&listener, format!(
-            "POST /launch/one/asset HTTP/1.1\r\nContent-Length: {}\r\n\r\n{body}", body.len()
+            "POST /launch/one/reload-asset HTTP/1.1\r\nContent-Length: {}\r\n\r\n{body}", body.len()
         ));
         handle_launch(listener.accept().unwrap().0, &tx, Some("two")).unwrap();
         assert!(upload.join().unwrap().starts_with("HTTP/1.1 409"));
