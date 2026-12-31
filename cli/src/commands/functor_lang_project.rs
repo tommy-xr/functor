@@ -598,16 +598,17 @@ value `config` doesn't use"
         self.build_without_refresh(working_directory, verify_assets)
     }
 
-    /// [`Self::build`] without regenerating `assets.fun`: writes nothing.
-    pub fn build_without_refresh(
+    /// Stop at the static gate, before evaluating even `config`.
+    pub fn check_only(&self, working_directory: &str) -> Result<(), Error> {
+        let (_, project) = self.load_checked(working_directory)?;
+        self.finish_build(project).map(|_| ())
+    }
+
+    fn load_checked(
         &self,
         working_directory: &str,
-        verify_assets: bool,
-    ) -> Result<functor_lang::project::Project, Error> {
+    ) -> Result<(PathBuf, functor_lang::project::Project), Error> {
         let path = self.entry_path(working_directory)?;
-        // Project files (`Typeface.file`) and saves resolve from the entry's
-        // folder, as in the native runner.
-        functor_runtime_common::storage::set_project_root(path.clone());
         let display = path.display().to_string();
         // A load failure (parse error, bad module name, cycle) is a positioned
         // diagnostic too — surface its file:line:col structurally, like a check
@@ -643,7 +644,19 @@ value `config` doesn't use"
                 diags.len()
             )));
         }
+        Ok((path, project))
+    }
 
+    /// [`Self::build`] without regenerating `assets.fun`: writes nothing.
+    pub fn build_without_refresh(
+        &self,
+        working_directory: &str,
+        verify_assets: bool,
+    ) -> Result<functor_lang::project::Project, Error> {
+        let (path, project) = self.load_checked(working_directory)?;
+        // Project files (`Typeface.file`) and saves resolve from the entry's
+        // folder, as in the native runner.
+        functor_runtime_common::storage::set_project_root(path.clone());
         // `external` prefixes resolve through this machine's mounts.
         let externals = self.config_externals(&project)?;
         let mounts = match externals.is_empty() {
@@ -681,8 +694,8 @@ value `config` doesn't use"
         }
         if !findings.errors.is_empty() {
             return Err(Error::other(format!(
-                "{} missing asset(s) in the {display} project",
-                findings.errors.len()
+                "{} missing asset(s) in the {} project",
+                findings.errors.len(), path.display()
             )));
         }
         self.finish_build(project)

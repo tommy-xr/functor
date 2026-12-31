@@ -71,8 +71,12 @@ cargo run -q -p functor-lang -- test file.fun    # run the `expect` tests: per-t
 `.fun` in its directory loads with it (file = module — see Modules below),
 so scratch files must live in their own directory, not a shared one.
 
-Errors are always `file:line:col: error[code]: message`; `functor --json build`
-/ `test` give the same `code` with start and end positions. Branch on the code
+For a game, `functor -d <project> check` checks types and read permissions
+under the engine prelude for the selected entry. It skips game execution
+(including `config` and expects), asset refresh and locator checks.
+
+Errors are always `file:line:col: error[code]: message`; `functor --json check`,
+`build` and `test` give the same static `code` with start and end positions. Branch on the code
 (`check.type-mismatch`, `name.unknown`, …), never the message:
 `docs/diagnostics.md` lists them all. A new rule gets a program it rejects, at
 `functor-lang/tests/must_reject/<code>/<name>.fun` (or, if it needs the engine,
