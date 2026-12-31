@@ -9,6 +9,7 @@ Program {
                         params: [
                             Param {
                                 name: "pid",
+                                pattern: None,
                                 ty: Some(
                                     TypeName {
                                         name: "float",
@@ -20,6 +21,7 @@ Program {
                             },
                             Param {
                                 name: "x",
+                                pattern: None,
                                 ty: Some(
                                     TypeName {
                                         name: "float",
@@ -31,6 +33,7 @@ Program {
                             },
                             Param {
                                 name: "z",
+                                pattern: None,
                                 ty: Some(
                                     TypeName {
                                         name: "float",
@@ -206,6 +209,7 @@ Program {
                         params: [
                             Param {
                                 name: "rows",
+                                pattern: None,
                                 ty: Some(
                                     TypeName {
                                         name: "List",
@@ -274,6 +278,7 @@ Program {
                         params: [
                             Param {
                                 name: "row",
+                                pattern: None,
                                 ty: Some(
                                     TypeName {
                                         name: "string",

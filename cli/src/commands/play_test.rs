@@ -91,12 +91,9 @@ fn read_replay(path: &Path) -> Result<Replay, Error> {
 }
 
 fn load_game(project: &FunctorLangProject, loaded: &functor_lang::project::Project) -> Result<Game, Error> {
-    // Use the exact sources checked and tested. Bundled modules live outside
-    // the entry folder and the embedded player supplies them itself.
-    let files = loaded.sources.files();
-    let folder = files[0].path.parent();
+    // Reuse the checked snapshot, including shared directories. The player adds its own bundles.
     let mut sources = Vec::new();
-    for file in files.iter().filter(|file| file.path.parent() == folder) {
+    for file in loaded.sources.project_files() {
         let name = file.path.file_name().and_then(|name| name.to_str())
             .ok_or_else(|| Error::other(format!("invalid project filename: {}", file.path.display())))?;
         sources.push((name.to_string(), file.src.clone()));

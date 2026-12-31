@@ -71,8 +71,12 @@ cargo run -q -p functor-lang -- test file.fun    # run the `expect` tests: per-t
 `.fun` in its directory loads with it (file = module — see Modules below),
 so scratch files must live in their own directory, not a shared one.
 
-Errors are always `file:line:col: error[code]: message`; `functor --json build`
-/ `test` give the same `code` with start and end positions. Branch on the code
+For a game, `functor -d <project> check` checks types and read permissions
+under the engine prelude for the selected entry. It skips game execution
+(including `config` and expects), asset refresh and locator checks.
+
+Errors are always `file:line:col: error[code]: message`; `functor --json check`,
+`build` and `test` give the same static `code` with start and end positions. Branch on the code
 (`check.type-mismatch`, `name.unknown`, …), never the message:
 `docs/diagnostics.md` lists them all. A new rule gets a program it rejects, at
 `functor-lang/tests/must_reject/<code>/<name>.fun` (or, if it needs the engine,
@@ -109,7 +113,7 @@ let shapes = [c, Rect(3.0, 4.0), Point]       // bare Point IS the value
 let area = (s: Shape): float =>
   match s with                                // match: | pattern => full-expression body
   | Circle(r) => 3.14 * r * r                 // ctor patterns bind positionally
-  | Rect(w, _) => w * w                       // sub-patterns: names, _, or literals (no deeper nesting)
+  | Rect(w, _) => w * w                       // sub-patterns: names, _, literals or constructors
   | Point => 0.0                              // exhaustiveness checked when s's type is known
 
 let sizeOf = (s: Shape): string =>
@@ -141,6 +145,7 @@ let sumList = (xs: List<float>): float =>     // list PATTERNS: [] / [a,b] / [h,
   match xs with
   | [] => 0.0
   | [head, ..rest] => head + sumList(rest)    // refutable; needs a catch-all or [..r]
+let score = Text.compact(1234.0)              // "1.23K", then M, B, T, scientific from 1e15
 let s = "text\n"                              // strings: escapes \" \\ \n \t
 let label = $"score: {threshold}; {{ready}}"  // interpolation: `$"…"` with full expressions in {}
                                               //   strings inline raw; other values use canonical
@@ -173,6 +178,7 @@ let minMax = (a: float, b: float): (float, float) =>  // tuple TYPE: (A, B); val
 let apply = (f: (float) => float, x: float): float => f(x)  // function TYPE: (A, B) => C, () => C
 // return-position function types need parens: (): ((A) => B) => …  (the outer => is the body)
 
+let addPair = ((x, y)) => x + y              // one tuple argument, names or _
 let span = (a, b) =>
   let (lo, hi) = minMax(a, b) in              // destructuring let (sugar for a
   hi - lo                                     //   single-arm match; no `mut`)
@@ -239,6 +245,15 @@ its file stem is not a valid module identifier (editor temp file?); rename
 it to load it as a module`) and the rest of the project loads normally. So
 a hyphenated file contributes nothing; rename it to make its definitions
 visible.
+
+To share code across engine projects, add `"sources": ["../shared"]` to
+`functor.json`. Paths are relative to the manifest, even for an entry in
+`src/`. Use a directory in the project or a sibling tree. Each directory
+contributes its immediate `.fun` and `.funi` files in filename order after
+the entry's siblings. Module names must be unique across directories. Use
+`Moving.step` for `../shared/moving.fun` as for a local module. Keep assets
+in each project. Use exact directory names, with at most one leading
+`../` and no other `..` components. Shared paths must be free of symlinks.
 
 A project may instead declare named **`entries`** (`{"entries": {"client":
 "client.fun", "server": "server.fun"}}`) — multiple program roots over the
@@ -366,7 +381,7 @@ let grab = (s) =>
   the replay log. The shell draws its own red mic mark while recording.
   Show every stage: on `Listening` a mark + meter (and an `Effect.haptic`
   when `seconds == 0.0`), on `Sending` a spinner, on `Sent` the answer —
-  `examples/voice-note`. Patterns don't nest: match `Mic.Sent(response)`,
+  `examples/voice-note`. You can match `Mic.Sent(response)`,
   then `response` in a parenthesized inner match. Desktop records the default
   input; `--headless`/`--hidden`/captures record a fixed 1 s tone.
 - **`Key` is a built-in module**: `Key.t`, the variant the `input` hook's
@@ -1002,6 +1017,8 @@ let ordered = 4px < 16px            // …and >, <=, >=, ==, != (all derived)
   `==` on an angle or duration is **float equality** on the underlying
   radians/seconds, so an accumulated value may miss an exact literal by a
   rounding step — extract and compare within a tolerance where that matters.
+- `Angle.sin`, `Angle.cos` and `Angle.tan` take angles directly and return floats.
+  `Angle.abs` keeps the magnitude and `Angle.wrap` returns a heading in [0, 360) degrees.
 - **Extract at the math boundary**: `Angle.toRadians` / `Angle.toDegrees` and
   `Time.toSeconds` turn a brand back into a `float` — keep the brand in the
   model and in signatures, and unwrap only where plain-float math needs it:
@@ -1080,10 +1097,10 @@ let ordered = 4px < 16px            // …and >, <=, >=, ==, != (all derived)
   pattern vars can't (they are forced lowercase).
 - **Patterns are minimal**: `Ctor(x, _)` / `Ctor` / `(x, _)` (tuple) /
   bare name / `_` / literals (`true`, `false`, numbers incl. negative,
-  strings — equality match). Ctor and tuple sub-patterns are names, `_`, or a
-  LITERAL (`| ("Enter", true) =>`, `| Circle(0.0) =>` — number incl. negative,
-  string, bool) — but still no deeper nesting (no ctor/tuple/list inside).
-  A literal sub-pattern is REFUTABLE, so a tuple/ctor arm with one no longer
+  strings — equality match). Inside a constructor or tuple use names, `_`,
+  literals or nested constructors, e.g. `| (Option.Some(x), Option.Some(y)) => x + y`.
+  Tuple and list patterns themselves stay at the top level.
+  Literal and constructor sub-patterns are REFUTABLE, so an arm with one never
   counts toward exhaustiveness (`| ("Enter", true) =>` needs a catch-all; a
   lone `| Circle(0.0) =>` still leaves `Circle` "missing"). This is
   conservative — even a nominally-total set like `(true, _) | (false, _)`

@@ -23,7 +23,7 @@
 //! pattern   := "_" | lowerIdent | upperIdent ("(" subpat,+ ")")?
 //!            | tuplePat | "true" | "false" | "-"? number | string
 //! tuplePat  := "(" subpat ("," subpat)+ ","? ")"
-//! subpat    := "_" | lowerIdent
+//! subpat    := "_" | lowerIdent | literal | upperIdent ("(" subpat,+ ")")?
 //! pipeline  := cmp ("|>" cmp)*
 //! cmp       := add (("<" | ">" | "<=" | ">=" | "==" | "!=") add)*
 //!                                                   (left-assoc)
@@ -38,7 +38,7 @@
 //! record    := "{" (ident ":" expr),* "}"
 //!            | "{" expr "with" (ident ":" expr),+ "}"
 //! list      := "[" (expr ("," expr)* ("," ".." expr)?)? "]"   (cons if ..)
-//! lambda    := "(" (ident (":" type)?),* ")" (":" type)? clause* "=>" expr
+//! lambda    := "(" ((ident | tuplePat) (":" type)?),* ")" (":" type)? clause* "=>" expr
 //! clause    := ("requires" | "ensures") expr      (top-level `let` functions)
 //! ```
 //!
@@ -1126,7 +1126,7 @@ do-binds)"
                     span: self.peek().span,
                 });
             }
-            let pattern = self.tuple_pattern()?;
+            let pattern = self.tuple_pattern(false)?;
             self.expect(TokenKind::Eq, "`=`")?;
             let value = self.expr()?;
             self.expect(TokenKind::In, "`in`")?;
@@ -1317,7 +1317,7 @@ and an `else` branch)",
             }
             // Uppercase: always a constructor pattern, never a variable.
             TokenKind::Ident(_) => return self.ctor_pattern(),
-            TokenKind::LParen => return self.tuple_pattern(),
+            TokenKind::LParen => return self.tuple_pattern(false),
             TokenKind::LBracket => return self.list_pattern(),
             _ => return self.error("a pattern"),
         };
@@ -1334,10 +1334,10 @@ and an `else` branch)",
         while self.peek_kind() != &TokenKind::RBracket {
             if self.peek_kind() == &TokenKind::DotDot {
                 self.bump();
-                tail = Some(Box::new(self.list_element_pattern()?));
+                tail = Some(Box::new(self.binding_pattern("a binding name or `_` (list patterns do not nest)")?));
                 break;
             }
-            items.push(self.list_element_pattern()?);
+            items.push(self.binding_pattern("a binding name or `_` (list patterns do not nest)")?);
             if self.peek_kind() == &TokenKind::Comma {
                 self.bump();
             } else {
@@ -1351,13 +1351,17 @@ and an `else` branch)",
         })
     }
 
-    /// `(x, _)` / `(a, b, c)` — sub-patterns are variable bindings or `_`
+    /// `(x, _)` / `(a, b, c)` — names, wildcards, literals or constructors
     /// only (like ctor patterns); at least two elements.
-    fn tuple_pattern(&mut self) -> Result<Pattern, ParseError> {
+    fn tuple_pattern(&mut self, bindings_only: bool) -> Result<Pattern, ParseError> {
         let open = self.expect(TokenKind::LParen, "`(`")?;
         let mut args = Vec::new();
         loop {
-            args.push(self.sub_pattern()?);
+            args.push(if bindings_only {
+                self.binding_pattern("a tuple parameter name or `_`")?
+            } else {
+                self.sub_pattern()?
+            });
             if self.peek_kind() == &TokenKind::Comma {
                 self.bump();
                 if self.peek_kind() == &TokenKind::RParen {
@@ -1381,8 +1385,7 @@ and an `else` branch)",
         })
     }
 
-    /// `Circle(r, _)` / `Point` — sub-patterns are variable bindings or `_`
-    /// only (the deliberately-minimal B5 pattern language; no nesting).
+    /// `Circle(r, _)` / `Point`.
     fn ctor_pattern(&mut self) -> Result<Pattern, ParseError> {
         let (mut name, mut name_span) = self.expect_ident("a constructor name")?;
         // Module-qualified: `Utils.Circle(r)`, or `Game.Server.Spawn(id)` for
@@ -1418,70 +1421,28 @@ and an `else` branch)",
         })
     }
 
-    /// A sub-pattern of a tuple or constructor pattern: a variable binding,
-    /// `_`, or a LITERAL (number — negative included — string, or bool). These
-    /// stay non-nesting: a nested constructor/tuple/list sub-pattern is still
-    /// refused, so `(Circle(r), _)` does not parse — only the leaves may be
-    /// literals (`("Enter", true)`).
+    /// Constructors can nest inside tuples and constructors. Keep lists
+    /// and tuple products at the top level.
     fn sub_pattern(&mut self) -> Result<Pattern, ParseError> {
-        // A leading `-` folds into a negative number literal (as in the
-        // top-level `pattern`).
-        if self.peek_kind() == &TokenKind::Minus {
-            if let TokenKind::Number(n) = self.nth_kind(1) {
-                let n = *n;
-                let minus = self.bump();
-                let number = self.bump();
-                return Ok(Pattern {
-                    kind: PatternKind::Number(-n),
-                    span: minus.span.to(number.span),
-                });
-            }
+        if matches!(self.peek_kind(), TokenKind::LParen | TokenKind::LBracket) {
+            return self.error("a binding name, `_`, a literal, or a constructor");
         }
-        let span = self.peek().span;
-        let kind = match self.peek_kind() {
-            TokenKind::Number(n) => {
-                let n = *n;
-                self.bump();
-                PatternKind::Number(n)
-            }
-            TokenKind::Str(s) => {
-                let s = s.clone();
-                self.bump();
-                PatternKind::String(s)
-            }
-            TokenKind::True => {
-                self.bump();
-                PatternKind::Bool(true)
-            }
-            TokenKind::False => {
-                self.bump();
-                PatternKind::Bool(false)
-            }
-            TokenKind::Ident(name) if name == "_" => {
-                self.bump();
-                PatternKind::Wildcard
-            }
-            TokenKind::Ident(name) if !starts_uppercase(name) => {
-                let name = name.clone();
-                self.bump();
-                PatternKind::Var(name)
-            }
-            _ => {
-                return self.error(
-                    "a binding name, `_`, or a literal (constructor/tuple patterns do not nest)",
-                )
-            }
-        };
-        Ok(Pattern { kind, span })
+        if self.depth >= MAX_DEPTH {
+            return Err(ParseError {
+                code: Code::ParseDepth,
+                message: "pattern nested too deeply".to_string(),
+                span: self.peek().span,
+            });
+        }
+        self.depth += 1;
+        let pattern = self.pattern();
+        self.depth -= 1;
+        pattern
     }
 
-    /// A list element / tail sub-pattern: a variable binding or `_` only.
-    /// Unlike tuple/ctor sub-patterns, list elements may NOT be literals —
-    /// list exhaustiveness is length-based (it assumes every element is
-    /// irrefutable), so a literal element (`[true, ..rest]`) would silently
-    /// break it. Keeping the restriction here scopes the literal widening to
-    /// tuple/ctor patterns, where exhaustiveness accounts for it.
-    fn list_element_pattern(&mut self) -> Result<Pattern, ParseError> {
+    /// List coverage relies on length alone. A parameter also has to match
+    /// every value of its type, so both accept only names and wildcards.
+    fn binding_pattern(&mut self, expected: &str) -> Result<Pattern, ParseError> {
         let span = self.peek().span;
         let kind = match self.peek_kind() {
             TokenKind::Ident(name) if name == "_" => {
@@ -1493,7 +1454,7 @@ and an `else` branch)",
                 self.bump();
                 PatternKind::Var(name)
             }
-            _ => return self.error("a binding name or `_` (list patterns do not nest)"),
+            _ => return self.error(expected),
         };
         Ok(Pattern { kind, span })
     }
@@ -1946,7 +1907,7 @@ and an `else` branch)",
     fn params_ahead(&self) -> bool {
         use TokenKind::*;
         match &self.tokens[self.pos + 1].kind {
-            RParen => true,
+            RParen | LParen => true,
             Ident(_) => matches!(self.tokens[self.pos + 2].kind, Comma | Colon | RParen),
             _ => false,
         }
@@ -2018,8 +1979,18 @@ function a contract, name it with a top-level `let`",
         let start = self.pos;
         let open = self.bump();
         let mut params = Vec::new();
+        let depth = self.depth;
         while self.peek_kind() != &TokenKind::RParen {
-            let (name, name_span) = self.expect_ident("a parameter name")?;
+            let (name, name_span, pattern) = if self.peek_kind() == &TokenKind::LParen {
+                // Each destructuring parameter lowers to one enclosing match.
+                self.depth += 1;
+                let from = self.pos;
+                let pattern = self.tuple_pattern(true)?;
+                (self.one_line(from..self.pos), pattern.span, Some(pattern))
+            } else {
+                let (name, span) = self.expect_ident("a parameter name")?;
+                (name, span, None)
+            };
             let (ty, span) = if self.peek_kind() == &TokenKind::Colon {
                 self.bump();
                 let ty = self.type_name()?;
@@ -2028,7 +1999,7 @@ function a contract, name it with a top-level `let`",
             } else {
                 (None, name_span)
             };
-            params.push(Param { name, ty, span });
+            params.push(Param { name, pattern, ty, span });
             if self.peek_kind() == &TokenKind::Comma {
                 self.bump();
             } else {
@@ -2047,6 +2018,7 @@ function a contract, name it with a top-level `let`",
         let clauses = self.clauses(start)?;
         self.expect(TokenKind::FatArrow, "`=>`")?;
         let mut body = self.expr()?;
+        self.depth = depth;
         if let Some(first) = clauses.first() {
             body = Expr {
                 span: first.span.to(body.span),

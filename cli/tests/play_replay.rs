@@ -213,6 +213,32 @@ fn keep_replay(project: &Path, text: &str, name: &str) {
 }
 
 #[test]
+fn play_and_committed_replays_use_shared_modules() {
+    let (dir, project) = project(&GAME.replace("let init = 0.0", "let init = Common.initial"));
+    std::fs::write(project.join("functor.json"),
+        r#"{"language":"functor-lang","entry":"game.fun","sources":["../shared"]}"#).unwrap();
+    let shared = dir.path().join("shared");
+    std::fs::create_dir(&shared).unwrap();
+    let module = shared.join("common.fun");
+    std::fs::write(&module, "let initial = 3.0").unwrap();
+
+    let (passed, text) = test(dir.path(), &[]);
+    assert!(passed, "{text}");
+    let (passed, text) = test_play(dir.path(), &["--games", "1"]);
+    assert!(!passed && text.contains("invariant") && text.contains("step 0"), "{text}");
+
+    let replays = project.join("replays");
+    std::fs::create_dir(&replays).unwrap();
+    std::fs::write(replays.join("start.json"),
+        r#"{"version":1,"game":1,"step":0,"failure":"initial state","acts":[]}"#).unwrap();
+    let (passed, text) = test(dir.path(), &[]);
+    assert!(!passed && text.contains("start.json") && text.contains("step 0"), "{text}");
+    std::fs::write(module, "let initial = 0.0").unwrap();
+    let (passed, text) = test(dir.path(), &[]);
+    assert!(passed && text.contains("start.json"), "{text}");
+}
+
+#[test]
 fn a_missing_save_replays_from_the_project() {
     let source = r#"
 type Msg = | Loaded(slot: Option.t<float>)

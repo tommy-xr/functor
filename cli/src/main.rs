@@ -135,6 +135,9 @@ enum Command {
         #[arg(long, conflicts_with = "template")]
         list: bool,
     },
+    /// Check types and read permissions for the selected entry without
+    /// running game code, updating assets or verifying asset locations.
+    Check,
     /// Typecheck the Functor Lang project (the strict build gate — diagnostics are
     /// errors). `build wasm` also exports a self-contained static web bundle
     /// to `dist/web/` (zip it for itch.io, or serve from any static host).
@@ -712,7 +715,8 @@ async fn run(args: &Args) -> io::Result<()> {
     // in. Only those are language-routed; Init was handled above.
     let is_routed = matches!(
         &args.command,
-        Command::Build { .. }
+        Command::Check
+            | Command::Build { .. }
             | Command::Test { .. }
             | Command::Fuzz { .. }
             | Command::Reads
@@ -774,6 +778,7 @@ async fn run(args: &Args) -> io::Result<()> {
             | Command::Import => {
                 unreachable!("is_routed excludes")
             }
+            Command::Check => project.check_only(&working_directory_str),
             // The typecheck gate runs first so an `expect` failure is
             // unambiguously a RUNTIME failure, never a type error in disguise.
             Command::Test { play, games, replay, gif } => {
@@ -963,7 +968,8 @@ async fn run(args: &Args) -> io::Result<()> {
         // The F#/Fable pipeline was removed in E3: every Functor project is now
         // Functor Lang (functor.json `"language": "functor-lang"`), routed above. A project that
         // isn't Functor Lang has no build/run/develop/push path.
-        Command::Build { .. }
+        Command::Check
+        | Command::Build { .. }
         | Command::Test { .. }
         | Command::Fuzz { .. }
         | Command::Reads
@@ -1041,6 +1047,7 @@ fn command_name(command: &Command) -> &'static str {
     match command {
         Command::Init { .. } => "init",
         Command::Docs { .. } => "docs",
+        Command::Check => "check",
         Command::Build { .. } => "build",
         Command::Test { .. } => "test",
         Command::Fuzz { .. } => "fuzz",

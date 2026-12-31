@@ -4090,6 +4090,10 @@ most 1000000 cells"
                 }
                 _ => err("Text.concat(a, b) expects two strings".to_string()),
             },
+            Builtin::TextCompact => match args.as_slice() {
+                [Value::Number(n)] => Ok(Value::String(Rc::from(compact_number(*n)))),
+                _ => err("Text.compact(n) expects one number".to_string()),
+            },
             Builtin::TextFromFloat => match args.as_slice() {
                 [Value::Number(n)] => Ok(Value::String(Rc::from(n.to_string().as_str()))),
                 _ => err("Text.fromFloat(n) expects one number".to_string()),
@@ -5245,6 +5249,7 @@ pub fn builtin_arity(b: Builtin) -> usize {
         | Builtin::ListLast
         | Builtin::ListSum
         | Builtin::TextFromFloat
+        | Builtin::TextCompact
         | Builtin::TextToBullets
         | Builtin::TextParseFloat
         | Builtin::TextLength
@@ -5337,6 +5342,7 @@ pub enum Builtin {
     MapFold,
     TextConcat,
     TextFromFloat,
+    TextCompact,
     TextFixed,
     TextToBullets,
     TextSplit,
@@ -5387,6 +5393,29 @@ pub enum Builtin {
     TextPadLeft,
     MathHypot,
     MathLog10,
+}
+
+fn compact_number(n: f64) -> String {
+    if !n.is_finite() || n.abs() < 1000.0 {
+        return n.to_string();
+    }
+    // Round before picking a suffix so 999999 promotes to 1M.
+    let rounded = format!("{n:.2e}");
+    let (mantissa, exponent) = rounded.split_once('e').unwrap();
+    let power: usize = exponent.parse().unwrap();
+    if power >= 15 {
+        let short = mantissa.trim_end_matches('0').trim_end_matches('.');
+        return format!("{short}e{exponent}");
+    }
+    let suffix = ["", "K", "M", "B", "T"][power / 3];
+    let mut digits = mantissa.replace('.', "");
+    let decimals = 2 - power % 3;
+    if decimals != 0 {
+        digits.insert(digits.len() - decimals, '.');
+        digits.truncate(digits.trim_end_matches('0').trim_end_matches('.').len());
+    }
+    digits.push_str(suffix);
+    digits
 }
 
 /// Pure seeded PRNG — the splitmix64 finalizer over a 52-bit Weyl counter.
@@ -5504,7 +5533,7 @@ const TEXT_REPEAT_MAX_BYTES: usize = 4_000_000;
 /// [`builtin`] so the members the CHECKER knows about (for its
 /// unknown-member diagnostic and its suggestions) and the ones the
 /// interpreter DISPATCHES come from one place.
-pub const ALL_BUILTINS: [Builtin; 102] = [
+pub const ALL_BUILTINS: [Builtin; 103] = [
     Builtin::ListMap,
     Builtin::ListFilter,
     Builtin::ListFold,
@@ -5557,6 +5586,7 @@ pub const ALL_BUILTINS: [Builtin; 102] = [
     Builtin::MathPi,
     Builtin::TextConcat,
     Builtin::TextFromFloat,
+    Builtin::TextCompact,
     Builtin::TextFixed,
     Builtin::TextToBullets,
     Builtin::TextSplit,
@@ -5665,6 +5695,7 @@ pub fn builtin(path: &[String]) -> Option<Builtin> {
         "Map.fold" => Builtin::MapFold,
         "Text.concat" => Builtin::TextConcat,
         "Text.fromFloat" => Builtin::TextFromFloat,
+        "Text.compact" => Builtin::TextCompact,
         "Text.fixed" => Builtin::TextFixed,
         "Text.toBullets" => Builtin::TextToBullets,
         "Text.split" => Builtin::TextSplit,
@@ -5774,6 +5805,7 @@ pub fn builtin_name(b: Builtin) -> &'static str {
         Builtin::MapFold => "Map.fold",
         Builtin::TextConcat => "Text.concat",
         Builtin::TextFromFloat => "Text.fromFloat",
+        Builtin::TextCompact => "Text.compact",
         Builtin::TextFixed => "Text.fixed",
         Builtin::TextToBullets => "Text.toBullets",
         Builtin::TextSplit => "Text.split",
@@ -6041,6 +6073,7 @@ mod builtin_registry_tests {
                 | Builtin::MathSign
                 | Builtin::TextConcat
                 | Builtin::TextFromFloat
+                | Builtin::TextCompact
                 | Builtin::TextFixed
                 | Builtin::TextToBullets
                 | Builtin::TextSplit
@@ -6082,7 +6115,7 @@ mod builtin_registry_tests {
         }
         assert_eq!(
             ALL_BUILTINS.len(),
-            102,
+            103,
             "ALL_BUILTINS must list every Builtin"
         );
 
