@@ -543,7 +543,11 @@ impl<'m> Walker<'_, 'm> {
             ExprKind::Local { binding, .. } if !self.mutable.contains(&binding.0) => {
                 self.local_value(*self.lets.get(&binding.0)?, budget)
             }
-            ExprKind::Let { body, .. } => self.local_value(body, budget),
+            ExprKind::Let { binding, value, body, mutable, .. } => {
+                // A nested field may not have been visited by the ordinary walk.
+                self.bind_local(binding.0, value, *mutable);
+                self.local_value(body, budget)
+            }
             ExprKind::FieldAccess { object, field } => {
                 let record = self.local_value(object, budget)?;
                 let ExprKind::Record(fields) = &record.expr.kind else { return None };

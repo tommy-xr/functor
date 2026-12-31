@@ -485,6 +485,11 @@ fn local_record_results_are_charged_only_when_called() {
             true,
         ),
         ("let a = { mk: (x) => (y) => File.exists(y) } in a.mk(\"x\", \"y\")".into(), true),
+        (
+            "let a = { inner: { mk: () => let f = () => File.exists(\"x\") in f } } in \
+             a.inner.mk()()".into(),
+            true,
+        ),
         ("let a = { mk: () => { read: File.exists } } in a.mk().read(\"x\")".into(), true),
         ("let a = { mk: () => File.exists } in let b = a.mk() in true".into(), false),
         (format!("{factory} a.mk()()"), true),
