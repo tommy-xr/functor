@@ -12,8 +12,8 @@
 // crossfade state is plain data in the model, the blend weights derive from
 // `tts`, and time-travel replays a mid-fade frame exactly.
 //
-// Keys: 1-5 trigger states, 0 = auto-cycle (default, every 2.5s). Mashing
-// keys mid-fade shows the truncation policy on the right figure.
+// Keys: 1-5 trigger states, 0 = auto-cycle (default, every 2.5s). Press 4,
+// then 5 mid-fade. The right figure starts running from its blended pose.
 
 let init = {
   anim: Animator.start("idle", 0.0),

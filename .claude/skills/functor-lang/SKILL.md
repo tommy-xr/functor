@@ -1236,9 +1236,11 @@ let draw = (model, tts) =>
 `Animator.start(clip, tts)` starts a clip with no initial fade ·
 `Animator.play(clip, tts, state)` records a transition (replaying the current
 clip is a no-op) · `Animator.pose(state, fadeSeconds, tts)` derives an `Anim.t`
-using a smoothstep crossfade and clip-local playheads. A play during an
-in-flight transition uses the current clip as the new outgoing clip and
-restarts the fade; it does not snapshot the mid-blend pose.
+using a smoothstep crossfade and clip-local playheads. A play during a fade
+freezes the outgoing pair at the interruption and fades from that pose.
+Keep the fade duration constant across the transition, since the weights
+are derived at draw time. Further interruptions keep only the two newest
+outgoing clips and approximate the mix. State stays bounded and replayable.
 
 `Animator` is a reserved bundled namespace. A project that copied the earlier
 `examples/crossfade/animator.fun` should delete that sibling to use the bundled
