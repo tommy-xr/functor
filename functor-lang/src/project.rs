@@ -637,6 +637,12 @@ pub fn project_files_in(entry_path: &Path, root: Option<&Path>) -> std::io::Resu
     scan_project_dir(entry_path, root).map(|(kept, _skipped)| kept)
 }
 
+/// Canonical source directories, including empty ones that exporters must preserve.
+#[cfg(feature = "manifest")]
+pub fn project_source_dirs(entry: &Path, root: &Path) -> std::io::Result<Vec<PathBuf>> {
+    source_dirs(entry.parent().unwrap_or(root), entry, Some(root))
+}
+
 /// Scan the entry's directory, partitioning sibling `.fun`/`.funi` files into
 /// **kept** (the entry first, then loadable siblings whose stem is a valid module
 /// identifier — [`is_module_stem`]) and **skipped** (files that match the

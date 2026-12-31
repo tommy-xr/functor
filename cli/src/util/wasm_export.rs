@@ -109,7 +109,8 @@ name {RESERVED_ROOT:?} at the project root): {} — rename or move them",
     }
     if out.exists() {
         let destination = out.canonicalize()?;
-        if files.shared.values().any(|source| source.starts_with(&destination)) {
+        let dirs = functor_lang::project::project_source_dirs(&root.join(entry), root)?;
+        if dirs.iter().any(|source| source.starts_with(&destination)) {
             return Err(Error::other("refusing to erase shared sources inside dist/web"));
         }
         std::fs::remove_dir_all(&out)?;
@@ -335,20 +336,20 @@ mod tests {
         let dir = TestDir::new("shared-output");
         dir.write("game.fun", "let init = 0");
         dir.write("functor.json", r#"{"sources":["dist/web/shared"]}"#);
-        dir.write("dist/web/shared/common.fun", "let x = 1");
+        dir.write("dist/web/shared/notes.txt", "keep");
         let wd = dir.path().to_str().unwrap();
         let err = export_functor_lang_wasm(wd, "game.fun", false, "visible", "", "", &[]).unwrap_err();
         assert!(err.to_string().contains("refusing to erase"));
-        assert!(dir.path().join("dist/web/shared/common.fun").exists());
+        assert!(dir.path().join("dist/web/shared/notes.txt").exists());
     }
 
     #[tokio::test]
     async fn shared_modules_ship_without_other_files() {
         let dir = TestDir::new("shared");
-        dir.write("game/functor.json", r#"{"entry":"my game/game.fun","sources":["../shared"]}"#);
+        dir.write("game/functor.json", r#"{"entry":"my game/game.fun","sources":["../shared #25%"]}"#);
         dir.write("game/my game/game.fun", "let init = Common.answer");
-        dir.write("shared/common.fun", "let answer = 42");
-        dir.write("shared/private.txt", "skip");
+        dir.write("shared #25%/common.fun", "let answer = 42");
+        dir.write("shared #25%/private.txt", "skip");
         let root = dir.path().join("game");
         let wd = root.to_str().unwrap();
         let files = project_file_urls(wd, "my game/game.fun").unwrap();
@@ -360,6 +361,13 @@ mod tests {
         let export = export_functor_lang_wasm(wd, "my game/game.fun", false, "visible", "", "", &[]).unwrap();
         assert_eq!(fs::read_to_string(export.out_dir.join("__functor_shared/common.fun")).unwrap(), "let answer = 42");
         assert!(!export.out_dir.join("__functor_shared/private.txt").exists());
+        #[cfg(unix)]
+        {
+            let module = dir.path().join("shared #25%/common.fun");
+            fs::rename(&module, module.with_extension("old")).unwrap();
+            std::os::unix::fs::symlink("private.txt", module).unwrap();
+            assert_eq!(warp::test::request().path("/__functor_shared/common.fun").reply(&route).await.status(), 404);
+        }
     }
 
     #[test]

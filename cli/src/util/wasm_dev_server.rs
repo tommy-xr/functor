@@ -118,6 +118,10 @@ pub(super) fn shared_route(
         let file = files.get(p.as_str().trim_start_matches('/')).cloned();
         async move {
             let path = file.ok_or_else(warp::reject::not_found)?;
+            // An editor may have replaced a module or its parent since discovery.
+            if tokio::fs::canonicalize(&path).await.ok().as_ref() != Some(&path) {
+                return Err(warp::reject::not_found());
+            }
             tokio::fs::read_to_string(path).await.map_err(|_| warp::reject::not_found())
         }
     })
