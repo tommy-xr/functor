@@ -339,12 +339,12 @@ mod remote {
         // Refuse to parse OR cache a body that isn't the format the URL claims
         // (a CDN "soft 404" — HTTP 200 with an HTML error page — would panic
         // the glTF pipeline this run and, if cached, on every later run too).
-        verify_magic(&url, &bytes)?;
         disk(move || {
+            verify_magic(&url, &bytes)?;
             cache_write(&url, &bytes);
-            bytes
+            Ok(bytes)
         })
-        .await
+        .await?
     }
 
     /// Whether a VERIFIED disk-cache entry exists for `url` — the build-time

@@ -2650,8 +2650,8 @@ pub fn android_main(app: AndroidApp) {
                 physics_lines: false,
                 conn_commands: true,
             },
-            // A capture renders the newest frame.
-            lockstep || capture_due,
+            // A stale first frame would restart the previous project's downloads.
+            lockstep || capture_due || !debug.drawn,
         );
         let mut record = FrameRecord {
             steps: sub_frames.len() as u32,

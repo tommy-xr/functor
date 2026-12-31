@@ -742,7 +742,10 @@ mod tests {
             sim.frame(request(), false);
             sim.discard_project_asset_commands();
             enqueue("new.glb");
-            let mut commands = sim.frame(request(), true).unwrap().preload_commands;
+            // The first draw after replacement is lockstep, even in pipelined mode.
+            let fresh = sim.frame(request(), true).unwrap();
+            assert_eq!(fresh.seq, sim.posted());
+            let mut commands = fresh.preload_commands;
             commands.extend(sim.drain_preloads());
             assert_eq!(commands.len(), 1);
             assert_eq!(commands[0].locator, "new.glb");
