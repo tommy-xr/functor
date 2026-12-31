@@ -812,6 +812,14 @@ bodies: Page<BodySummary>,
  */
 contacts: Page<ContactSummary>, 
 /**
+ * Last 64 transitions, newest first, filtered before pagination.
+ */
+recent: Page<RecentContact>, 
+/**
+ * Older transitions were evicted before filtering by tag.
+ */
+history_evicted: boolean, 
+/**
  * What this read cannot tell.
  */
 unsupported: Array<string>, };
@@ -888,6 +896,16 @@ export type ProfileCommand = {
  * when left out.
  */
 frames: number, };
+
+export type RecentContact = { 
+/**
+ * Fixed physics step, starting at one.
+ */
+step: number, started: boolean, 
+/**
+ * Stops carry the pair alone. Starts include any available solver details.
+ */
+contact: ContactSummary, };
 
 /**
  * The oldest and newest frames of a recorded window, inclusive.

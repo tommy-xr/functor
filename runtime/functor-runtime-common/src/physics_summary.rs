@@ -1,6 +1,9 @@
 //! `GET /physics`: the simulated bodies by the game's tags, and which of them
 //! touch ([`crate::bounded_read`]).
 
+use std::collections::VecDeque;
+use std::sync::Arc;
+
 use serde::Serialize;
 
 use crate::bounded_read::{Page, PageBuilder, ReadQuery};
@@ -16,6 +19,10 @@ pub struct PhysicsSummary {
     /// `dynamic`: the solver pairs no others. One that touched and parted
     /// between two reads is not here.
     pub contacts: Page<ContactSummary>,
+    /// Last 64 transitions, newest first, filtered before pagination.
+    pub recent: Page<RecentContact>,
+    /// Older transitions were evicted before filtering by tag.
+    pub history_evicted: bool,
     /// What this read cannot tell.
     pub unsupported: &'static [&'static str],
 }
@@ -61,6 +68,60 @@ pub struct ContactSummary {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub impulse: Option<f32>,
+}
+
+impl ContactSummary {
+    fn new(world: &World, a: &str, b: &str, sensor: bool, touching: bool) -> Self {
+        let sample = if touching && !sensor { world.contact_sample(a, b) } else { None };
+        Self {
+            a: a.into(), b: b.into(), sensor,
+            point: sample.map(|s| s.0),
+            normal: sample.map(|s| s.1),
+            impulse: sample.map(|s| s.2),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct RecentContact {
+    /// Fixed physics step, starting at one.
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
+    pub step: u64,
+    pub started: bool,
+    /// Stops carry the pair alone. Starts include any available solver details.
+    pub contact: ContactSummary,
+}
+
+impl RecentContact {
+    pub(crate) fn new(world: &World, event: &physics::PhysicsEvent) -> Self {
+        let (a, b) = if event.a <= event.b { (&event.a, &event.b) } else { (&event.b, &event.a) };
+        Self {
+            step: world.frame(),
+            started: event.started,
+            contact: ContactSummary::new(world, a, b, event.sensor, event.started),
+        }
+    }
+}
+
+// Timeline snapshots share the queue and, after an edit, the unchanged tag strings.
+#[derive(Clone, Default)]
+pub(crate) struct ContactHistory {
+    items: Arc<VecDeque<Arc<RecentContact>>>,
+    pub(crate) evicted: bool,
+}
+
+impl ContactHistory {
+    pub(crate) const LIMIT: usize = 64;
+
+    pub(crate) fn push(&mut self, item: RecentContact) {
+        let items = Arc::make_mut(&mut self.items);
+        if items.len() == Self::LIMIT {
+            items.pop_back();
+            self.evicted = true;
+        }
+        items.push_front(Arc::new(item));
+    }
 }
 
 const UNSUPPORTED: &[&str] = &[
@@ -111,17 +172,21 @@ pub fn summarize(world: &World, query: &PhysicsQuery) -> PhysicsSummary {
         });
     }
     for (a, b, sensor) in world.touching(asked) {
-        contacts.push_with(|| {
-            let sample = if sensor { None } else { world.contact_sample(a, b) };
-            ContactSummary {
-                a: a.into(), b: b.into(), sensor,
-                point: sample.map(|s| s.0),
-                normal: sample.map(|s| s.1),
-                impulse: sample.map(|s| s.2),
-            }
-        });
+        contacts.push_with(|| ContactSummary::new(world, a, b, sensor, true));
     }
-    PhysicsSummary { bodies: bodies.finish(), contacts: contacts.finish(), unsupported: UNSUPPORTED }
+    let mut recent = PageBuilder::new(query.limit);
+    for item in world.history.items.iter() {
+        if asked(&item.contact.a) || asked(&item.contact.b) {
+            recent.push_with(|| item.as_ref().clone());
+        }
+    }
+    PhysicsSummary {
+        bodies: bodies.finish(),
+        contacts: contacts.finish(),
+        recent: recent.finish(),
+        history_evicted: world.history.evicted,
+        unsupported: UNSUPPORTED,
+    }
 }
 
 #[cfg(test)]
@@ -274,5 +339,51 @@ mod tests {
         let sensor = world(vec![slab("goal", [0.0, 0.0, 0.0]).as_sensor(), ball("ball", 0.0)]);
         let pair = serde_json::to_value(&summary(&sensor, "").contacts.items[0]).unwrap();
         assert_eq!(pair, serde_json::json!({"a":"ball", "b":"goal", "sensor":true}));
+    }
+
+    #[test]
+    fn recent_contacts_survive_separation_and_event_drain() {
+        let mut w = world(vec![slab("floor", [0.0, -0.5, 0.0]), ball("ball", 0.0)]);
+        assert_eq!(w.take_events().len(), 1);
+        let saved = w.clone();
+        w.queue_command(PhysicsCommand::ApplyImpulse { tag: "ball".into(), impulse: [0.0, 8.0, 0.0] });
+        for _ in 0..3 {
+            w.step_frame(crate::physics::FIXED_DT);
+        }
+        assert!(w.take_events().is_empty());
+        let data = serde_json::to_value(summary(&w, "tag=ball")).unwrap();
+        eprintln!("contacts={} recent={}", data["contacts"], data["recent"]);
+        assert_eq!(data["contacts"]["total"], 0);
+        let recent = &data["recent"]["items"];
+        assert_eq!(recent[0]["started"], false);
+        assert!(recent[0]["contact"].get("point").is_none());
+        assert_eq!(recent[1]["started"], true);
+        assert_eq!(recent[1]["step"], 1);
+        assert_eq!(recent[1]["contact"], serde_json::to_value(&summary(&saved, "").contacts.items[0]).unwrap());
+        assert_eq!(serde_json::to_value(summary(&saved, "")).unwrap()["recent"]["total"], 1);
+        assert_eq!(serde_json::to_value(summary(&w, "tag=other")).unwrap()["recent"]["total"], 0);
+        assert_eq!(serde_json::to_value(summary(&w, "limit=1")).unwrap()["recent"]["truncated"], true);
+        assert!(!summary(&w, "limit=1").history_evicted);
+        w.restore(&saved.snapshot()).unwrap();
+        assert_eq!(summary(&w, "").recent.total, 0);
+    }
+
+    #[test]
+    fn history_eviction_is_independent_of_the_page_limit() {
+        let mut bodies = vec![slab("goal", [0.0; 3]).as_sensor()];
+        bodies.extend((0..12).map(|i| ball(&format!("b{i}"), 0.0)));
+        let mut w = world(bodies);
+        let all = summary(&w, "");
+        assert!(all.history_evicted);
+        assert_eq!(all.recent.total, 64);
+        assert!(!all.recent.truncated);
+        assert!(all.recent.items.iter().all(|item| item.step == 1));
+        let page = summary(&w, "limit=2");
+        assert!(page.recent.truncated);
+        assert_eq!(page.recent.items, all.recent.items[..2]);
+        // A second substep must not copy the undrained first substep again.
+        let before = w.history.items.front().unwrap().clone();
+        w.step_fixed();
+        assert!(w.history.items.iter().any(|item| Arc::ptr_eq(item, &before)));
     }
 }
