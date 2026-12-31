@@ -126,7 +126,9 @@ name {RESERVED_ROOT:?} at the project root): {} — rename or move them",
         .iter()
         .filter_map(|dir| std::fs::canonicalize(root.join(dir)).ok())
         .collect();
-    copy_project(root, &out, true, &skip, &mut stats)?;
+    // Copy local shared modules only through open_shared, at their reserved URLs.
+    let shared = files.shared.values().cloned().collect();
+    copy_project(&root.canonicalize()?, &out, true, &skip, &shared, &mut stats)?;
 
     if !files.shared.is_empty() {
         std::fs::create_dir(out.join("__functor_shared"))?;
@@ -184,6 +186,7 @@ fn copy_project(
     dst: &Path,
     is_root: bool,
     skip: &[PathBuf],
+    shared: &std::collections::HashSet<PathBuf>,
     stats: &mut CopyStats,
 ) -> Result<(), Error> {
     std::fs::create_dir_all(dst)?;
@@ -198,9 +201,12 @@ fn copy_project(
             continue;
         }
         let from = entry.path();
+        if shared.contains(&from) {
+            continue;
+        }
         let skipped = || {
             std::fs::canonicalize(&from)
-                .is_ok_and(|target| skip.iter().any(|dir| target.starts_with(dir)))
+                .is_ok_and(|target| shared.contains(&target) || skip.iter().any(|dir| target.starts_with(dir)))
         };
         let to = dst.join(&name);
         // no-follow, so symlinks are decided here and never recursed into
@@ -217,7 +223,7 @@ fn copy_project(
             }
         } else if file_type.is_dir() {
             if !skipped() {
-                copy_project(&from, &to, false, skip, stats)?;
+                copy_project(&from, &to, false, skip, shared, stats)?;
             }
         } else {
             stats.bytes += std::fs::copy(&from, &to)?;
@@ -353,6 +359,11 @@ mod tests {
         let route = crate::util::wasm_dev_server::project_route(dir.path().canonicalize().unwrap(), files.shared);
         assert_eq!(warp::test::request().path("/my%20shared/common.fun").reply(&route).await.status(), 404);
         assert_eq!(warp::test::request().path("/__functor_shared/common.fun").reply(&route).await.status(), 200);
+        assert_eq!(warp::test::request().path("/MY%20SHARED/Common.fun").reply(&route).await.status(), 404);
+        let wd = dir.path().to_str().unwrap();
+        let export = export_functor_lang_wasm(wd, "game.fun", false, "visible", "", "", &[]).unwrap();
+        assert!(!export.out_dir.join("my shared/common.fun").exists());
+        assert_eq!(fs::read_to_string(export.out_dir.join("__functor_shared/common.fun")).unwrap(), "let answer = 42");
     }
 
     #[tokio::test]

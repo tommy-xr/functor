@@ -158,9 +158,11 @@ pub(super) fn project_route(
     files: HashMap<String, PathBuf>,
 ) -> impl Filter<Extract = (impl warp::Reply,), Error = warp::Rejection> + Clone {
     // A local shared module must not also be served by the ordinary asset route.
-    let paths: std::collections::HashSet<_> = files.values().cloned().collect();
+    // Fold case for the default macOS and Windows filesystems.
+    let paths: std::collections::HashSet<_> = files.values()
+        .map(|path| path.to_string_lossy().to_lowercase()).collect();
     let assets = warp::fs::dir(root).and_then(move |file: warp::filters::fs::File| {
-        std::future::ready(if paths.contains(file.path()) {
+        std::future::ready(if !paths.is_empty() && paths.contains(&file.path().to_string_lossy().to_lowercase()) {
             Err(warp::reject::not_found())
         } else {
             Ok(file)
