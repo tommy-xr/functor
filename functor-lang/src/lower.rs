@@ -1105,7 +1105,10 @@ with `unit {suffix} = SomeFn` (a `(float) => 't` function), or write the call it
                             span: binder.span,
                         });
                     }
-                    let source = self.expr(binder.source)?;
+                    let source = match binder.source {
+                        ast::ForallSource::Explicit(expr) => self.expr(expr)?,
+                        ast::ForallSource::Derived(ty) => self.generator(&ty)?,
+                    };
                     let binding = BindingId(self.next_binding);
                     self.next_binding += 1;
                     vars.push((binder.name.clone(), binding, false));
@@ -1131,6 +1134,30 @@ with `unit {suffix} = SomeFn` (a `(float) => 't` function), or write the call it
             }
         }
         Ok(())
+    }
+
+    /// Lower a typed binder to the same Gen.t source as an explicit binder.
+    fn generator(&mut self, ty: &ast::TypeName) -> Result<Expr, LowerError> {
+        let span = ty.span;
+        let name = match (ty.name.as_str(), ty.args.as_slice()) {
+            ("bool", []) => "Gen.bool",
+            ("float", []) => "Gen.number",
+            ("string", []) => "Gen.string",
+            _ => return Err(LowerError {
+                code: Code::NameUnknownType,
+                message: format!("cannot derive a generator for `{}`; use `x in source` with a List or Gen.t", ty.name),
+                span,
+            }),
+        };
+        let gen = Expr { id: self.expr_id(), kind: ExprKind::Global(name.into()), span };
+        if name == "Gen.bool" {
+            return Ok(gen);
+        }
+        Ok(Expr {
+            id: self.expr_id(),
+            kind: ExprKind::Call { callee: Box::new(gen), args: vec![] },
+            span,
+        })
     }
 
     /// Canonicalize a type annotation (see the module docs): this module's

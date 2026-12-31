@@ -543,13 +543,13 @@ in a `.fun` file"
 
     /// `forall (x in …` or `forall 20 …` right after `expect`. Contextual:
     /// `forall` is only a keyword followed by a number or a parenthesized
-    /// `name in`, so `expect forall(x)` still calls a function named `forall`.
+    /// `name in` or `name:`, so `expect forall(x)` still calls a function named `forall`.
     fn at_forall(&self) -> bool {
         matches!(self.peek_kind(), TokenKind::Ident(word) if word == "forall")
             && (matches!(self.nth_kind(1), TokenKind::Number(_))
                 || self.nth_kind(1) == &TokenKind::LParen
                     && matches!(self.nth_kind(2), TokenKind::Ident(_))
-                    && self.nth_kind(3) == &TokenKind::In)
+                    && matches!(self.nth_kind(3), TokenKind::In | TokenKind::Colon))
     }
 
     /// The `20` of `forall 20 (x in g) =>`.
@@ -574,11 +574,18 @@ in a `.fun` file"
         let mut binders: Vec<ForallBinder> = Vec::new();
         loop {
             let (name, name_span) = self.expect_ident("a binder name")?;
-            self.expect(TokenKind::In, "`in`")?;
-            let source = self.expr()?;
+            let (source, end) = if let Some(ty) = self.opt_binding_annotation()? {
+                let end = ty.span;
+                (ForallSource::Derived(ty), end)
+            } else {
+                self.expect(TokenKind::In, "`in` or `:`")?;
+                let expr = self.expr()?;
+                let end = expr.span;
+                (ForallSource::Explicit(expr), end)
+            };
             binders.push(ForallBinder {
                 name,
-                span: name_span.to(source.span),
+                span: name_span.to(end),
                 source,
             });
             if self.peek_kind() == &TokenKind::Comma {
