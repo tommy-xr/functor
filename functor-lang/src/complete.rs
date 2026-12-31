@@ -791,7 +791,10 @@ fn collect_binders_in_scope(expr: &Expr, offset: usize, out: &mut Vec<(String, B
         ExprKind::Lambda { params, body, .. } => {
             if scope_contains(body.span, offset) {
                 for param in params.iter() {
-                    out.push((param.name.clone(), param.binding, false));
+                    // Tuple components enter scope through the lowered match.
+                    if !param.name.starts_with('(') {
+                        out.push((param.name.clone(), param.binding, false));
+                    }
                 }
             }
             collect_binders_in_scope(body, offset, out);

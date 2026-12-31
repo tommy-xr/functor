@@ -453,7 +453,9 @@ pub struct Field {
 /// A lambda parameter with its optional type annotation.
 #[derive(Debug)]
 pub struct Param {
+    /// The display name of a tuple parameter is its source pattern.
     pub name: String,
+    pub pattern: Option<Pattern>,
     pub ty: Option<TypeName>,
     pub span: Span,
 }
