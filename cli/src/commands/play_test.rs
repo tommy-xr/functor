@@ -185,11 +185,7 @@ fn run(game: &Game, replay: Option<Replay>, games: u64, flags: &[(&str, String)]
     emit(Event::Diagnostic {
         severity: Severity::Error,
         code: functor_lang::Code::PlayFailed,
-        file: None,
-        line: None,
-        col: None,
-        end_line: None,
-        end_col: None,
+        at: None,
         message,
         source_line: None,
         related: Vec::new(),
