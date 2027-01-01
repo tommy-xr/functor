@@ -84,6 +84,13 @@ pub struct StagedAssets {
 }
 
 impl PushCache {
+    // Claim the load before checking its candidate. A competing sync must
+    // fail before it retires the ticket needed to retry a missing file.
+    #[must_use]
+    pub fn hold_replacements(&self) -> Arc<()> {
+        self.replacements.lock().unwrap().loading.clone()
+    }
+
     pub fn set_running(&self, session: Option<u64>) {
         let mut pushes = self.staged.lock().unwrap();
         let mut running = self.running.lock().unwrap();
@@ -94,7 +101,7 @@ impl PushCache {
         *running = session;
         if session.is_none() {
             *self.lifetime.lock().unwrap() = Arc::new(());
-            *self.last_replacement.lock().unwrap() = None;
+            self.replacements.lock().unwrap().latest = None;
         }
         self.end();
         #[cfg(not(target_arch = "wasm32"))]
@@ -276,7 +283,11 @@ impl PushCache {
         let lifetime = if live {
             self.lifetime()
         } else {
-            *self.last_replacement.lock().unwrap() = Some(stage.identity.clone());
+            let mut replacements = self.replacements.lock().unwrap();
+            if Arc::strong_count(&replacements.loading) > 1 {
+                return Err("a project is loading".into());
+            }
+            replacements.latest = Some(stage.identity.clone());
             transfer
         };
         guard.retain(|s| s.session != session);
@@ -291,6 +302,12 @@ struct ManifestOrder {
     accepted: u64,
 }
 
+#[derive(Default)]
+struct Replacements {
+    latest: Option<Arc<()>>,
+    loading: Arc<()>,
+}
+
 pub struct PushCache {
     manifests: Mutex<ManifestOrder>,
     progress: Mutex<Option<crate::load_status::Transfer>>,
@@ -298,7 +315,7 @@ pub struct PushCache {
     cap: u64,
     running: Mutex<Option<u64>>,
     lifetime: Mutex<Arc<()>>,
-    last_replacement: Mutex<Option<Arc<()>>>,
+    replacements: Mutex<Replacements>,
     staged: Mutex<Vec<Stage>>,
     /// Path → hash for a legacy push.
     expected: Mutex<HashMap<String, String>>,
@@ -315,7 +332,7 @@ impl PushCache {
             progress: Mutex::default(),
             running: Mutex::new(None),
             lifetime: Mutex::new(Arc::new(())),
-            last_replacement: Mutex::new(None),
+            replacements: Mutex::default(),
             staged: Mutex::new(Vec::new()),
             expected: Mutex::new(HashMap::new()),
             writer: Mutex::new(None),

@@ -3661,6 +3661,17 @@ mod tests {
         assert!(Candidate::new(waiting, &active).is_err());
         // Deliver an older completed batch after the newer sync was acknowledged.
         let ready = Candidate::new(sync(24), &active).unwrap();
+        let retry = || ready.start(functor_runtime_common::debug_protocol::ProjectSession {
+            id: 24, entry_dir: String::new(),
+        });
+        let hold = cache.hold_replacements();
+        retry().unwrap();
+        let contender = "?stage=25";
+        super::post_push_manifest(&other.to_string(), &[], &[], contender).unwrap();
+        let status = super::post_asset_manifest(&addr, &[], contender).unwrap().0;
+        assert_eq!(status, 409);
+        drop(hold);
+        retry().unwrap();
         let delayed = sync(20);
         assert!(ready.start(functor_runtime_common::debug_protocol::ProjectSession {
             id: 24, entry_dir: String::new(),

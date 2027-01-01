@@ -925,8 +925,8 @@ struct DebugLoopState {
     /// `/frames`, `/spikes`, `/state.frame_stats`.
     telemetry: FrameTelemetry,
     /// The `/load-project` waiting on a load job, where its status arrives,
-    /// and the project name it declared: answered when it lands.
-    pending_load: Option<(mpsc::Sender<Result<String, String>>, mpsc::Receiver<Result<String, String>>, Option<String>)>,
+    /// its project name and the hold on competing syncs.
+    pending_load: Option<(mpsc::Sender<Result<String, String>>, mpsc::Receiver<Result<String, String>>, Option<String>, Option<Arc<()>>)>,
     /// Pushed reloads, for the head-locked indicator and `/state.reload`.
     reload: ReloadIndicator,
     /// Why `Xr.streamCamera`'s camera is not open, while wanted.
@@ -1577,6 +1577,7 @@ desktop runtime's --headless/--debug-port path"
             });
         }
         DebugRequest::LoadProject(files, role, host, response) => {
+            let hold = functor_runtime_common::push_cache::installed().map(|cache| cache.hold_replacements());
             let candidate = if host.staged && !files.is_empty() {
                 let reader = debug.candidate.as_ref().ok_or_else(|| "no staged assets".to_string())
                     .and_then(|c| c.start(host.session.clone().expect("validated staged session")));
@@ -1643,7 +1644,7 @@ desktop runtime's --headless/--debug-port path"
             });
             match begun {
                 Ok((_, true)) => {
-                    if let Some((superseded, ..)) = debug.pending_load.replace((response, landed, name)) {
+                    if let Some((superseded, ..)) = debug.pending_load.replace((response, landed, name, hold)) {
                         let _ = superseded.send(Err("superseded by a newer /load-project".to_string()));
                     }
                 }
@@ -1656,6 +1657,7 @@ desktop runtime's --headless/--debug-port path"
                 done => {
                     let result = launch(done.map(|(status, _)| status), Start::Load, session, sim, clock, debug, asset_cache, scene_context, passthrough, environment_depth);
                     debug.loaded(&result, name, audio, sim, device_files, scene_context);
+                    drop(hold);
                     let _ = response.send(result);
                 }
             }
@@ -2479,11 +2481,12 @@ pub fn android_main(app: AndroidApp) {
         if debug.pending_load.is_some() {
             sim.call(|g| g.poll_load());
         }
-        let landed = debug.pending_load.as_ref().and_then(|(_, landed, _)| landed.try_recv().ok());
+        let landed = debug.pending_load.as_ref().and_then(|(_, landed, ..)| landed.try_recv().ok());
         if let Some(result) = landed {
             let result = launch(result, Start::Load, &session, &mut sim, &mut clock, &mut debug, &asset_cache, &scene_context, &passthrough, &environment_depth);
-            if let Some((response, _, name)) = debug.pending_load.take() {
+            if let Some((response, _, name, hold)) = debug.pending_load.take() {
                 debug.loaded(&result, name, &mut audio, &mut sim, &device_files, &scene_context);
+                drop(hold);
                 let _ = response.send(result);
             }
         }
