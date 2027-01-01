@@ -575,7 +575,10 @@ fn within_counts_nested_calls_and_survives_property_testing() {
 
 #[test]
 fn within_rejects_ambiguous_or_non_literal_limits() {
-    for bound in ["within 2.5 steps", "within -1 steps", "within x steps", "within 2", "within 2 steps within 3 steps"] {
+    for bound in [
+        "within 2.5 steps", "within 1.00000000000000001 steps", "within 9007199254740992 steps",
+        "within -1 steps", "within x steps", "within 2", "within 2 steps within 3 steps",
+    ] {
         parse_err(&format!("let id = (x) {bound} => x"));
     }
     assert_eq!(call("let within = (steps) => steps", "within(4.0)").unwrap(), "4");

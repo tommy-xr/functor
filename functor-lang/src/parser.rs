@@ -1949,8 +1949,15 @@ function a contract, name it with a top-level `let`",
                 let TokenKind::Number(n) = *self.peek_kind() else {
                     return self.error("a whole number of steps after `within`");
                 };
-                if n.fract() != 0.0 || !(0.0..=9_007_199_254_740_991.0).contains(&n) {
-                    return self.error("a nonnegative, exactly representable whole step count");
+                // Check the spelling too. A fractional literal can round to an integer.
+                let token = self.peek().span;
+                let digits = &self.src[token.start - self.base..token.end - self.base];
+                if !digits.bytes().all(|b| b.is_ascii_digit()) || n > 9_007_199_254_740_991.0 {
+                    return Err(ParseError {
+                        code: Code::ParseForm,
+                        message: format!("write a step count in decimal digits from 0 to 9007199254740991, got `{digits}`"),
+                        span: token,
+                    });
                 }
                 let span = self.bump().span;
                 let end = self.expect(TokenKind::Ident("steps".into()), "`steps` after the bound")?;

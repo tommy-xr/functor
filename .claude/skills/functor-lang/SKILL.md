@@ -759,8 +759,8 @@ expect forall 20 (mm in Gen.float(0.0, 40.0)) => clamp(mm) >= 0.0  // 20 cases
 ### Function contracts (`requires` / `ensures` / `within`)
 
 `let make = (n) within 501 steps => List.range(n)` checks the cost of
-each completed body when contracts are enabled. Use one nonnegative whole
-number literal. Meeting the limit exactly passes. The function's own call,
+each completed body when contracts are enabled. Write the limit in decimal
+digits from 0 to 9007199254740991. Meeting the limit exactly passes. The function's own call,
 preconditions and postconditions are outside that count. Calls inside the
 body count, including their checked contracts. A property case can cost
 more than the function it calls.
