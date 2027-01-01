@@ -1029,6 +1029,8 @@ impl DebugLoopState {
         match result {
             Ok(_) => {
                 link::set_project(name);
+                // Only a successful competing load supersedes a staged replacement.
+                self.candidate = None;
                 self.running_session = files.session();
                 if let Some(cache) = functor_runtime_common::push_cache::installed() {
                     cache.set_running(self.running_session.as_ref().filter(|_| staged).map(|s| s.id));
@@ -1611,7 +1613,6 @@ desktop runtime's --headless/--debug-port path"
             debug.failed_load_at = None;
             // Cancel queued reads before the reader can see the next host.
             if !debug.loading_staged {
-                debug.candidate = None;
                 if previous != host.session || host.session.is_none() {
                     audio.player.retry_reads();
                     debug.audio_session_changed = true;
