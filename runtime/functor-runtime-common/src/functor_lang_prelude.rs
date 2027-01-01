@@ -8895,11 +8895,20 @@ in this file (they quote `90deg` / `1.5rad` / `0.5s` / `500ms`) and this list to
     }
 
     #[test]
+    fn distance_rejects_overflow_at_the_vector_constructor() {
+        let src = "let main = () => let v = Vec3.make(1e100, 0.0, 0.0) in Vec3.distance(v, v)";
+        let error = eval_with_prelude(src).err().expect("outside the f32 range");
+        assert!(error.contains("expected a finite number"), "{error}");
+    }
+
+    #[test]
     fn nonnegative_measurements_check_the_real_host() {
         for (module, name, call, expected) in [
             ("Vec3", "length", "Vec3.length(Vec3.make(3.0, 4.0, 0.0))", 5.0),
             ("Vec3", "distance", "Vec3.distance(Vec3.make(1.0, 2.0, 3.0), Vec3.make(1.0, 2.0, 3.0))", 0.0),
             ("Solid", "volume", "Solid.volume(Solid.box(2.0, 3.0, 4.0))", 24.0),
+            ("Solid", "volume", "Solid.volume(Solid.translate(Vec3.make(-1e8, -1e8, -1e8), Solid.box(1.0, 1.0, 1.0)))", 1.0),
+            ("Solid", "volume", "Solid.volume(Solid.mirror({ normal: Vec3.make(1.0, 0.0, 0.0), offset: 2.0 }, Solid.box(2.0, 3.0, 4.0)))", 24.0),
         ] {
             let src = format!("let main = () => {call}");
             let value = eval_with_prelude(&src).unwrap();

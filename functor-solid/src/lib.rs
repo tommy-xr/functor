@@ -641,6 +641,22 @@ mod tests {
     }
 
     #[test]
+    fn signed_volume_survives_large_translations() {
+        let mut pair = Mesh::default();
+        for d in [-1e8, 1e8] {
+            let cube = arc(Solid::Box { size: [1.0; 3] }).translate([d; 3]);
+            let mut mesh = cube.mesh().unwrap();
+            assert_eq!(mesh.volume(), 1.0);
+            pair.extend(&mesh);
+            for face in &mut mesh.triangles {
+                face.swap(1, 2);
+            }
+            assert_eq!(mesh.volume(), -1.0);
+        }
+        assert_eq!(pair.volume(), 2.0);
+    }
+
+    #[test]
     fn cube_is_twelve_closed_triangles_of_exact_volume() {
         let mesh = Solid::Box { size: [10.0; 3] }.mesh().unwrap();
         assert_eq!(mesh.triangles.len(), 12);

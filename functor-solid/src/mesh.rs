@@ -67,11 +67,17 @@ impl Mesh {
 
     /// Signed volume (divergence theorem); positive when facing outward.
     pub fn volume(&self) -> f64 {
+        // A closed surface has the same signed volume around any origin.
+        // Use local edges so a large translation cannot swamp the face area.
+        let Some(first) = self.triangles.first() else {
+            return 0.0;
+        };
+        let origin = Vector3::from(self.vertices[first[0] as usize]);
         self.triangles
             .iter()
             .map(|&[a, b, c]| {
                 let [a, b, c] = [a, b, c].map(|i| Vector3::from(self.vertices[i as usize]));
-                a.dot(b.cross(c))
+                (a - origin).dot((b - a).cross(c - a))
             })
             .sum::<f64>()
             / 6.0
