@@ -119,21 +119,21 @@ let plum = Color.rgb(0.45, 0.07, 0.42)
 let amber = Color.rgb(0.98, 0.72, 0.36)
 let white = Color.rgb(0.97, 0.96, 1.0)
 
-// The sky from the horizon up, as { up: 0 to 1, r, g, b }.
+// Sky stops, from the horizon (0) to the zenith (1).
 let sky = [
-  { up: 0.0, r: 1.0, g: 0.50, b: 0.36 },
-  { up: 0.16, r: 0.86, g: 0.20, b: 0.52 },
-  { up: 0.40, r: 0.36, g: 0.10, b: 0.56 },
-  { up: 0.70, r: 0.13, g: 0.06, b: 0.36 },
-  { up: 1.0, r: 0.05, g: 0.03, b: 0.18 },
+  { up: 0.0, color: Color.rgb(1.0, 0.50, 0.36) },
+  { up: 0.16, color: Color.rgb(0.86, 0.20, 0.52) },
+  { up: 0.40, color: Color.rgb(0.36, 0.10, 0.56) },
+  { up: 0.70, color: Color.rgb(0.13, 0.06, 0.36) },
+  { up: 1.0, color: Color.rgb(0.05, 0.03, 0.18) },
 ]
 let skyColor = (up: float): Color.t =>
   let above = sky |> List.find((s) => s.up >= up) in
   let below = sky |> List.filter((s) => s.up <= up) |> List.last in
-  let lo = below |> Option.defaultValue({ up: 0.0, r: 0.0, g: 0.0, b: 0.0 }) in
+  let lo = below |> Option.defaultValue({ up: 0.0, color: Color.rgb(0.0, 0.0, 0.0) }) in
   let hi = above |> Option.defaultValue(lo) in
   let t = if hi.up > lo.up then (up - lo.up) / (hi.up - lo.up) else 0.0 in
-  Color.rgb(lo.r |> Math.lerp(hi.r, t), lo.g |> Math.lerp(hi.g, t), lo.b |> Math.lerp(hi.b, t))
+  lo.color |> Color.lerp(hi.color, t)
 // Thin strips, built once: the sky doesn't change. One unit wide, to stretch.
 let strips = 48.0
 let skyStrips =

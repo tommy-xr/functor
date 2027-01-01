@@ -4,6 +4,10 @@
 use std::process::Command;
 
 fn json_events(command: &str, config: &str, files: &[(&str, &str)]) -> Vec<serde_json::Value> {
+    formatted_events("--json", command, config, files)
+}
+
+fn formatted_events(flag: &str, command: &str, config: &str, files: &[(&str, &str)]) -> Vec<serde_json::Value> {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path().join("project");
     std::fs::create_dir(&dir).unwrap();
@@ -13,7 +17,7 @@ fn json_events(command: &str, config: &str, files: &[(&str, &str)]) -> Vec<serde
     }
     let run = Command::new(env!("CARGO_BIN_EXE_functor"))
         .current_dir(&dir)
-        .arg("--json")
+        .arg(flag)
         .args(command.split(' '))
         .output()
         .unwrap();
@@ -173,4 +177,73 @@ fn an_errored_expect_points_to_the_failing_contract_clause() {
     assert_eq!((&cause["end_line"], &cause["end_col"]), (&3.into(), &19.into()));
     assert!(cause["message"].as_str().unwrap().contains("`requires x < 2.0`"), "{cause}");
     assert!(failed.get("related").is_none(), "{failed}");
+}
+
+#[test]
+fn check_reports_the_same_static_diagnostics_as_test_and_build() {
+    for src in [
+        "let = 3\n",
+        "let a = nope\n",
+        "let a = 1.0 + \"x\"\n",
+        "let tick = (m, dt, tts) => if File.exists(Path.of(\"a\")) then m else m\n",
+    ] {
+        let run = |command| events(command, ONE, &[("game.fun", src)]);
+        let expected = run("build");
+        assert!(expected[0].starts_with("diagnostic "), "{expected:?}");
+        assert_eq!(run("check"), expected);
+        assert_eq!(run("test"), expected);
+    }
+}
+
+#[test]
+fn check_skips_game_execution_and_asset_refresh() {
+    let dir = tempfile::tempdir().unwrap();
+    let write = |name: &str, text: &str| std::fs::write(dir.path().join(name), text).unwrap();
+    write("functor.json", ONE);
+    write("game.fun", r#"
+let settings = (x: float) requires x > 0.0 => Config.create()
+let config = settings(0.0)
+let model = Asset.model("missing.glb")
+expect false
+"#);
+    write("sound.wav", "");
+    let run = Command::new(env!("CARGO_BIN_EXE_functor"))
+        .current_dir(dir.path())
+        .args(["--json", "check"])
+        .output().unwrap();
+    assert!(run.status.success(), "{run:?}");
+    assert!(!dir.path().join("assets.fun").exists());
+    assert!(String::from_utf8(run.stdout).unwrap().contains("functor_lang_loaded"));
+}
+
+#[test]
+fn a_contract_error_locates_the_false_conjunct() {
+    let src = "let f = (x: float) requires x > 0.0 && x < 2.0 => x\nexpect f(2.0) == 2.0\n";
+    let events = json_events("test", ONE, &[("game.fun", src)]);
+    let event = events.iter().find(|e| e["code"] == "expect.error").unwrap();
+    let cause = &event["related"][0];
+    assert_eq!(cause["line"], 1);
+    assert_eq!(cause["end_line"], 1);
+    assert_eq!(cause["col"], 40);
+    assert_eq!(cause["end_col"], 47);
+    assert!(cause["message"].as_str().unwrap().contains("(2 < 2)"), "{cause}");
+}
+
+#[test]
+fn diagnostic_format_groups_the_primary_location() {
+    for command in ["check", "test", "build"] {
+        let events = formatted_events("--diagnostic-format=json", command, ONE, &[("game.fun", "let a = nope\n")]);
+        let diagnostic = events.iter().find(|e| e["code"] == "name.unknown").unwrap();
+        for field in ["file", "line", "col", "end_line", "end_col"] {
+            assert_eq!(diagnostic["primary"][field], diagnostic[field], "{diagnostic}");
+        }
+        assert_eq!(diagnostic["primary"]["col"], 9);
+    }
+    let src = "let f = (x: float) requires x > 0.0 && x < 2.0 => x\nexpect f(2.0) == 2.0\n";
+    let events = formatted_events("--diagnostic-format=json", "test", ONE, &[("game.fun", src)]);
+    let e = events.iter().find(|e| e["code"] == "expect.error").unwrap();
+    assert_eq!(e["primary"]["line"], 2);
+    assert_eq!(e["related"][0]["col"], 40);
+    assert_eq!(e["related"][0]["end_col"], 47);
+    assert!(json_events("test", ONE, &[("game.fun", src)]).iter().all(|e| e.get("primary").is_none()));
 }

@@ -316,6 +316,51 @@ fn recursion_meets_the_depth_cap_cleanly() {
     assert_eq!((deepest(""), deepest("requires n >= 0.0 ensures result == 0.0")), (Some(126), Some(83)));
 }
 
+#[test]
+fn tuple_parameters_are_one_argument_and_scope_over_contracts() {
+    let def = "let f = ((a, _): (float, bool), (x, y)) requires a > 0.0 ensures result >= x => a + x + y";
+    assert_eq!(call(def, "f((2.0, true))((3.0, 4.0))").unwrap(), "9");
+    assert!(message(call(def, "f((0.0, false), (3.0, 4.0))")).contains("requires a > 0.0"));
+    let fold = "let main = () => [2.0, 3.0] |> List.fold(((sum, n), x) => (sum + x, n + 1.0), (0.0, 0.0))";
+    assert_eq!(run(fold).unwrap(), "(5, 2)");
+    assert_eq!(run("let main = () => (((x, _)) => () => x)((3.0, true))()").unwrap(), "3");
+    assert!(!diagnostics("let f = ((a, b)) => a\nlet x = f(2.0)").is_empty());
+}
+
+#[test]
+fn tuple_parameter_names_have_one_scope() {
+    for src in [
+        "let f = ((x, x)) => x",
+        "let f = ((x, _), x) => x",
+        "let f = (x, (x, _)) => x",
+        "let f = ((x, _), (x, _)) => x",
+        "let f = ((result, _)) ensures result > 0.0 => result",
+    ] {
+        let err = functor_lang::lower(functor_lang::parse(src).unwrap()).unwrap_err();
+        assert!(err.message.contains("duplicate") || err.message.contains("result"), "{src}");
+    }
+    assert!(functor_lang::parse("let f = ((true, _)) => 1.0").is_err());
+    let too_many = format!("let f = ({}) => 1.0", "(_, _),".repeat(1000));
+    assert!(functor_lang::parse(&too_many).is_err());
+}
+
+#[test]
+fn tuple_parameter_binders_are_visible_to_the_editor() {
+    let src = "let f = ((amount, _): (float, bool), rate: float, (limit, _)) => amount + rate";
+    let project = load_single_source("Game", src).unwrap_or_else(|e| panic!("{}", e.render()));
+    let (_, types) = functor_lang::check_with_types(&project.module);
+    let at = src.rfind("amount").unwrap();
+    let binder = definition_span(&project.module, at).unwrap();
+    assert_eq!(binder.start, src.find("amount").unwrap());
+    assert_eq!(hover_text(&project.module, &types, binder.start).unwrap().1, "amount : float");
+    let items = complete(&project, "Game", None, src, at);
+    assert!(items.iter().any(|i| i.label == "amount"));
+    assert!(!items.iter().any(|i| i.label.starts_with('(')));
+    let annotation = src.rfind("float").unwrap();
+    let items = complete(&project, "Game", None, src, annotation);
+    assert!(!items.iter().any(|i| matches!(i.label.as_str(), "amount" | "rate" | "limit")));
+}
+
 // --- Tests and tools ---
 
 #[test]
@@ -463,4 +508,44 @@ fn no_clauses_leave_no_trace() {
     let module = module("let f = (x) => x");
     let ExprKind::Lambda { body, .. } = &module.defs[0].value.kind else { panic!() };
     assert!(matches!(body.kind, ExprKind::Local { .. }));
+}
+
+#[test]
+fn a_contract_points_to_the_first_false_conjunct() {
+    let def = "let f = (x: float) requires x > 0.0 && (x < 5.0 && x < 4.0) => x";
+    let (msg, at) = call(def, "f(5.0)").unwrap_err();
+    assert_eq!(at, "x < 5.0");
+    assert!(msg.contains("(5 < 5)"), "{msg}");
+    assert_eq!(call(def, "f(0.0)").unwrap_err().1, "x > 0.0");
+    assert_eq!(call(def, "f(3.0)").unwrap(), "3");
+
+    let def = "let f = (x: float) ensures true && result > 0.0 && result < 4.0 => x";
+    let (msg, at) = call(def, "f(6.0)").unwrap_err();
+    assert_eq!(at, "result < 4.0");
+    assert!(msg.contains("(6 < 4)") && msg.ends_with("returned 6"), "{msg}");
+}
+
+#[test]
+fn a_contract_keeps_disjunctions_intact_and_skips_later_operands() {
+    let def = "let bad = () requires false => true
+let f = (x: float) requires (x < 0.0 || x > 2.0) && bad() => x";
+    let (msg, at) = call(def, "f(1.0)").unwrap_err();
+    assert!(at.contains("x < 0.0 || x > 2.0") && !at.contains("bad"), "{at}");
+    assert!(msg.contains("contract of `f`"), "{msg}");
+    assert!(message(call(def, "f(3.0)")).contains("contract of `bad`"));
+}
+
+#[test]
+fn release_erasure_removes_clauses_inside_tuple_parameters() {
+    for (param, arg) in [("x", "1.0"), ("(x, _)", "(1.0, true)")] {
+        for clause in ["requires x < 0.0", "ensures result < 0.0"] {
+            let src = format!("let f = ({param}) {clause} => x + 1.0\nlet main = () => f({arg})");
+            assert!(run(&src).is_err());
+            let mut release = module(&src);
+            assert!(check(&release).is_empty());
+            release.erase_contracts();
+            let record = functor_lang::run(&release, Tracing::Off).unwrap_or_else(|f| panic!("{}", f.error.message));
+            assert!(matches!(record.outcome, RunOutcome::Main(Value::Number(2.0))));
+        }
+    }
 }

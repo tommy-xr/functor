@@ -1105,7 +1105,10 @@ with `unit {suffix} = SomeFn` (a `(float) => 't` function), or write the call it
                             span: binder.span,
                         });
                     }
-                    let source = self.expr(binder.source)?;
+                    let source = match binder.source {
+                        ast::ForallSource::Explicit(expr) => self.expr(expr)?,
+                        ast::ForallSource::Derived(ty) => self.generator(&ty)?,
+                    };
                     let binding = BindingId(self.next_binding);
                     self.next_binding += 1;
                     vars.push((binder.name.clone(), binding, false));
@@ -1131,6 +1134,30 @@ with `unit {suffix} = SomeFn` (a `(float) => 't` function), or write the call it
             }
         }
         Ok(())
+    }
+
+    /// Lower a typed binder to the same Gen.t source as an explicit binder.
+    fn generator(&mut self, ty: &ast::TypeName) -> Result<Expr, LowerError> {
+        let span = ty.span;
+        let name = match (ty.name.as_str(), ty.args.as_slice()) {
+            ("bool", []) => "Gen.bool",
+            ("float", []) => "Gen.number",
+            ("string", []) => "Gen.string",
+            _ => return Err(LowerError {
+                code: Code::NameUnknownType,
+                message: format!("cannot derive a generator for `{}`; use `x in source` with a List or Gen.t", ty.name),
+                span,
+            }),
+        };
+        let gen = Expr { id: self.expr_id(), kind: ExprKind::Global(name.into()), span };
+        if name == "Gen.bool" {
+            return Ok(gen);
+        }
+        Ok(Expr {
+            id: self.expr_id(),
+            kind: ExprKind::Call { callee: Box::new(gen), args: vec![] },
+            span,
+        })
     }
 
     /// Canonicalize a type annotation (see the module docs): this module's
@@ -1459,6 +1486,7 @@ with `unit {suffix} = SomeFn` (a `(float) => 't` function), or write the call it
             ast::ExprKind::Lambda { params, ret, body } => {
                 let mut scope: Vec<(String, BindingId, bool)> = Vec::new();
                 let mut lowered = Vec::new();
+                let mut tuples = Vec::new();
                 for param in params {
                     if scope.iter().any(|(n, _, _)| *n == param.name) {
                         return Err(LowerError {
@@ -1469,7 +1497,17 @@ with `unit {suffix} = SomeFn` (a `(float) => 't` function), or write the call it
                     }
                     let binding = BindingId(self.next_binding);
                     self.next_binding += 1;
-                    scope.push((param.name.clone(), binding, false));
+                    if let Some(pattern) = param.pattern {
+                        let pattern = self.pattern(pattern, &mut scope)?;
+                        let value = Expr {
+                            id: self.expr_id(),
+                            kind: ExprKind::Local { binding, name: param.name.clone() },
+                            span: pattern.span,
+                        };
+                        tuples.push((pattern, value));
+                    } else {
+                        scope.push((param.name.clone(), binding, false));
+                    }
                     let ty = param.ty.map(|ty| self.canon_type(ty)).transpose()?;
                     lowered.push(Param {
                         binding,
@@ -1491,10 +1529,25 @@ with `unit {suffix} = SomeFn` (a `(float) => 't` function), or write the call it
                     _ => self.expr(*body),
                 };
                 self.scopes.pop();
+                // As for a tuple let, destructure once. The match encloses
+                // the contract too, so its clauses see the same bindings.
+                let mut body = body?;
+                for (pattern, value) in tuples.into_iter().rev() {
+                    // Completion starts at the clauses or body, never in the header.
+                    let span = body.span;
+                    body = Expr {
+                        id: self.expr_id(),
+                        span,
+                        kind: ExprKind::Match {
+                            scrutinee: Box::new(value),
+                            arms: vec![MatchArm { pattern, body, span }],
+                        },
+                    };
+                }
                 ExprKind::Lambda {
                     params,
                     ret,
-                    body: std::rc::Rc::new(body?),
+                    body: std::rc::Rc::new(body),
                 }
             }
             ast::ExprKind::Contract { .. } => {
@@ -1620,13 +1673,13 @@ with `unit {suffix} = SomeFn` (a `(float) => 't` function), or write the call it
         for clause in clauses {
             let mut vars = Vec::new();
             if clause.kind == ast::ClauseKind::Ensures {
-                if let Some(param) = params.iter().find(|param| param.name == "result") {
+                if self.scopes.last().unwrap().vars.iter().any(|(name, _, _)| name == "result") {
                     return Err(LowerError {
                         code: Code::NameReserved,
                         message: "`ensures` calls the returned value `result`, so a parameter \
 can't have that name — rename it"
                             .to_string(),
-                        span: param.span,
+                        span: params.iter().find(|p| p.name == "result").map_or(clause.span, |p| p.span),
                     });
                 }
                 vars.push(("result".to_string(), result, false));

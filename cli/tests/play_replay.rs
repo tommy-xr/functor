@@ -45,6 +45,24 @@ fn test(dir: &Path, args: &[&str]) -> (bool, String) {
 }
 
 #[test]
+fn repeated_media_runs_keep_previous_images_separate() {
+    let (dir, _) = project("expect true");
+    let run = || {
+        let (passed, text) = test(dir.path(), &["--media", "media"]);
+        assert!(passed, "{text}");
+        let line = text.lines().find_map(|line| line.split_once("Test media in ")).unwrap();
+        PathBuf::from(line.1)
+    };
+    let first = run();
+    // Stand in for the renderer on CI machines without a display.
+    std::fs::write(first.join("expect-1.png"), b"previous").unwrap();
+    let second = run();
+    assert_ne!(first, second);
+    assert_eq!(second.read_dir().unwrap().count(), 0);
+    assert!(first.join("expect-1.png").exists());
+}
+
+#[test]
 fn a_failure_replays_until_it_is_fixed() {
     let (dir, project) = project(GAME);
 
@@ -214,6 +232,32 @@ fn assert_fault_replays(dir: &Path, games: &str, name: &str, fault: &str) {
     std::fs::copy(file.split_once('\'').unwrap().0, replays.join(name)).unwrap();
     let (passed, text) = test(dir, &[]);
     assert!(!passed && text.contains(name) && text.contains(fault), "{text}");
+}
+
+#[test]
+fn play_and_committed_replays_use_shared_modules() {
+    let (dir, project) = project(&GAME.replace("let init = 0.0", "let init = Common.initial"));
+    std::fs::write(project.join("functor.json"),
+        r#"{"language":"functor-lang","entry":"game.fun","sources":["../shared"]}"#).unwrap();
+    let shared = dir.path().join("shared");
+    std::fs::create_dir(&shared).unwrap();
+    let module = shared.join("common.fun");
+    std::fs::write(&module, "let initial = 3.0").unwrap();
+
+    let (passed, text) = test(dir.path(), &[]);
+    assert!(passed, "{text}");
+    let (passed, text) = test_play(dir.path(), &["--games", "1"]);
+    assert!(!passed && text.contains("invariant") && text.contains("step 0"), "{text}");
+
+    let replays = project.join("replays");
+    std::fs::create_dir(&replays).unwrap();
+    std::fs::write(replays.join("start.json"),
+        r#"{"version":1,"game":1,"step":0,"failure":"initial state","acts":[]}"#).unwrap();
+    let (passed, text) = test(dir.path(), &[]);
+    assert!(!passed && text.contains("start.json") && text.contains("step 0"), "{text}");
+    std::fs::write(module, "let initial = 0.0").unwrap();
+    let (passed, text) = test(dir.path(), &[]);
+    assert!(passed && text.contains("start.json"), "{text}");
 }
 
 #[test]

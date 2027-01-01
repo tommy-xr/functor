@@ -2035,6 +2035,24 @@ fn register_branded_constructors(reg: &mut crate::host_registry::Registry) {
         "Angle.toDegrees(angle)",
         |a: FunctorLangAngle| Value::Number((a.0.radians() as f64).to_degrees()),
     );
+    reg.fn1("Angle.abs", "Angle.abs(angle)", |a: FunctorLangAngle| {
+        FunctorLangAngle(Angle::from_radians(a.0.radians().abs()))
+    });
+    reg.fn1("Angle.wrap", "Angle.wrap(angle)", |a: FunctorLangAngle| {
+        use std::f32::consts::TAU;
+        let r = a.0.radians().rem_euclid(TAU);
+        // A tiny negative remainder can round up to a full turn.
+        FunctorLangAngle(Angle::from_radians(if r == TAU { 0.0 } else { r }))
+    });
+    reg.fn1("Angle.sin", "Angle.sin(angle)", |a: FunctorLangAngle| {
+        Value::Number((a.0.radians() as f64).sin())
+    });
+    reg.fn1("Angle.cos", "Angle.cos(angle)", |a: FunctorLangAngle| {
+        Value::Number((a.0.radians() as f64).cos())
+    });
+    reg.fn1("Angle.tan", "Angle.tan(angle)", |a: FunctorLangAngle| {
+        Value::Number((a.0.radians() as f64).tan())
+    });
     // Angle arithmetic — what `unit deg (+)` / `(-)` / `(*)` in `angle.funi`
     // resolve to, so `90deg + 45deg` is exactly `Angle.add(90deg, 45deg)`.
     reg.fn2(
@@ -5460,6 +5478,19 @@ fn register_ui_widgets(reg: &mut crate::host_registry::Registry) {
     });
     reg.fn1("Ui.row", "Ui.row([view, …])", |views: Vec<FunctorLangView>| {
         FunctorLangView(View::Row(views.into_iter().map(|v| v.0).collect()))
+    });
+    // egui margins store whole points in an i8.
+    reg.fn2("Ui.padding", "Ui.padding(points, view)", |points: f64, view: FunctorLangView| {
+        FunctorLangView(View::Padding {
+            points: points.round().clamp(0.0, 127.0) as i8,
+            child: Box::new(view.0),
+        })
+    });
+    reg.fn2("Ui.gap", "Ui.gap(points, view)", |points: f64, view: FunctorLangView| {
+        FunctorLangView(View::Gap {
+            points: points.clamp(0.0, 127.0) as f32,
+            child: Box::new(view.0),
+        })
     });
     // View LAST (subject-last), so it pipes:
     // `Ui.column([…]) |> Ui.panel(Ui.topLeft())`.
@@ -8943,6 +8974,23 @@ in this file (they quote `90deg` / `1.5rad` / `0.5s` / `500ms`) and this list to
         assert_eq!(number("Angle.toRadians(0.1rad)"), 0.1f32 as f64);
         let sin = number("Math.sin(Angle.toRadians(90deg + 45deg))");
         assert!((sin - (3.0 * quarter / 2.0).sin()).abs() < 1e-6);
+    }
+
+    #[test]
+    fn angle_helpers_keep_units_until_trig() {
+        for op in ["sin", "cos", "tan"] {
+            let direct = number(&format!("Angle.{op}(200deg)"));
+            assert_eq!(direct, number(&format!("Math.{op}(Angle.toRadians(200deg))")));
+        }
+        assert_eq!(number("Angle.toRadians(Angle.abs(-2rad))"), 2.0);
+        for (angle, degrees) in [
+            ("-90deg", 270.0), ("450deg", 90.0), ("-360deg", 0.0),
+            ("720deg", 0.0), ("-1e-10rad", 0.0),
+        ] {
+            let actual = number(&format!("Angle.toDegrees(Angle.wrap({angle}))"));
+            assert!((actual - degrees).abs() < 0.0001, "{angle} gave {actual}");
+        }
+        assert!(eval_with_prelude("let main = () => Angle.sin(1s)\n").is_err());
     }
 
     /// Durations are stored as f64 seconds; extraction returns that number.
@@ -17012,6 +17060,22 @@ the game dir"
         assert!(matches!(&handlers[0], UiHandler::Disabled));
         assert!(matches!(&handlers[1], UiHandler::Msg(m) if m.to_string() == "Sell"));
         assert!(matches!(&handlers[2], UiHandler::Disabled));
+    }
+
+    #[test]
+    fn ui_spacing_keeps_disabled_handlers_and_round_trips() {
+        let _ = take_ui_handlers();
+        let value = eval(
+            "type Msg = | Buy\n\
+             let main = () => Ui.row([Ui.button(\"Buy\", Buy)])\n\
+               |> Ui.gap(-1.0) |> Ui.padding(200.0) |> Ui.disabled(true)",
+        );
+        let view = view_value(&value).unwrap();
+        let json = serde_json::to_string(view).unwrap();
+        assert_eq!(json, r#"{"Disabled":{"Padding":{"points":127,"child":{"Gap":{"points":0.0,"child":{"Row":[{"Button":{"slot":0,"label":"Buy"}}]}}}}}}"#);
+        assert_eq!(&serde_json::from_str::<View>(&json).unwrap(), view);
+        assert!(view.has_widgets());
+        assert!(matches!(&take_ui_handlers()[..], [UiHandler::Disabled]));
     }
 
     // Ui.progress clamps to [0, 1] at construction; a non-finite fraction

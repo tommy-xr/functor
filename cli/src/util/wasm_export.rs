@@ -24,7 +24,7 @@ use std::io::Error;
 use std::path::{Path, PathBuf};
 
 use super::wasm_dev_server::{
-    project_file_urls, render_functor_lang_index, JS_FILE_1, PAGE_GLUE_JS, SCRUBBER_JS,
+    open_shared, project_file_urls, render_functor_lang_index, JS_FILE_1, PAGE_GLUE_JS, SCRUBBER_JS,
     TIMELINE_MODEL_JS, WASM_FILE,
 };
 
@@ -78,10 +78,10 @@ pub fn export_functor_lang_wasm(
     // Every module baked into the index's file list must be fetchable from
     // the bundle — a listed-but-uncopied module 404s at load time, a broken
     // bundle. Validate BEFORE the destructive wipe below, and fail loud.
-    let files = project_file_urls(working_directory, entry);
-    let unbundleable: Vec<&str> = files
+    let files = project_file_urls(working_directory, entry)?;
+    let unbundleable: Vec<&str> = files.urls
         .iter()
-        .filter(|f| !in_bundle(root, f))
+        .filter(|f| !files.shared.contains_key(*f) && !in_bundle(root, f))
         .map(|f| f.as_str())
         .collect();
     if !unbundleable.is_empty() {
@@ -108,6 +108,10 @@ name {RESERVED_ROOT:?} at the project root): {} — rename or move them",
         }
     }
     if out.exists() {
+        let destination = out.canonicalize()?;
+        if files.source_dirs.iter().any(|source| source.starts_with(&destination)) {
+            return Err(Error::other("refusing to erase shared sources inside dist/web"));
+        }
         std::fs::remove_dir_all(&out)?;
     }
 
@@ -122,12 +126,23 @@ name {RESERVED_ROOT:?} at the project root): {} — rename or move them",
         .iter()
         .filter_map(|dir| std::fs::canonicalize(root.join(dir)).ok())
         .collect();
-    copy_project(root, &out, true, &skip, &mut stats)?;
+    // Copy local shared modules only through open_shared, at their reserved URLs.
+    let shared = files.shared.values().cloned().collect();
+    copy_project(&root.canonicalize()?, &out, true, &skip, &shared, &mut stats)?;
+
+    if !files.shared.is_empty() {
+        std::fs::create_dir(out.join("__functor_shared"))?;
+    }
+    for (url, source) in &files.shared {
+        let mut module = open_shared(source)?;
+        stats.bytes += std::io::copy(&mut module, &mut std::fs::File::create(out.join(url))?)?;
+        stats.files += 1;
+    }
 
     // The runtime files go in last so nothing in the project can shadow them.
     std::fs::write(
         out.join("index.html"),
-        render_functor_lang_index(entry, &files, mouse_capture, cursor, prefix, module),
+        render_functor_lang_index(entry, &files.urls, mouse_capture, cursor, prefix, module, true),
     )?;
     std::fs::write(out.join("scrubber.js"), SCRUBBER_JS)?;
     std::fs::write(out.join("page-glue.js"), PAGE_GLUE_JS)?;
@@ -138,6 +153,7 @@ name {RESERVED_ROOT:?} at the project root): {} — rename or move them",
     std::fs::write(pkg.join("functor_runtime_web_bg.wasm"), WASM_FILE)?;
 
     Ok(WasmExport {
+        missing_assets: missing_asset_references(&out, &files.urls),
         out_dir: out,
         file_count: stats.files,
         project_bytes: stats.bytes,
@@ -146,7 +162,6 @@ name {RESERVED_ROOT:?} at the project root): {} — rename or move them",
             + SCRUBBER_JS.len()
             + PAGE_GLUE_JS.len()
             + TIMELINE_MODEL_JS.len()) as u64,
-        missing_assets: missing_asset_references(root, entry),
         shadowed,
         skipped_symlinks: stats.skipped_symlinks,
     })
@@ -171,6 +186,7 @@ fn copy_project(
     dst: &Path,
     is_root: bool,
     skip: &[PathBuf],
+    shared: &std::collections::HashSet<PathBuf>,
     stats: &mut CopyStats,
 ) -> Result<(), Error> {
     std::fs::create_dir_all(dst)?;
@@ -185,9 +201,12 @@ fn copy_project(
             continue;
         }
         let from = entry.path();
+        if shared.contains(&from) {
+            continue;
+        }
         let skipped = || {
             std::fs::canonicalize(&from)
-                .is_ok_and(|target| skip.iter().any(|dir| target.starts_with(dir)))
+                .is_ok_and(|target| shared.contains(&target) || skip.iter().any(|dir| target.starts_with(dir)))
         };
         let to = dst.join(&name);
         // no-follow, so symlinks are decided here and never recursed into
@@ -204,7 +223,7 @@ fn copy_project(
             }
         } else if file_type.is_dir() {
             if !skipped() {
-                copy_project(&from, &to, false, skip, stats)?;
+                copy_project(&from, &to, false, skip, shared, stats)?;
             }
         } else {
             stats.bytes += std::fs::copy(&from, &to)?;
@@ -223,13 +242,10 @@ fn copy_project(
 /// scan — hence warn-only, never a gate — but it catches the common case:
 /// gitignored models that were never fetched, producing a bundle that
 /// silently renders fallbacks.
-fn missing_asset_references(root: &Path, entry: &str) -> Vec<String> {
-    let Ok(files) = functor_lang::project::project_files(&root.join(entry)) else {
-        return Vec::new();
-    };
+fn missing_asset_references(root: &Path, files: &[String]) -> Vec<String> {
     let mut missing = BTreeSet::new();
     for path in files {
-        let Ok(src) = std::fs::read_to_string(&path) else {
+        let Ok(src) = std::fs::read_to_string(root.join(path)) else {
             continue;
         };
         // A lex failure just skips the file: the build's typecheck gate
@@ -319,6 +335,102 @@ mod tests {
     }
 
     #[test]
+    fn shared_sources_in_the_output_survive_a_refused_export() {
+        let dir = TestDir::new("shared-output");
+        dir.write("game.fun", "let init = 0");
+        dir.write("functor.json", r#"{"sources":["dist/web/shared"]}"#);
+        dir.write("dist/web/shared/notes.txt", "keep");
+        let wd = dir.path().to_str().unwrap();
+        let err = export_functor_lang_wasm(wd, "game.fun", false, "visible", "", "", &[]).unwrap_err();
+        assert!(err.to_string().contains("refusing to erase"));
+        assert!(dir.path().join("dist/web/shared/notes.txt").exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn source_link_in_output_survives_a_refused_export() {
+        let dir = TestDir::new("shared-link");
+        dir.write("game.fun", "let init = 0");
+        dir.write("functor.json", r#"{"sources":["dist/web/shared"]}"#);
+        dir.write("dist/web/notes.txt", "keep");
+        dir.write("common/data.fun", "let answer = 42");
+        let link = dir.path().join("dist/web/shared");
+        std::os::unix::fs::symlink("../../common", &link).unwrap();
+        let wd = dir.path().to_str().unwrap();
+        let err = export_functor_lang_wasm(wd, "game.fun", false, "visible", "", "", &[]).unwrap_err();
+        assert!(err.to_string().contains("directory symlink"));
+        assert!(link.join("data.fun").exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn shared_sibling_alias_fails_before_rendering_the_index() {
+        let dir = TestDir::new("shared-alias");
+        dir.write("functor.json", r#"{"sources":["shared"]}"#);
+        dir.write("game.fun", "let init = Common.answer");
+        dir.write("shared/common.fun", "let answer = 42");
+        std::os::unix::fs::symlink("shared/common.fun", dir.path().join("alias.fun")).unwrap();
+        let result = project_file_urls(dir.path().to_str().unwrap(), "game.fun");
+        assert!(result.err().unwrap().to_string().contains("alias.fun aliases a shared module"));
+    }
+
+    #[tokio::test]
+    async fn local_shared_modules_have_one_route() {
+        let dir = TestDir::new("local-shared");
+        dir.write("functor.json", r#"{"sources":["my shared"]}"#);
+        dir.write("game.fun", "let init = Common.answer");
+        dir.write("my shared/common.fun", "let answer = 42");
+        let files = project_file_urls(dir.path().to_str().unwrap(), "game.fun").unwrap();
+        let route = crate::util::wasm_dev_server::project_route(dir.path().canonicalize().unwrap(), files.shared);
+        assert_eq!(warp::test::request().path("/my%20shared/common.fun").reply(&route).await.status(), 404);
+        assert_eq!(warp::test::request().path("/__functor_shared/common.fun").reply(&route).await.status(), 200);
+        assert_eq!(warp::test::request().path("/MY%20SHARED/Common.fun").reply(&route).await.status(), 404);
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink("my shared", dir.path().join("alias")).unwrap();
+            assert_eq!(warp::test::request().path("/alias/common.fun").reply(&route).await.status(), 404);
+            std::os::unix::fs::symlink("my shared/common.fun", dir.path().join("alias.txt")).unwrap();
+            assert_eq!(warp::test::request().path("/alias.txt").reply(&route).await.status(), 404);
+        }
+        let wd = dir.path().to_str().unwrap();
+        let export = export_functor_lang_wasm(wd, "game.fun", false, "visible", "", "", &[]).unwrap();
+        assert!(!export.out_dir.join("my shared/common.fun").exists());
+        assert_eq!(fs::read_to_string(export.out_dir.join("__functor_shared/common.fun")).unwrap(), "let answer = 42");
+    }
+
+    #[tokio::test]
+    async fn shared_modules_ship_without_other_files() {
+        let dir = TestDir::new("shared");
+        dir.write("game/functor.json", r#"{"entry":"my game/game.fun","sources":["../shared #25%"]}"#);
+        dir.write("game/my game/game.fun", "let init = Common.answer");
+        dir.write("shared #25%/common.fun", "let answer = 42");
+        dir.write("shared #25%/private.txt", "skip");
+        let root = dir.path().join("game");
+        let wd = root.to_str().unwrap();
+        let files = project_file_urls(wd, "my game/game.fun").unwrap();
+        assert_eq!(files.urls, ["my game/game.fun", "__functor_shared/common.fun"]);
+        let route = crate::util::wasm_dev_server::project_route(root.canonicalize().unwrap(), files.shared);
+        let response = warp::test::request().path("/__functor_shared/common.fun").reply(&route).await;
+        assert_eq!(response.body(), "let answer = 42");
+        assert_eq!(warp::test::request().path("/__functor_shared/private.txt").reply(&route).await.status(), 404);
+        let export = export_functor_lang_wasm(wd, "my game/game.fun", false, "visible", "", "", &[]).unwrap();
+        assert_eq!(fs::read_to_string(export.out_dir.join("__functor_shared/common.fun")).unwrap(), "let answer = 42");
+        assert!(!export.out_dir.join("__functor_shared/private.txt").exists());
+        #[cfg(unix)]
+        {
+            let module = dir.path().join("shared #25%/common.fun");
+            fs::rename(&module, module.with_extension("old")).unwrap();
+            std::os::unix::fs::symlink("private.txt", &module).unwrap();
+            assert_eq!(warp::test::request().path("/__functor_shared/common.fun").reply(&route).await.status(), 404);
+            let parent = module.parent().unwrap();
+            fs::rename(parent, dir.path().join("moved")).unwrap();
+            dir.write("other/common.fun", "let answer = 0");
+            std::os::unix::fs::symlink("other", parent).unwrap();
+            assert_eq!(warp::test::request().path("/__functor_shared/common.fun").reply(&route).await.status(), 404);
+        }
+    }
+
+    #[test]
     fn exports_the_dev_server_file_set() {
         let dir = TestDir::new("fileset");
         dir.write("game.fun", "let init = 0");
@@ -351,6 +463,7 @@ mod tests {
         assert!(!out.join("ss2").exists(), "external folders aren't bundled");
         assert!(!out.join("alias.bin").exists(), "nor through a symlink");
         let index = fs::read_to_string(out.join("index.html")).unwrap();
+        assert!(index.contains("window.__functorRelease = true;"));
         assert!(index.contains("window.__functorLangGamePath = \"game.fun\""));
         assert!(index.contains("window.__functorCursorPolicy = \"visible\""));
         assert!(
@@ -473,7 +586,7 @@ let g = "pkg/tex.png"
 "#,
         );
 
-        let missing = missing_asset_references(dir.path(), "game.fun");
+        let missing = missing_asset_references(dir.path(), &["game.fun".to_owned()]);
         assert_eq!(
             missing,
             vec![
