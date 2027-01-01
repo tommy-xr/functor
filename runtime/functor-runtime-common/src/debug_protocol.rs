@@ -359,7 +359,9 @@ pub const DEBUG_PROTOCOL_SERVICE: &str = "functor debug runtime";
 /// 76 adds optional solver point, normal and impulse to `GET /physics` contacts.
 ///
 /// 77 adds bounded contact transitions to `GET /physics`.
-pub const DEBUG_PROTOCOL_VERSION: u32 = 77;
+///
+/// 78 adds optional XR body joints to sampled and injected input and body_tracking to XrConfig.
+pub const DEBUG_PROTOCOL_VERSION: u32 = 78;
 
 /// A launcher supplies a fresh id for its child. Public, not a credential.
 pub const LAUNCH_ID_ENV: &str = "FUNCTOR_DEBUG_LAUNCH_ID";

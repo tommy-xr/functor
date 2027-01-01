@@ -1,7 +1,7 @@
 //! Lightweight game UI views returned by the optional `ui` hook.
 //!
 //! Compose text and widgets into rows or columns, then pin them to a screen
-//! anchor with `Ui.panel`. Text is 14pt monospace.
+//! anchor with `Ui.panel`. Text defaults to 14pt monospace.
 //!
 //! Like `draw`, the hook is a pure function of the model, and the widgets are
 //! CONTROLLED: a view shows what the model says, and interacting with it sends
@@ -18,6 +18,9 @@ type anchor = host
 let text : (string) => view
 /// Create a colored text view.
 let textColor : (Color.t, string) => view
+/// Set the size of text and textColor labels in a subtree (1–128 points).
+/// Nested sizes override outer ones. Buttons and inputs keep their normal size.
+let textSize : (float, view) => view
 /// Stack views vertically.
 let column : (List<view>) => view
 /// Arrange views horizontally.

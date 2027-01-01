@@ -5479,6 +5479,12 @@ fn register_ui_widgets(reg: &mut crate::host_registry::Registry) {
     reg.fn1("Ui.row", "Ui.row([view, …])", |views: Vec<FunctorLangView>| {
         FunctorLangView(View::Row(views.into_iter().map(|v| v.0).collect()))
     });
+    reg.fn2("Ui.textSize", "Ui.textSize(points, view)", |points: f64, view: FunctorLangView| {
+        FunctorLangView(View::TextSize {
+            points: points.clamp(1.0, 128.0) as f32,
+            child: Box::new(view.0),
+        })
+    });
     // egui margins store whole points in an i8.
     reg.fn2("Ui.padding", "Ui.padding(points, view)", |points: f64, view: FunctorLangView| {
         FunctorLangView(View::Padding {
@@ -17076,6 +17082,21 @@ the game dir"
         assert_eq!(&serde_json::from_str::<View>(&json).unwrap(), view);
         assert!(view.has_widgets());
         assert!(matches!(&take_ui_handlers()[..], [UiHandler::Disabled]));
+    }
+
+    #[test]
+    fn ui_text_size_bounds_the_label_and_preserves_its_color() {
+        for (size, expected) in [(-1.0, 1.0), (22.5, 22.5), (500.0, 128.0)] {
+            let value = eval(&format!(
+                "let main = () => Ui.textColor(Color.rgb(1.0, 0.0, 0.0), \"HP\") |> Ui.textSize({size:.1})"
+            ));
+            let view = view_value(&value).unwrap();
+            let View::TextSize { points, child } = view else { panic!("{view:?}") };
+            assert_eq!(*points, expected);
+            assert!(matches!(child.as_ref(), View::Text { color: [255, 0, 0], .. }));
+            let back: View = serde_json::from_str(&serde_json::to_string(view).unwrap()).unwrap();
+            assert_eq!(&back, view);
+        }
     }
 
     // Ui.progress clamps to [0, 1] at construction; a non-finite fraction

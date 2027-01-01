@@ -43,6 +43,8 @@ charge_uah: number | null, voltage_mv: number | null, temp_c: number | null,
  */
 sampled_ms: number, };
 
+export type BodyFidelity = "unknown" | "low" | "high";
+
 export type BodySummary = { tag: string, kind: "dynamic" | "kinematic" | "fixed" | "character", 
 /**
  * It detects overlaps and pushes nothing.
@@ -1608,6 +1610,15 @@ export type WristLight = { stance: TaskStance,
 pulsing: boolean, };
 
 /**
+ * A valid position and rotation are independent. Missing components are invalid.
+ */
+export type XrBodyJoint = { position: [number, number, number] | null, orientation: [number, number, number, number] | null, position_tracked: boolean, orientation_tracked: boolean, };
+
+export type XrBodyJoints = { root: XrBodyJoint, hips: XrBodyJoint, spine_lower: XrBodyJoint, spine_middle: XrBodyJoint, spine_upper: XrBodyJoint, chest: XrBodyJoint, neck: XrBodyJoint, head: XrBodyJoint, left_shoulder: XrBodyJoint, left_scapula: XrBodyJoint, left_upper_arm: XrBodyJoint, left_elbow: XrBodyJoint, left_wrist_twist: XrBodyJoint, right_shoulder: XrBodyJoint, right_scapula: XrBodyJoint, right_upper_arm: XrBodyJoint, right_elbow: XrBodyJoint, right_wrist_twist: XrBodyJoint, left_palm: XrBodyJoint, left_wrist: XrBodyJoint, left_thumb_metacarpal: XrBodyJoint, left_thumb_proximal: XrBodyJoint, left_thumb_distal: XrBodyJoint, left_thumb_tip: XrBodyJoint, left_index_metacarpal: XrBodyJoint, left_index_proximal: XrBodyJoint, left_index_intermediate: XrBodyJoint, left_index_distal: XrBodyJoint, left_index_tip: XrBodyJoint, left_middle_metacarpal: XrBodyJoint, left_middle_proximal: XrBodyJoint, left_middle_intermediate: XrBodyJoint, left_middle_distal: XrBodyJoint, left_middle_tip: XrBodyJoint, left_ring_metacarpal: XrBodyJoint, left_ring_proximal: XrBodyJoint, left_ring_intermediate: XrBodyJoint, left_ring_distal: XrBodyJoint, left_ring_tip: XrBodyJoint, left_little_metacarpal: XrBodyJoint, left_little_proximal: XrBodyJoint, left_little_intermediate: XrBodyJoint, left_little_distal: XrBodyJoint, left_little_tip: XrBodyJoint, right_palm: XrBodyJoint, right_wrist: XrBodyJoint, right_thumb_metacarpal: XrBodyJoint, right_thumb_proximal: XrBodyJoint, right_thumb_distal: XrBodyJoint, right_thumb_tip: XrBodyJoint, right_index_metacarpal: XrBodyJoint, right_index_proximal: XrBodyJoint, right_index_intermediate: XrBodyJoint, right_index_distal: XrBodyJoint, right_index_tip: XrBodyJoint, right_middle_metacarpal: XrBodyJoint, right_middle_proximal: XrBodyJoint, right_middle_intermediate: XrBodyJoint, right_middle_distal: XrBodyJoint, right_middle_tip: XrBodyJoint, right_ring_metacarpal: XrBodyJoint, right_ring_proximal: XrBodyJoint, right_ring_intermediate: XrBodyJoint, right_ring_distal: XrBodyJoint, right_ring_tip: XrBodyJoint, right_little_metacarpal: XrBodyJoint, right_little_proximal: XrBodyJoint, right_little_intermediate: XrBodyJoint, right_little_distal: XrBodyJoint, right_little_tip: XrBodyJoint, left_hip: XrBodyJoint, left_knee: XrBodyJoint, left_ankle_twist: XrBodyJoint, left_ankle: XrBodyJoint, left_foot_subtalar: XrBodyJoint, left_foot_transverse: XrBodyJoint, left_foot_ball: XrBodyJoint, right_hip: XrBodyJoint, right_knee: XrBodyJoint, right_ankle_twist: XrBodyJoint, right_ankle: XrBodyJoint, right_foot_subtalar: XrBodyJoint, right_foot_transverse: XrBodyJoint, right_foot_ball: XrBodyJoint, };
+
+export type XrBodySnapshot = { confidence: number, fidelity: BodyFidelity, joints: XrBodyJoints, };
+
+/**
  * `config`'s XR knobs, read before the XR session starts rendering the game.
  */
 export type XrConfig = { 
@@ -1626,6 +1637,10 @@ passthrough?: boolean,
  * run; elsewhere the frame's stand-in room stands in for it.
  */
 scene?: boolean, 
+/**
+ * `Xr.bodyTracking(true)`: sample body joints when available.
+ */
+body_tracking?: boolean, 
 /**
  * `Xr.floorLocked(true)`: anchor tracked poses to the floor under the
  * head, level and yaw-only, instead of the full first head pose.
@@ -1659,6 +1674,10 @@ export type XrControllerSnapshot = { active: boolean, grip: TrackingPose | null,
  * name only the hand and controls it drives.
  */
 export type XrInputSnapshot = { 
+/**
+ * Optional synchronized rig-local skeleton. Omitted on tracking loss.
+ */
+body?: XrBodySnapshot, 
 /**
  * Center-eye pose relative to the rig reference.
  */

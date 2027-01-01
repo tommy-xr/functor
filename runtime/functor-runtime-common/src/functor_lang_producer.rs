@@ -4397,6 +4397,18 @@ Xr.msaa(4))\n"
     }
 
     #[test]
+    fn body_tracking_is_opt_in_at_launch() {
+        let source = format!("{GAME}let config = Config.create() |> Config.xr(Xr.create() |> Xr.bodyTracking(true))\n");
+        let (_, contract) = contract_of(&[("game.fun", &source)]).expect("loads");
+        assert!(contract.config.unwrap().xr.body_tracking);
+        let (_, bare) = contract_of(&[("game.fun", GAME)]).expect("loads");
+        assert!(!bare.config.unwrap_or_default().xr.body_tracking);
+        let bad = format!("{GAME}let settings = (m) => Settings.create() |> Settings.xr(Xr.create() |> Xr.bodyTracking(true))\n");
+        let err = contract_of(&[("game.fun", &bad)]).err().unwrap();
+        assert!(err.contains("Xr.bodyTracking") && err.contains("config"), "{err}");
+    }
+
+    #[test]
     fn floor_locked_is_requested_in_config() {
         let game = format!(
             "{GAME}let config = Config.create() |> Config.xr(Xr.create() |> Xr.floorLocked(true))\n"
@@ -4587,6 +4599,7 @@ Xr.streamCamera({{ url: \"http://h/\", hz: 5.0 }}))\n"
                 refresh_rate: Some(72.0),
                 passthrough: false,
                 scene: false,
+                body_tracking: false,
                 floor_locked: false,
                 msaa: None,
             },
