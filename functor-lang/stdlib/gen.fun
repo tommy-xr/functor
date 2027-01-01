@@ -149,3 +149,17 @@ let string = (): t<string> =>
     Sampled(List.map(join, edges),
       (seed) => let (chars, next) = sample(seed) in (join(chars), next),
       (s) => List.map(join, shrink(Text.chars(s))))
+
+/// Try absence, then each present edge. Shrink to absence before shrinking the payload.
+let option = (item: t<'value>): t<Option.t<'value>> =>
+  match item with
+  | Sampled(edges, sample, shrink) =>
+    let choices = (items) => List.cons(Option.None, List.map(Option.Some, items)) in
+    Sampled(choices(edges),
+      (seed) =>
+        let (coin, next) = Random.step(seed) in
+        if coin < 0.5 then (Option.None, next)
+        else let (value, rest) = sample(next) in (Option.Some(value), rest),
+      (value) => match value with
+        | Option.None => []
+        | Option.Some(x) => choices(shrink(x)))
