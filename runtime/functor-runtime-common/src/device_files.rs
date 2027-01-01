@@ -577,7 +577,7 @@ mod tests {
         let active = DeviceFiles::new(Arc::new(AssetCache::new()), None, 0);
 
         // One transfer covers two paths. A live edit cannot impersonate a new load.
-        assert_eq!(cache.stage(cache.lifetime(), 1, false, a()).unwrap().missing, [sha256_hex(b"a")]);
+        assert_eq!(cache.stage(cache.manifest_ticket(), 1, false, a()).unwrap().missing, [sha256_hex(b"a")]);
         assert!(cache.finish(cache.transfer(1), false, paths()).is_err());
         assert!(cache.upload(cache.transfer(1), "loop.wav", b"changed".to_vec()).is_err());
         cache.upload(cache.transfer(1), "loop.wav", b"a".to_vec()).unwrap();
@@ -588,15 +588,15 @@ mod tests {
         cache.set_running(Some(1));
 
         assert!(read(&active, "pending").is_err());
-        assert!(cache.stage(cache.lifetime(), 1, false, a()).is_err());
+        assert!(cache.stage(cache.manifest_ticket(), 1, false, a()).is_err());
         assert_eq!(active.requests().requests[0].path, "pending");
 
         // B has a different loop but reuses A's content under a third name.
         let b = Manifest { files: vec![file("loop.wav", b"b"), file("shared.wav", b"a")] };
-        assert_eq!(cache.stage(cache.lifetime(), 2, false, b).unwrap().missing, [sha256_hex(b"b")]);
+        assert_eq!(cache.stage(cache.manifest_ticket(), 2, false, b).unwrap().missing, [sha256_hex(b"b")]);
         assert!(cache.upload(cache.transfer(1), "loop.wav", b"a".to_vec()).is_err());
         // A watcher starts a deletion while B is still uploading.
-        cache.stage(cache.lifetime(), 1, true, Manifest::default()).unwrap();
+        cache.stage(cache.manifest_ticket(), 1, true, Manifest::default()).unwrap();
         cache.upload(cache.transfer(2), "loop.wav", b"b".to_vec()).unwrap();
         active.apply_edit(cache.finish(cache.transfer(1), true, paths()).unwrap()).unwrap();
         let next = Candidate::new(cache.finish(cache.transfer(2), false, vec!["loop.wav".into(), "shared.wav".into()]).unwrap(), &active).unwrap();
@@ -616,12 +616,12 @@ mod tests {
         assert_eq!(active.requests().session, 2);
 
         // Returning to A transfers zero bytes. A late edit from B is rejected.
-        assert!(cache.stage(cache.lifetime(), 3, false, a()).unwrap().missing.is_empty());
+        assert!(cache.stage(cache.manifest_ticket(), 3, false, a()).unwrap().missing.is_empty());
         let again = Candidate::new(cache.finish(cache.transfer(3), false, paths()).unwrap(), &active).unwrap();
         again.start(session(3, "")).unwrap();
         again.commit(&active);
         cache.set_running(Some(3));
-        assert!(cache.stage(cache.lifetime(), 2, true, Manifest::default()).is_err());
+        assert!(cache.stage(cache.manifest_ticket(), 2, true, Manifest::default()).is_err());
         assert_eq!(read(&active, "loop.wav").unwrap(), b"a");
         assert_eq!(read(&active, "copy.wav").unwrap(), b"a");
     }

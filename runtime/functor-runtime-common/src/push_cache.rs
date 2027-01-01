@@ -116,6 +116,14 @@ impl PushCache {
         Arc::downgrade(&self.lifetime.lock().unwrap())
     }
 
+    // Order manifests before reading their bodies. A slow listener must
+    // not evict a replacement already accepted on the other listener.
+    pub fn manifest_ticket(&self) -> (Weak<()>, u64) {
+        let mut order = self.manifests.lock().unwrap();
+        order.issued += 1;
+        (self.lifetime(), order.issued)
+    }
+
     pub fn transfer(&self, session: u64) -> Weak<()> {
         self.staged.lock().unwrap().iter().find(|s| s.session == session)
             .map(|s| Arc::downgrade(&s.identity)).unwrap_or_default()
@@ -128,7 +136,7 @@ impl PushCache {
         Some(append(&mut stage.partial))
     }
 
-    pub fn stage(&self, lifetime: Weak<()>, session: u64, live: bool, manifest: Manifest) -> Result<ManifestAnswer, String> {
+    pub fn stage(&self, (lifetime, sequence): (Weak<()>, u64), session: u64, live: bool, manifest: Manifest) -> Result<ManifestAnswer, String> {
         // A rapid project switch can reuse uploads still queued for disk.
         self.settle();
         let mut stage = Stage {
@@ -164,6 +172,13 @@ impl PushCache {
         }
         if live != (Some(session) == running) {
             return Err("stale edit or replacement needs a fresh session".into());
+        }
+        if !live {
+            let mut order = self.manifests.lock().unwrap();
+            if sequence <= order.accepted {
+                return Err("superseded replacement manifest".into());
+            }
+            order.accepted = sequence;
         }
         pushes.retain(|s| s.session != session && (Some(session) == running || Some(s.session) == running));
         pushes.push(stage);
@@ -220,7 +235,14 @@ impl PushCache {
     }
 }
 
+#[derive(Default)]
+struct ManifestOrder {
+    issued: u64,
+    accepted: u64,
+}
+
 pub struct PushCache {
+    manifests: Mutex<ManifestOrder>,
     dir: PathBuf,
     cap: u64,
     running: Mutex<Option<u64>>,
@@ -238,6 +260,7 @@ impl PushCache {
     pub fn new(dir: PathBuf, cap: u64) -> PushCache {
         PushCache {
             dir, cap,
+            manifests: Mutex::default(),
             running: Mutex::new(None),
             lifetime: Mutex::new(Arc::new(())),
             last_replacement: Mutex::new(None),

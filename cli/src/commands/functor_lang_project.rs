@@ -3645,6 +3645,11 @@ mod tests {
         assert!(Candidate::new(waiting, &active).is_err());
         // Deliver an older completed batch after the newer sync was acknowledged.
         let delayed = sync(20);
+        // Pause another replacement before 21 takes ownership and 22 starts.
+        let mut early = std::net::TcpStream::connect(other).unwrap();
+        write!(early, "POST /push-manifest?stage=23 HTTP/1.1\r\nHost: localhost\r\nContent-Length: {}\r\n\r\n", body.len()).unwrap();
+        early.write_all(&body[..1]).unwrap();
+        wait_for_body(&cache.lifetime());
         let winner = Candidate::new(sync(21), &active).unwrap();
         assert!(Candidate::new(delayed, &active).is_err());
         winner.start(functor_runtime_common::debug_protocol::ProjectSession {
@@ -3652,6 +3657,12 @@ mod tests {
         }).unwrap();
         winner.commit(&active);
         assert_eq!(active.session().unwrap().id, 21);
+        part(22, b"later", 0);
+        early.write_all(&body[1..]).unwrap();
+        let mut response = String::new();
+        early.read_to_string(&mut response).unwrap();
+        assert!(response.starts_with("HTTP/1.1 409"), "{response}");
+        part(22, b"later", 14);
 
         // Legacy requests sent just before the new game took ownership.
         for (route, body) in [

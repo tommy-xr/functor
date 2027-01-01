@@ -243,10 +243,11 @@ fn handle_launch(mut stream: TcpStream, tx: &mpsc::Sender<DebugRequest>, launch:
         }
     };
     let asset_request = method == "POST" && matches!(path, "/push-manifest" | "/reload-asset" | "/sync-assets");
-    let admission = if asset_request {
+    let (admission, sequence) = if asset_request {
         crate::push_cache::installed().map(|cache| match stage {
-            Some(id) if path != "/push-manifest" => cache.transfer(id),
-            _ => cache.lifetime(),
+            Some(id) if path != "/push-manifest" => (cache.transfer(id), 0),
+            Some(_) => cache.manifest_ticket(),
+            None => (cache.lifetime(), 0),
         }).unwrap_or_default()
     } else {
         Default::default()
@@ -1137,7 +1138,7 @@ fn handle_launch(mut stream: TcpStream, tx: &mpsc::Sender<DebugRequest>, launch:
             let cache = crate::push_cache::installed();
             if let Some(id) = stage {
                 let result = cache.ok_or_else(|| "no push cache".to_string())
-                    .and_then(|cache| cache.stage(admission, id, live, manifest));
+                    .and_then(|cache| cache.stage((admission, sequence), id, live, manifest));
                 match result {
                     Ok(answer) => respond_bytes(&mut stream, cors_origin, 200, "OK", "application/json",
                         &serde_json::to_vec(&answer).unwrap()),
