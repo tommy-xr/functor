@@ -9,7 +9,7 @@ let sink = (x: float, z: float): float =>
   if r >= reach then 0.0 else
   let near = 1.0 - r / reach in 0.0 - 3.0 * near * near / (r + 0.25)
 
-let dark = Neon.rgb(0.022, 0.012, 0.050)
+let dark = Color.rgb(0.022, 0.012, 0.050)
 // The bent part is one heightmap; four slabs around it carry on flat.
 let bent =
   let n = 65.0 in
@@ -31,11 +31,11 @@ let line = (within: float, x: float, z: float, dx: float, dz: float) =>
   let len = Math.sqrt(bar * bar + (y1 - y0) * (y1 - y0)) in
   let far = Math.pow(1.0 - away, 1.5) * Math.clamp01((within - r) / 1.6) in
   let deep = Math.clamp01(1.0 - r / 4.0) in
-  let tint = Neon.rgb(Math.lerp(0.85, deep, 0.24) * far, Math.lerp(0.22, deep, 0.05) * far, Math.lerp(1.0, deep, 0.32) * far) in
+  let tint = Color.rgb(0.24, 0.05, 0.32) |> Color.lerp(Color.rgb(0.85, 0.22, 1.0), deep) |> Color.scale(far) in
   let w = 0.02 + 0.035 * away in
   [Instance.at(Vec3.make(mx, (y0 + y1) / 2.0 + 0.03, mz)) |> Instance.scaleXYZ(w, w, len + 0.01)
     |> Instance.rotateX(Angle.radians(0.0 - Math.atan2(y1 - y0, bar))) |> Instance.rotateY(if dx > 0.0 then 90deg else 0deg)
-    |> Instance.tint(Color.rgb(tint.r + dark.r, tint.g + dark.g, tint.b + dark.b))]
+    |> Instance.tint(Color.rgb(Color.r(tint) + Color.r(dark), Color.g(tint) + Color.g(dark), Color.b(tint) + Color.b(dark)))]
 let lines = (within: float, x0: float, x1: float, z0: float, z1: float) => List.append(
   Neon.steps(x0, x1 + 1.0, 1.0) |> List.map((x) => Neon.steps(z0, z1, bar) |> List.map((z) => line(within, x, z, 0.0, bar)) |> List.flatten) |> List.flatten,
   Neon.steps(z0, z1 + 1.0, 1.0) |> List.map((z) => Neon.steps(x0, x1, bar) |> List.map((x) => line(within, x, z, bar, 0.0)) |> List.flatten) |> List.flatten)
@@ -43,4 +43,4 @@ let lines = (within: float, x0: float, x1: float, z0: float, z1: float) => List.
 let grid = Scene.cube() |> Scene.emissive(Color.rgb(1.0, 1.0, 1.0))
   |> Scene.instanced(List.append(lines(99.0, -17.0, 17.0, -11.0, 7.0), lines(3.5, -3.5, 3.5, -3.5, 3.5)))
 
-let abyss = Scene.group([Scene.group([bent, flat]) |> Scene.emissive(Neon.times(1.0, dark)), grid]) |> Neon.at(hole, 0.0, 0.0)
+let abyss = Scene.group([Scene.group([bent, flat]) |> Scene.emissive(dark), grid]) |> Neon.at(hole, 0.0, 0.0)

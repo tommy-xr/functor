@@ -34,11 +34,115 @@ type controller = {
   menuPressed: bool
 }
 
-/// Head and left/right controller state sampled from an XR runtime.
+/// One rig-local body joint. A missing component is invalid for this sample.
+/// A valid component can be estimated. Leg joints may be generated even
+/// when marked tracked, so a foot position alone is not a contact sensor.
+type bodyJoint = {
+  position: Option.t<point3>,
+  orientation: Option.t<quaternion>,
+  positionTracked: bool,
+  orientationTracked: bool
+}
+
+/// Anatomical sides are the wearer's. The elbow and knee are the origins
+/// of the lower arm and lower leg, respectively.
+type bodyJoints = {
+  root: bodyJoint,
+  hips: bodyJoint,
+  spineLower: bodyJoint,
+  spineMiddle: bodyJoint,
+  spineUpper: bodyJoint,
+  chest: bodyJoint,
+  neck: bodyJoint,
+  head: bodyJoint,
+  leftShoulder: bodyJoint,
+  leftScapula: bodyJoint,
+  leftUpperArm: bodyJoint,
+  leftElbow: bodyJoint,
+  leftWristTwist: bodyJoint,
+  rightShoulder: bodyJoint,
+  rightScapula: bodyJoint,
+  rightUpperArm: bodyJoint,
+  rightElbow: bodyJoint,
+  rightWristTwist: bodyJoint,
+  leftPalm: bodyJoint,
+  leftWrist: bodyJoint,
+  leftThumbMetacarpal: bodyJoint,
+  leftThumbProximal: bodyJoint,
+  leftThumbDistal: bodyJoint,
+  leftThumbTip: bodyJoint,
+  leftIndexMetacarpal: bodyJoint,
+  leftIndexProximal: bodyJoint,
+  leftIndexIntermediate: bodyJoint,
+  leftIndexDistal: bodyJoint,
+  leftIndexTip: bodyJoint,
+  leftMiddleMetacarpal: bodyJoint,
+  leftMiddleProximal: bodyJoint,
+  leftMiddleIntermediate: bodyJoint,
+  leftMiddleDistal: bodyJoint,
+  leftMiddleTip: bodyJoint,
+  leftRingMetacarpal: bodyJoint,
+  leftRingProximal: bodyJoint,
+  leftRingIntermediate: bodyJoint,
+  leftRingDistal: bodyJoint,
+  leftRingTip: bodyJoint,
+  leftLittleMetacarpal: bodyJoint,
+  leftLittleProximal: bodyJoint,
+  leftLittleIntermediate: bodyJoint,
+  leftLittleDistal: bodyJoint,
+  leftLittleTip: bodyJoint,
+  rightPalm: bodyJoint,
+  rightWrist: bodyJoint,
+  rightThumbMetacarpal: bodyJoint,
+  rightThumbProximal: bodyJoint,
+  rightThumbDistal: bodyJoint,
+  rightThumbTip: bodyJoint,
+  rightIndexMetacarpal: bodyJoint,
+  rightIndexProximal: bodyJoint,
+  rightIndexIntermediate: bodyJoint,
+  rightIndexDistal: bodyJoint,
+  rightIndexTip: bodyJoint,
+  rightMiddleMetacarpal: bodyJoint,
+  rightMiddleProximal: bodyJoint,
+  rightMiddleIntermediate: bodyJoint,
+  rightMiddleDistal: bodyJoint,
+  rightMiddleTip: bodyJoint,
+  rightRingMetacarpal: bodyJoint,
+  rightRingProximal: bodyJoint,
+  rightRingIntermediate: bodyJoint,
+  rightRingDistal: bodyJoint,
+  rightRingTip: bodyJoint,
+  rightLittleMetacarpal: bodyJoint,
+  rightLittleProximal: bodyJoint,
+  rightLittleIntermediate: bodyJoint,
+  rightLittleDistal: bodyJoint,
+  rightLittleTip: bodyJoint,
+  leftHip: bodyJoint,
+  leftKnee: bodyJoint,
+  leftAnkleTwist: bodyJoint,
+  leftAnkle: bodyJoint,
+  leftFootSubtalar: bodyJoint,
+  leftFootTransverse: bodyJoint,
+  leftFootBall: bodyJoint,
+  rightHip: bodyJoint,
+  rightKnee: bodyJoint,
+  rightAnkleTwist: bodyJoint,
+  rightAnkle: bodyJoint,
+  rightFootSubtalar: bodyJoint,
+  rightFootTransverse: bodyJoint,
+  rightFootBall: bodyJoint
+}
+
+/// One synchronized skeleton. Confidence is for the whole body (0 to 1).
+/// Fidelity is the delivered level ("high", "low" or "unknown").
+type body = { confidence: float, fidelity: string, joints: bodyJoints }
+
+/// Head, controllers and optional body. Use body: Option.None in synthetic samples.
 type xr = {
   head: Option.t<pose>,
   left: controller,
-  right: controller
+  right: controller,
+  body: Option.t<body>
 }
 
 /// The primary connected gamepad's held state, aligned to the standard

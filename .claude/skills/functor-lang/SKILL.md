@@ -113,7 +113,7 @@ let shapes = [c, Rect(3.0, 4.0), Point]       // bare Point IS the value
 let area = (s: Shape): float =>
   match s with                                // match: | pattern => full-expression body
   | Circle(r) => 3.14 * r * r                 // ctor patterns bind positionally
-  | Rect(w, _) => w * w                       // sub-patterns: names, _, or literals (no deeper nesting)
+  | Rect(w, _) => w * w                       // sub-patterns: names, _, literals or constructors
   | Point => 0.0                              // exhaustiveness checked when s's type is known
 
 let sizeOf = (s: Shape): string =>
@@ -178,6 +178,7 @@ let minMax = (a: float, b: float): (float, float) =>  // tuple TYPE: (A, B); val
 let apply = (f: (float) => float, x: float): float => f(x)  // function TYPE: (A, B) => C, () => C
 // return-position function types need parens: (): ((A) => B) => …  (the outer => is the body)
 
+let addPair = ((x, y)) => x + y              // one tuple argument, names or _
 let span = (a, b) =>
   let (lo, hi) = minMax(a, b) in              // destructuring let (sugar for a
   hi - lo                                     //   single-arm match; no `mut`)
@@ -380,7 +381,7 @@ let grab = (s) =>
   the replay log. The shell draws its own red mic mark while recording.
   Show every stage: on `Listening` a mark + meter (and an `Effect.haptic`
   when `seconds == 0.0`), on `Sending` a spinner, on `Sent` the answer —
-  `examples/voice-note`. Patterns don't nest: match `Mic.Sent(response)`,
+  `examples/voice-note`. You can match `Mic.Sent(response)`,
   then `response` in a parenthesized inner match. Desktop records the default
   input; `--headless`/`--hidden`/captures record a fixed 1 s tone.
 - **`Key` is a built-in module**: `Key.t`, the variant the `input` hook's
@@ -418,6 +419,17 @@ let grab = (s) =>
   trigger/squeeze/thumbstick state, and named button booleans. Missing XR,
   inactive controllers, and temporarily invalid poses are explicit
   `Option.None`/`active: false`, never stale values.
+  Include `body: Option.None` in synthetic XR records. With launch config
+  `Xr.bodyTracking(true)`, `xr.body` may contain confidence, delivered fidelity
+  and named joints such as `body.joints.leftKnee`. Check optional position
+  and orientation independently. A valid component can be inferred even
+  when its tracking flag is false. Quest legs are estimates.
+  Enable only for trusted games with `adb shell setprop debug.functor.body_input 1`
+  and restart the runner (use `high` to request high fidelity, `0` to disable).
+  Use a trusted development headset. Local apps can read samples and replay
+  through the unauthenticated debug server. The paired
+  desktop link stays off unless you also set `debug.functor.body_link` to `1`.
+  See `examples/body-mirror`.
   `Camera3D.mapTrackedPose(camera, pose)` maps one into the world as
   `{position, forward, up}` (tracked -Z becomes authored forward).
   `Camera3D.fromPose(mapped, fov)` is a camera along that forward, rolled by
@@ -700,6 +712,13 @@ expect (                                      // any expression works — a
 
 ### Properties (`expect forall`)
 
+For each property, `test` reports the largest evaluator step count observed
+in a completed case body, including a false result. Generation, case dispatch
+and shrinking are excluded. An empty domain has no measurement. Steps count
+calls, container creation and charged bulk work such as list construction
+and structural equality. The maximum covers the cases run. It gives neither
+a wall-clock time nor a guarantee for unseen inputs.
+
 `expect forall (x in src, …) => <bool-expr>` checks a property over many
 inputs. A source is a `List` (EVERY element runs) or a `Gen.t` (edge cases
 first, then seeded samples, up to 100 cases total across the gen binders, or
@@ -756,7 +775,42 @@ expect forall 20 (mm in Gen.float(0.0, 40.0)) => clamp(mm) >= 0.0  // 20 cases
   (`expect forall 10 (…)`, a literal). Every edge still runs, however low the
   count. A count needs a `Gen.t`; Lists always run in full.
 
-### Function contracts (`requires` / `ensures`)
+### Pictures of failing tests
+
+Use `functor test --media <dir>` with a graphics display. Each run reports
+a new `run-*` subdirectory so previous failures stay separate. The last
+`Debug.view(scene)` or `Debug.view(frame)` in a failing body writes
+`expect-N.png` and `expect-N.gif` (1-based test order). A scene gets a fixed
+camera looking at the origin. Pass a frame to choose the camera and lights.
+Color any intersection geometry in the view itself.
+
+For one numeric binder the GIF approaches the shrunk failure from one side
+using up to 16 passing inputs actually tried. Other failures with a view get
+a still. Passing tests and failures without a renderable view write nothing.
+
+### Function contracts (`requires` / `ensures` / `within`)
+
+`let label = (n) requires n >= 0.0 total => Text.fixed(1.0, n)`
+marks a function whose body must return successfully after its preconditions
+pass. A body error names the total function and keeps the failing source
+location. Only the innermost failing total body adds this context. Checked runs
+only exercise the inputs supplied. This does not prove termination or impose
+a timeout. Cancellation and editor step limits remain separate.
+
+`let make = (n) within 501 steps => List.range(n)` checks the cost of
+each completed body when contracts are enabled. Write the limit in decimal
+digits from 0 to 9007199254740991. Meeting the limit exactly passes. The function's own call,
+preconditions and postconditions are outside that count. Calls inside the
+body count, including their checked contracts. A property case can cost
+more than the function it calls.
+
+This is a cost postcondition. An overrun points at the bound after the body
+returns. A runtime error, depth limit or editor fuel limit can stop the
+body first. A passing sample gives no termination guarantee for other inputs.
+
+Static `build wasm` exports erase function contracts and skip the model
+`invariant` hook at runtime. Build validation, dev sessions, inline tests and
+`test --replay` keep checks, even with a release-built CLI.
 
 A top-level `let` function (or an inline `module`'s) may state its contract
 between its signature and its `=>`: zero or more clauses, in any order.
@@ -778,8 +832,8 @@ let withdraw = (acct: Account, amt: float): Account
   false clause wins:
   ``contract of `withdraw` failed: `requires amt <= acct.balance` (50 <= 20) —
   called with acct = { balance: 20 }, amt = 50`` (plus `— returned …` for an
-  `ensures`). Only a clause that IS one comparison shows its sides, so prefer
-  two clauses to an `&&`. The error does not say where the call was.
+  `ensures`). For a chain of `&&`, the error points to the first false operand
+  and shows its sides if it is a comparison. An `||` stays one operand.
 - **A clause ends** at the next `requires`/`ensures` or at the function's `=>`.
   It is a full expression, but a lambda in one must sit inside brackets:
   `requires xs |> List.all((x) => x > 0.0)`. So `requires (a > 0.0) => body`
@@ -794,6 +848,15 @@ let withdraw = (acct: Account, amt: float): Account
   `Debug.log` in it prints, and an `impure[…]` read in it is the function's.
 - A contract takes one more eval level per call, so a recursive function meets
   the depth cap sooner (a bare tail call: 83 deep, not 126).
+
+### Host result checks
+
+A `.funi` function returning float, bool or string may add one result check,
+for example `let length : (t) => float ensures result >= 0.0`. Use
+`result`, literals, comparisons, arithmetic and boolean operators. Combine
+conditions with `&&`. Arguments and other calls are unavailable. A checked
+call validates a successful return and reports violations at the interface
+clause. Erasing contracts removes these checks too.
 
 ### Checking contracts and properties
 
@@ -874,6 +937,27 @@ at step 5: `invariant` failed — model: { …, health: -5 }
   gamepad, touch or XR input, or click `ui`/`webview` widgets.
 - `draw`, `ui`, `webview` and `soundScape` run every 10th step, so an error in
   one is found only if it lasts that long.
+- Even-numbered games simulate one missing save. Game 2 makes the first
+  `Persistence.load` return `Option.None`, game 4 the second, and so on
+  across all slots. The next load can still read the saved value. Replays
+  that need this fault use version 3 and record the call in `missing_load`.
+- Game 3 delays the first `Effect.preloadThen` callback by 30 extra steps,
+  game 5 the second, and so on. Plain `Effect.preload` has no callback and
+  doesn't count. Shrinking tries shorter delays. Version 4 replays store
+  the callback number and extra steps in `late_preload`.
+- Game 2 fails the first `Sub.connect` or `Sub.listen` attempt, game 3 the
+  second, and so on. Repeated subscriptions to a live key count once.
+  The next step delivers `Net.Error` with the client ID or zero for a failed
+  bind. Version 6 records the attempt number in `refused_connection`.
+- Game 4 opens the first connection 30 steps late. Game 5 opens it on the
+  next step and drops it 30 steps later. Games 6 and 7 do the same for the
+  second attempt, and so on. A listener gets one simulated peer. Shrinking
+  tries an earlier open and a shorter connection. Version 7 records the
+  attempt and both delays in `connection` (zero lifetime keeps it open).
+- Starting with game 6, the runner also fails one worker job before it runs.
+  Game 6 fails the first job, game 7 the second, and so on across `File.load`,
+  `Job.run` and `Nav.path`. Cancelled jobs and dropped duplicates don't count.
+  Version 5 replays record this number in `failed_job`.
 - Each of the first 1,800 HTTP requests gets a random fault (later ones fail on
   the next step): a `Net.Failure`, or a `Net.Response` with an error status (HTML
   body), a 200 with an empty body, or a 200 with a garbled one, on the next step
@@ -886,7 +970,7 @@ at step 5: `invariant` failed — model: { …, health: -5 }
       every other HTTP request: fails
   ```
 - Nothing leaves the run: saves live in memory, HTTP requests are never sent,
-  connections never open, assets report loaded, and sounds finish after half a second.
+  connections use no sockets, assets report loaded, and sounds finish after half a second.
   Terrain is read from the project; a heightmap it can't read stops the run.
   With `--play`, `test` doesn't regenerate `assets.fun`: run `import` after
   changing assets.
@@ -1100,10 +1184,10 @@ let ordered = 4px < 16px            // …and >, <=, >=, ==, != (all derived)
   pattern vars can't (they are forced lowercase).
 - **Patterns are minimal**: `Ctor(x, _)` / `Ctor` / `(x, _)` (tuple) /
   bare name / `_` / literals (`true`, `false`, numbers incl. negative,
-  strings — equality match). Ctor and tuple sub-patterns are names, `_`, or a
-  LITERAL (`| ("Enter", true) =>`, `| Circle(0.0) =>` — number incl. negative,
-  string, bool) — but still no deeper nesting (no ctor/tuple/list inside).
-  A literal sub-pattern is REFUTABLE, so a tuple/ctor arm with one no longer
+  strings — equality match). Inside a constructor or tuple use names, `_`,
+  literals or nested constructors, e.g. `| (Option.Some(x), Option.Some(y)) => x + y`.
+  Tuple and list patterns themselves stay at the top level.
+  Literal and constructor sub-patterns are REFUTABLE, so an arm with one never
   counts toward exhaustiveness (`| ("Enter", true) =>` needs a catch-all; a
   lone `| Circle(0.0) =>` still leaves `Circle` "missing"). This is
   conservative — even a nominally-total set like `(true, _) | (false, _)`
@@ -1176,7 +1260,7 @@ of truth for names, argument order, and per-function behavior:
 | `Math` | numeric functions and `Math.pi`; `Math.mod` / `Math.pow` stand in for `%` / `^` |
 | `Bits` | unsigned 32-bit bit ops on whole floats (`and`, `shr`, `popcount`, `extract`, …) for binary formats |
 | `Random` | pure seeded PRNG threaded through the model — no hidden global generator |
-| `Debug` | `Debug.log` — the one impure observability hatch, returns its value unchanged |
+| `Debug` | `Debug.log` prints a value. `Debug.view(x)` offers the final failing case to test runners that collect views. Both return the value unchanged. |
 | `Option` | `Option.Some` / `Option.None`, plus helpers — what every partial accessor answers with |
 | `Result` | `Result.Ok` / `Result.Error`, plus helpers |
 | `Key` / `Mouse` | the variant sets the `input` / `mouseButton` hooks receive (`Key.W`, `Key.Num0`, `Mouse.Left`) |
@@ -1719,6 +1803,22 @@ they are driven headlessly through the debug server —
 `Attr.onClick`/`onInput` via `{"type":"webview_event","slot":0,…}` numbered
 across the whole webview tree. All of them require an `update` hook, and — like
 `Sub.every`'s message — the msg↔`update` type link is a runtime check.
+`Ui.text("Shop") |> Ui.textSize(24.0)` sizes labels in points (1–128,
+default 14). It also works around groups of `Ui.text` and `Ui.textColor`.
+Inner sizes win. Input and button fonts stay fixed.
+
+`Ui.textInputWithPlaceholder("Name", model.name, SetName)` shows the hint only
+when empty. Use `Ui.column(items) |> Ui.minWidth(180.0) |> Ui.padding(12.0)
+|> Ui.background(Color.rgb(0.1, 0.2, 0.3), 0.8) |> Ui.panel(Ui.topLeft())`
+to fill the padded area. Minimum width reserves space even on narrow screens.
+Wider content expands the area.
+
+`Ui.column(items) |> Ui.gap(6.0) |> Ui.padding(12.0) |> Ui.panel(Ui.topLeft())`
+sets row and column spacing inside the panel and insets all four edges.
+Both clamp to 0–127 points. Padding rounds to whole points. Nested gaps
+override outer ones. Each panel starts a fresh layout. Spacing stays fixed
+on narrow and wide screens, so long labels can extend offscreen.
+
 `view |> Ui.disabled(cond)` greys out a subtree's widgets and REFUSES their
 events (clicks, injected `ui_event`s, replays) against the last rendered view —
 keep the matching guard in `update`, since two clicks before the next frame both
@@ -2195,7 +2295,7 @@ alone before anything runs, so `config` can't read files. `run vr` sends the
 headset what it reads. Names match case-sensitively; `|> Source.ignoreCase`
 matches them ignoring case (game data authored on Windows). `Source.device(path)` (standalone headset) is declared
 only: `--target device` isn't implemented yet. Each `Xr` knob belongs to
-one bucket — `refreshRate`, `passthrough`, `scene`, `floorLocked` and `msaa` (1/2/4 eye-buffer
+one bucket — `refreshRate`, `passthrough`, `scene`, `bodyTracking`, `floorLocked` and `msaa` (1/2/4 eye-buffer
 samples) in `config`, `foveation` and
 `passthroughEnabled` in `settings` — and the other is a teaching error naming
 the right one, raised at load (`settings` is evaluated on `init` there). Unlike every other entry point, each of these two may come

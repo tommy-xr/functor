@@ -5479,6 +5479,41 @@ fn register_ui_widgets(reg: &mut crate::host_registry::Registry) {
     reg.fn1("Ui.row", "Ui.row([view, …])", |views: Vec<FunctorLangView>| {
         FunctorLangView(View::Row(views.into_iter().map(|v| v.0).collect()))
     });
+    reg.fn2("Ui.textSize", "Ui.textSize(points, view)", |points: f64, view: FunctorLangView| {
+        FunctorLangView(View::TextSize {
+            points: points.clamp(1.0, 128.0) as f32,
+            child: Box::new(view.0),
+        })
+    });
+    reg.fn2("Ui.minWidth", "Ui.minWidth(points, view)", |points: f64, view: FunctorLangView| {
+        FunctorLangView(View::MinWidth {
+            points: points.clamp(0.0, 16384.0) as f32,
+            child: Box::new(view.0),
+        })
+    });
+    reg.fn3(
+        "Ui.background",
+        "Ui.background(color, opacity, view)",
+        |color: FunctorLangColor, opacity: f64, view: FunctorLangView| {
+            let (r, g, b) = color.0;
+            let [r, g, b] = ui::rgb_u8(r, g, b);
+            let a = (opacity.clamp(0.0, 1.0) * 255.0).round() as u8;
+            FunctorLangView(View::Background { rgba: [r, g, b, a], child: Box::new(view.0) })
+        },
+    );
+    // egui margins store whole points in an i8.
+    reg.fn2("Ui.padding", "Ui.padding(points, view)", |points: f64, view: FunctorLangView| {
+        FunctorLangView(View::Padding {
+            points: points.round().clamp(0.0, 127.0) as i8,
+            child: Box::new(view.0),
+        })
+    });
+    reg.fn2("Ui.gap", "Ui.gap(points, view)", |points: f64, view: FunctorLangView| {
+        FunctorLangView(View::Gap {
+            points: points.clamp(0.0, 127.0) as f32,
+            child: Box::new(view.0),
+        })
+    });
     // View LAST (subject-last), so it pipes:
     // `Ui.column([…]) |> Ui.panel(Ui.topLeft())`.
     reg.fn2(
@@ -5528,13 +5563,19 @@ fn register_ui_widgets(reg: &mut crate::host_registry::Registry) {
     // A single-line text input showing the MODEL's text (controlled,
     // docs/ui-interaction.md U4). The tagger is applied to the new text on
     // each edit — the `Effect.now` tagger shape.
+    fn text_input(placeholder: String, value: String, tagger: Tagger) -> FunctorLangView {
+        let slot = push_ui_handler(UiHandler::Tagger(tagger.0));
+        FunctorLangView(View::TextInput { slot, value, placeholder })
+    }
     reg.fn2(
         "Ui.textInput",
         "Ui.textInput(value, tagger) — tagger: (newText) => msg",
-        |value: String, tagger: Tagger| {
-            let slot = push_ui_handler(UiHandler::Tagger(tagger.0));
-            FunctorLangView(View::TextInput { slot, value })
-        },
+        |value: String, tagger: Tagger| text_input(String::new(), value, tagger),
+    );
+    reg.fn3(
+        "Ui.textInputWithPlaceholder",
+        "Ui.textInputWithPlaceholder(placeholder, value, tagger)",
+        text_input,
     );
     // View LAST, so it pipes: `Ui.button("Buy", Buy) |> Ui.disabled(cant)`.
     // The subtree's widgets pushed their handlers when built (arguments
@@ -8881,6 +8922,37 @@ in this file (they quote `90deg` / `1.5rad` / `0.5s` / `500ms`) and this list to
         );
     }
 
+    #[test]
+    fn distance_rejects_overflow_at_the_vector_constructor() {
+        let src = "let main = () => let v = Vec3.make(1e100, 0.0, 0.0) in Vec3.distance(v, v)";
+        let error = eval_with_prelude(src).err().expect("outside the f32 range");
+        assert!(error.contains("expected a finite number"), "{error}");
+    }
+
+    #[test]
+    fn nonnegative_measurements_check_the_real_host() {
+        for (name, call, expected) in [
+            ("length", "Vec3.length(Vec3.make(3.0, 4.0, 0.0))", 5.0),
+            ("distance", "Vec3.distance(Vec3.make(1.0, 2.0, 3.0), Vec3.make(1.0, 2.0, 3.0))", 0.0),
+        ] {
+            let src = format!("let main = () => {call}");
+            let value = eval_with_prelude(&src).unwrap();
+            assert!(matches!(value, Value::Number(n) if n == expected), "{call}: {value}");
+
+            // Invert only this declaration to prove the host call runs the check.
+            let mut modules = functor_prelude::modules();
+            let (_, interface) = modules.iter_mut().find(|(m, _)| m == "Vec3").unwrap();
+            let line = interface.lines().find(|s| s.starts_with(&format!("let {name} :"))).unwrap();
+            *interface = interface.replace(line, &line.replace("result >= 0.0", "result < 0.0"));
+            let project = functor_lang::project::load_sources_with_prelude(
+                vec![("game.fun".into(), src)], &modules,
+            ).unwrap_or_else(|e| panic!("{}", e.message));
+            let failure = functor_lang::run_with_host(&project.module, Tracing::Off, &mut FunctorHost)
+                .err().unwrap_or_else(|| panic!("{call} missed its inverted check"));
+            assert!(failure.error.message.contains(&format!("contract of `Vec3.{name}` failed")));
+        }
+    }
+
     /// Evaluate a `main` under the prelude WITH the engine's `.funi`
     /// interfaces linked, so unit suffixes and their operators resolve —
     /// `eval` above lowers one bare source, where no `unit` is declared.
@@ -9251,6 +9323,7 @@ module is CLOSED, so games referencing these break at load: {missing:?}"
                 "Ui.slider",
                 "Ui.slider(0.0, 1.0, 0.5, (v) => v)".to_string(),
             ),
+            ("Ui.textInputWithPlaceholder", "Ui.textInputWithPlaceholder(\"Name\", \"\", (s) => s)".to_string()),
             ("Ui.textInput", "Ui.textInput(\"t\", (s) => s)".to_string()),
             ("Attr.onClick", "Attr.onClick(1.0)".to_string()),
             ("Attr.onInput", "Attr.onInput((s) => s)".to_string()),
@@ -17047,6 +17120,56 @@ the game dir"
         assert!(matches!(&handlers[0], UiHandler::Disabled));
         assert!(matches!(&handlers[1], UiHandler::Msg(m) if m.to_string() == "Sell"));
         assert!(matches!(&handlers[2], UiHandler::Disabled));
+    }
+
+    #[test]
+    fn ui_spacing_keeps_disabled_handlers_and_round_trips() {
+        let _ = take_ui_handlers();
+        let value = eval(
+            "type Msg = | Buy\n\
+             let main = () => Ui.row([Ui.button(\"Buy\", Buy)])\n\
+               |> Ui.gap(-1.0) |> Ui.padding(200.0) |> Ui.disabled(true)",
+        );
+        let view = view_value(&value).unwrap();
+        let json = serde_json::to_string(view).unwrap();
+        assert_eq!(json, r#"{"Disabled":{"Padding":{"points":127,"child":{"Gap":{"points":0.0,"child":{"Row":[{"Button":{"slot":0,"label":"Buy"}}]}}}}}}"#);
+        assert_eq!(&serde_json::from_str::<View>(&json).unwrap(), view);
+        assert!(view.has_widgets());
+        assert!(matches!(&take_ui_handlers()[..], [UiHandler::Disabled]));
+    }
+
+    #[test]
+    fn ui_text_size_bounds_the_label_and_preserves_its_color() {
+        for (size, expected) in [(-1.0, 1.0), (22.5, 22.5), (500.0, 128.0)] {
+            let value = eval(&format!(
+                "let main = () => Ui.textColor(Color.rgb(1.0, 0.0, 0.0), \"HP\") |> Ui.textSize({size:.1})"
+            ));
+            let view = view_value(&value).unwrap();
+            let View::TextSize { points, child } = view else { panic!("{view:?}") };
+            assert_eq!(*points, expected);
+            assert!(matches!(child.as_ref(), View::Text { color: [255, 0, 0], .. }));
+            let back: View = serde_json::from_str(&serde_json::to_string(view).unwrap()).unwrap();
+            assert_eq!(&back, view);
+        }
+    }
+
+    #[test]
+    fn ui_background_wraps_minimum_width_and_keeps_the_hint_out_of_the_value() {
+        let _ = take_ui_handlers();
+        let value = eval(
+            r#"let main = () => Ui.textInputWithPlaceholder("Name", "", (s) => s)
+                |> Ui.minWidth(180.0) |> Ui.background(Color.rgb(1.0, 0.0, 0.0), 0.5)"#,
+        );
+        let view = view_value(&value).unwrap();
+        let View::Background { rgba, child } = view else { panic!("{view:?}") };
+        assert_eq!(*rgba, [255, 0, 0, 128]);
+        let View::MinWidth { points, child } = child.as_ref() else { panic!("{child:?}") };
+        assert_eq!(*points, 180.0);
+        assert!(matches!(child.as_ref(), View::TextInput { slot: 0, value, placeholder }
+            if value.is_empty() && placeholder == "Name"));
+        assert!(matches!(take_ui_handlers().as_slice(), [UiHandler::Tagger(_)]));
+        let back: View = serde_json::from_str(&serde_json::to_string(view).unwrap()).unwrap();
+        assert_eq!(&back, view);
     }
 
     // Ui.progress clamps to [0, 1] at construction; a non-finite fraction

@@ -556,6 +556,7 @@ impl<'a> Shell<'a> {
         let mut snap = InputSnapshot {
             held_keys: held,
             xr: self.spec.xr.then(|| XrInputSnapshot {
+                body: None,
                 head: None,
                 left: XrControllerSnapshot {
                     active: true,

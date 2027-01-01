@@ -2188,6 +2188,20 @@ fn closures_capture_pattern_vars() {
 
 // --- Tuples ---
 
+#[test]
+fn nested_ctor_matches_fall_through_without_leaking_names() {
+    let src = "type Inner = | Present(value: float) | Missing
+type Outer = | Wrapped(item: Inner)
+let f = (v) => match v with
+  | (Wrapped(Present(x)), Wrapped(Present(0.0))) => x
+  | (_, Wrapped(Present(x))) => x
+  | _ => -1.0
+let main = () => [f((Wrapped(Present(2.0)), Wrapped(Present(0.0)))),
+                  f((Wrapped(Present(2.0)), Wrapped(Present(3.0)))),
+                  f((Wrapped(Missing), Wrapped(Missing)))]";
+    assert_eq!(main_result(src), "[2, 3, -1]");
+}
+
 /// Arity mismatch is a non-match (like ctors), not an error — and equality
 /// is structural with arity difference simply unequal.
 #[test]

@@ -220,6 +220,7 @@ pub struct FunctorLangEmbeddedGame {
     /// draw-error overlay. `NativePlatform` for the Quest shell / host tests;
     /// the web shell passes its own DOM-overlay platform.
     platform: Box<dyn ProducerPlatform>,
+    release: bool,
     /// Where load jobs run (a thread, started on the first).
     loader: crate::jobs::load::Loader,
     /// A new project loading off the frame thread: until it lands, its
@@ -275,7 +276,7 @@ struct Compiled {
 /// Link a game PROJECT for `role`: every project file as `(path, source)`,
 /// the ENTRY first, then siblings (`file = module`, so `pieces.fun` is module
 /// `Pieces`). Errors come back fully rendered (`path:line:col: message`).
-fn compile(sources: &[(String, String)], role: &EntryRole) -> Result<Compiled, String> {
+fn compile(sources: &[(String, String)], role: &EntryRole, release: bool) -> Result<Compiled, String> {
     let path = sources
         .first()
         .map(|(p, _)| p.clone())
@@ -286,7 +287,7 @@ fn compile(sources: &[(String, String)], role: &EntryRole) -> Result<Compiled, S
         .collect();
     // Link the same executable `.fun` modules and host `.funi` interfaces as
     // the other producers.
-    let project = functor_lang::project::load_sources_with_bundled_modules(
+    let mut project = functor_lang::project::load_sources_with_bundled_modules(
         pairs,
         &functor_prelude::bundled_modules(),
     )
@@ -294,7 +295,10 @@ fn compile(sources: &[(String, String)], role: &EntryRole) -> Result<Compiled, S
     // An inline-module role resolves against the linked project, so a reload
     // that renamed or deleted the block fails here — naming the block — rather
     // than reporting its every entry binding as missing.
-    let names = role.resolve(&path, &project)?;
+    let mut names = role.resolve(&path, &project)?;
+    if release {
+        names.erase_contracts(&mut project.module);
+    }
     Ok(Compiled { path, names, project })
 }
 
@@ -307,10 +311,11 @@ fn compile(sources: &[(String, String)], role: &EntryRole) -> Result<Compiled, S
 fn load_source(
     sources: &[(String, String)],
     role: &EntryRole,
+    release: bool,
     previous: Option<&Session>,
     costs: &mut Costs,
 ) -> Result<Loaded, String> {
-    evaluate_now(compile(sources, role)?, previous, costs)
+    evaluate_now(compile(sources, role, release)?, previous, costs)
 }
 
 /// [`evaluate`] that runs every def here.
@@ -481,7 +486,7 @@ impl FunctorLangEmbeddedGame {
     /// Whether `sources` load as a program for `role` (no producer state
     /// touched): tells a broken edit from a broken reload.
     pub(crate) fn loads(sources: &[(String, String)], role: &EntryRole) -> Result<(), String> {
-        load_source(sources, role, None, &mut Costs::default()).map(|_| ())
+        load_source(sources, role, false, None, &mut Costs::default()).map(|_| ())
     }
 
     /// Seed `Effect.random`, so a run's answers depend on `seed` alone.
@@ -573,6 +578,17 @@ impl FunctorLangEmbeddedGame {
         role: EntryRole,
         platform: Box<dyn ProducerPlatform>,
     ) -> Result<FunctorLangEmbeddedGame, String> {
+        Self::create_with_mode(sources, role, platform, false)
+    }
+
+    /// Only a production export opts out of contracts. Development, tests
+    /// and replay keep checks even in an optimized runtime.
+    pub fn create_with_mode(
+        sources: Vec<(String, String)>,
+        role: EntryRole,
+        platform: Box<dyn ProducerPlatform>,
+        release: bool,
+    ) -> Result<FunctorLangEmbeddedGame, String> {
         // Install the shell's diagnostics sinks BEFORE the first load so load
         // errors surface (native: the `log` sink; web: console/event bridge).
         platform.install_sinks();
@@ -581,14 +597,14 @@ impl FunctorLangEmbeddedGame {
             .map(|(p, _)| p.clone())
             .unwrap_or_else(|| "game.fun".to_string());
         let mut costs = Costs::default();
-        let loaded = load_source(&sources, &role, None, &mut costs)?;
+        let loaded = load_source(&sources, &role, release, None, &mut costs)?;
         log::info!("[functor-lang] loaded {path}");
         // Arm the paused-inspector journal on this thread: from now on every
         // live model-updating call is journaled (a cheap Rc-clone push).
         journal_arm();
         let source_hashes = inspector_sources(&loaded.sources);
         let runnable = functor_lang::coverage::runnable_offsets(&loaded.module);
-        let job_program = crate::jobs::JobProgram::new(&loaded.module, &loaded.sources);
+        let job_program = crate::jobs::JobProgram::with_mode(&loaded.module, &loaded.sources, release);
         let mut game = FunctorLangEmbeddedGame {
             reporter: Reporter::new(SpanSource::Project(loaded.sources), report_to_log),
             last_frame_journal: Vec::new(),
@@ -637,6 +653,7 @@ impl FunctorLangEmbeddedGame {
             last_frame: empty_frame(),
             drawn: None,
             platform,
+            release,
             loader: Default::default(),
             loading: None,
             load_waiters: Vec::new(),
@@ -696,7 +713,7 @@ impl FunctorLangEmbeddedGame {
             log::warn!("[functor-lang] reload: {warning}");
         }
         // In-flight requests rebind like the model, so their responses land.
-        let job_program = crate::jobs::JobProgram::new(&loaded.module, &loaded.sources);
+        let job_program = crate::jobs::JobProgram::with_mode(&loaded.module, &loaded.sources, self.release);
         for cancelled in self.recorder.rebind_requests(&self.module, &loaded.module, job_program) {
             log::warn!("[functor-lang] {cancelled}");
         }
@@ -812,7 +829,7 @@ impl FunctorLangEmbeddedGame {
         // The old game's clip is not sent.
         ctx.cancel_mic();
         physics::remove_world(physics::DEFAULT_WORLD);
-        let job_program = crate::jobs::JobProgram::new(&loaded.module, &loaded.sources);
+        let job_program = crate::jobs::JobProgram::with_mode(&loaded.module, &loaded.sources, self.release);
 
         self.source_hashes = inspector_sources(&loaded.sources);
         self.last_frame_journal.clear();
@@ -871,8 +888,8 @@ impl FunctorLangEmbeddedGame {
         if files.is_empty() {
             return Err("a pushed project needs at least the entry file".to_string());
         }
-        let compiled = compile(files, &self.role)?;
-        let source = std::sync::Arc::new(crate::jobs::ProgramSource::new(files.to_vec()));
+        let compiled = compile(files, &self.role, self.release)?;
+        let source = std::sync::Arc::new(crate::jobs::ProgramSource::with_mode(files.to_vec(), self.release));
         let reader = self.recorder.job_reader();
         let Some(job) = self.loader.start(source, reader, None) else {
             return self.load_project(files);
@@ -921,7 +938,7 @@ impl FunctorLangEmbeddedGame {
         // that doesn't compile.
         self.supersede_load();
         let started = now_ms();
-        let compiled = compile(&files, &self.role)?;
+        let compiled = compile(&files, &self.role, self.release)?;
         match evaluate(compiled, Some(&self.session), &mut self.costs, self.background)? {
             Evaluation::Loaded(loaded) => {
                 let status = self.install_reload(files, loaded, started, from);
@@ -934,7 +951,7 @@ impl FunctorLangEmbeddedGame {
 
     /// Run a reload that must evaluate `def` on the loader.
     fn begin_reload(&mut self, compiled: Compiled, files: Vec<(String, String)>, def: &str) -> Result<String, String> {
-        let source = std::sync::Arc::new(crate::jobs::ProgramSource::new(files.clone()));
+        let source = std::sync::Arc::new(crate::jobs::ProgramSource::with_mode(files.clone(), self.release));
         let Some(job) = self.loader.start(source, self.recorder.job_reader(), Some(&self.session)) else {
             let started = now_ms();
             let loaded = evaluate_now(compiled, Some(&self.session), &mut self.costs)?;
@@ -1154,7 +1171,7 @@ impl GameProducer for FunctorLangEmbeddedGame {
             return Err("a pushed project needs at least the entry file".to_string());
         }
         let started = now_ms();
-        let loaded = load_source(files, &self.role, None, &mut self.costs)?;
+        let loaded = load_source(files, &self.role, self.release, None, &mut self.costs)?;
         self.sources = files.to_vec();
         self.path = files[0].0.clone();
         self.reset_in(loaded);
@@ -1176,7 +1193,7 @@ impl GameProducer for FunctorLangEmbeddedGame {
             return Err("a load is in flight; reset once it lands".to_string());
         }
         let started = now_ms();
-        let loaded = load_source(&self.sources, &self.role, Some(&self.session), &mut self.costs)?;
+        let loaded = load_source(&self.sources, &self.role, self.release, Some(&self.session), &mut self.costs)?;
         self.reset_in(loaded);
         self.reporter.note_untracked();
         let status = format!("reset {} in {:.2}ms (model initialized)", self.path, now_ms() - started);
@@ -2571,6 +2588,34 @@ let draw = (m, tts) => Frame.create(Camera3D.lookAt(Vec3.make(0.0, 0.0, -5.0), s
         assert_eq!(game.invariant_violation(), None, "a project load drops it");
         step(&mut game);
         assert_eq!(game.invariant_failures(), 2, "the new program's failure counts");
+    }
+
+    #[test]
+    fn release_skips_contracts_from_initialization_through_reset() {
+        let src = format!(
+            "let guard = (x: float) requires x < 0.0 ensures result > 100.0 => x\n{}\nlet invariant = (m) => false",
+            BOOT.replace("spin: 0.0", "spin: guard(0.0)").replace("model.spin + dt", "guard(model.spin + dt)")
+        );
+        let files = vec![("game.fun".to_string(), src)];
+        let role = EntryRole::Prefix(String::new());
+        let start = || FunctorLangEmbeddedGame::create_for_role(files.clone(), role.clone(), Box::new(NativePlatform));
+        let err = start().err().expect("dev catches invalid init");
+        assert!(err.contains("requires"), "{err}");
+        let mut game = FunctorLangEmbeddedGame::create_with_mode(
+            files.clone(), role.clone(), Box::new(NativePlatform), true,
+        ).expect("export runs the plain body");
+        assert!(!game.has_invariant());
+        for _ in 0..2 {
+            game.tick(frame_time(0.5, 0.5));
+            assert_eq!(game.model.to_string(), "{ spin: 0.5 }");
+            game.reset().unwrap();
+        }
+        game.reload_source(&files[0].1).unwrap();
+        assert!(!game.has_invariant());
+        assert!(game.session.global("invariant").is_some());
+        game.load_project(&files).unwrap();
+        assert!(!game.has_invariant());
+        assert!(start().is_err(), "release mode leaked to dev");
     }
 
     fn embedded(source: &str) -> FunctorLangEmbeddedGame {
@@ -4234,6 +4279,43 @@ let serverDraw = (m, tts) =>\n\
             !matches!(&frame.scene.obj, crate::SceneObject::Group(children) if children.is_empty()),
             "new project renders with its initialized model"
         );
+    }
+
+    #[test]
+    fn partial_body_input_is_recorded_and_clears_on_loss() {
+        let source = r#"
+let config = Config.create() |> Config.xr(Xr.create() |> Xr.bodyTracking(true))
+let init = false
+let sampledInput = (m, s: Input.snapshot) =>
+  match Option.bind((xr: Input.xr) => xr.body, s.xr) with
+  | Option.None => false
+  | Option.Some(b) =>
+    let knee = b.joints.leftKnee in
+    b.fidelity == "high" && b.confidence == 0.75 &&
+    knee.positionTracked && not knee.orientationTracked &&
+    Option.isNone(knee.orientation) && Option.isNone(b.joints.rightKnee.position) &&
+    Option.map((p: Input.point3) => p.y, knee.position) == Option.Some(0.5)
+let tick = (m, dt, tts) => m
+let draw = (m, tts) => Frame.create(Camera3D.lookAt(Vec3.make(0.0, 1.0, -3.0), Vec3.make(0.0, 0.0, 0.0)), Scene.cube())
+"#;
+        let mut game = FunctorLangEmbeddedGame::create(
+            vec![("game.fun".into(), source.into())], Box::new(NativePlatform),
+        ).unwrap();
+        let mut snapshot = crate::InputSnapshot::default();
+        snapshot.xr = Some(serde_json::from_value(serde_json::json!({
+            "body": {"confidence": 0.75, "fidelity": "high", "joints": {
+                "left_knee": {"position": [-0.2, 0.5, 0.0], "position_tracked": true}
+            }}
+        })).unwrap());
+        game.sampled_input(&snapshot);
+        game.tick(frame_time(0.016, 0.016));
+        assert_eq!(game.state_debug(), "true");
+        assert!(matches!(game.recorded_inputs_at(0).as_slice(),
+            [crate::RecordedInput::Snapshot(recorded)] if recorded.as_ref() == &snapshot));
+        snapshot.xr.as_mut().unwrap().body = None;
+        game.sampled_input(&snapshot);
+        game.tick(frame_time(0.032, 0.016));
+        assert_eq!(game.state_debug(), "false");
     }
 
     #[test]

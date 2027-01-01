@@ -324,16 +324,16 @@ let draw = (model, tts) =>
   // lit props agree with the ground under them.
   let b = model.blend in
   let sky = [
-    Light.ambient(Color.rgb(0.20 |> Math.lerp(0.06, b), 0.23 |> Math.lerp(0.07, b), 0.28 |> Math.lerp(0.12, b))),
+    Light.ambient(Color.rgb(0.20, 0.23, 0.28) |> Color.lerp(Color.rgb(0.06, 0.07, 0.12), b)),
     Light.directional(
       Vec3.make(0.42, -1.0, 0.28) |> Vec3.lerp(Vec3.make(-0.35, -0.8, -0.45), b),
-      Color.rgb(1.0 |> Math.lerp(0.5, b), 0.84 |> Math.lerp(0.6, b), 0.64 |> Math.lerp(0.85, b)),
+      Color.rgb(1.0, 0.84, 0.64) |> Color.lerp(Color.rgb(0.5, 0.6, 0.85), b),
       1.15 |> Math.lerp(0.5, b)),
   ] in
   let flashlight =
     Light.spot(Vec3.make(model.eye.x, model.eye.y - 0.25, model.eye.z), lookDir(model.yaw, model.pitch),
                flashlightColor, flashlightIntensity, flashlightRange, flashlightCone) in
-  let fogColor = Color.rgb(0.50 |> Math.lerp(0.03, b), 0.64 |> Math.lerp(0.04, b), 0.72 |> Math.lerp(0.07, b)) in
+  let fogColor = Color.rgb(0.50, 0.64, 0.72) |> Color.lerp(Color.rgb(0.03, 0.04, 0.07), b) in
   let frame =
     Frame.createLit(
       camera,
@@ -345,7 +345,7 @@ let draw = (model, tts) =>
   if model.haze then
     frame
     |> Frame.withFog(Fog.height(0.006, 0.016, 28.0, 700.0, 4800.0, fogColor))
-    |> Frame.withSkyGradient(Color.rgb(0.24 |> Math.lerp(0.01, b), 0.42 |> Math.lerp(0.015, b), 0.72 |> Math.lerp(0.04, b)))
+    |> Frame.withSkyGradient(Color.rgb(0.24, 0.42, 0.72) |> Color.lerp(Color.rgb(0.01, 0.015, 0.04), b))
   else frame |> Frame.withFog(Fog.linear(700.0, 4800.0, fogColor))
 
 let shadingLabel = (model) =>

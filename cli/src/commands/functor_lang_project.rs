@@ -803,8 +803,8 @@ value `config` doesn't use"
     /// let an editor save land in between). A failure here is therefore a
     /// *runtime* one, rendered as a positioned diagnostic at the `expect`
     /// that produced it.
-    pub fn test(&self, project: &functor_lang::project::Project) -> Result<(), Error> {
-        let run = match functor_runtime_common::functor_lang_test::run_expects_in(project) {
+    pub fn test(&self, project: &functor_lang::project::Project, directory: &str, media: Option<&Path>) -> Result<(), Error> {
+        let run = match functor_runtime_common::functor_lang_test::run_with_media(project, media.is_some()) {
             Ok(run) => run,
             Err(e) => {
                 let source_line = std::fs::read_to_string(&e.path)
@@ -816,6 +816,11 @@ value `config` doesn't use"
         };
 
         for case in &run.cases {
+            if let Some(steps) = case.max_case_steps {
+                emit(Event::Info {
+                    message: format!("{}:{}: max observed steps per case: {steps}", case.file.display(), case.line),
+                });
+            }
             if let Some(failure) = &case.failure {
                 let event = Event::located(Severity::Error, failure.clone(), case.source_line.clone());
                 emit(match &case.cause {
@@ -825,22 +830,62 @@ value `config` doesn't use"
             }
         }
 
-        if run.total() == 0 {
+        let (total, passed, failed) = (run.total(), run.passed(), run.failed());
+        if let Some(dir) = media {
+            self.write_views(directory, dir, run.cases)?;
+        }
+        if total == 0 {
             emit(Event::Info {
                 message: "no `expect` tests found".to_string(),
             });
             return Ok(());
         }
-        let (passed, failed) = (run.passed(), run.failed());
         if failed > 0 {
             return Err(Error::other(format!(
-                "{} expect(s): {passed} passed, {failed} failed",
-                run.total()
+                "{total} expect(s): {passed} passed, {failed} failed"
             )));
         }
         emit(Event::Info {
-            message: format!("{} expect(s): {passed} passed", run.total()),
+            message: format!("{total} expect(s): {passed} passed"),
         });
+        Ok(())
+    }
+
+    fn write_views(
+        &self,
+        directory: &str,
+        output: &Path,
+        cases: Vec<functor_runtime_common::functor_lang_test::ExpectCase>,
+    ) -> Result<(), Error> {
+        use functor_runtime_common::{play_test::Picture, FrameTime};
+        let cwd = std::env::current_dir()?;
+        // Keep prior evidence separate, even when every test now passes.
+        let output = cwd.join(output);
+        std::fs::create_dir_all(&output)?;
+        let run = tempfile::Builder::new().prefix("run-").tempdir_in(output)?;
+        for (index, case) in cases.into_iter().enumerate() {
+            let Some(failure) = case.failure else { continue };
+            if case.frames.is_empty() {
+                continue;
+            }
+            let path = run.path().join(format!("expect-{}", index + 1));
+            let picture = Picture {
+                step: case.frames.len() as u32 - 1,
+                heading: format!("EXPECT FAILED AT LINE {}", case.line),
+                message: failure.message,
+                details: Default::default(),
+                frames: case.frames.into_iter().enumerate().map(|(i, frame)| {
+                    (frame, FrameTime { tts: i as f32 / 20.0, dts: 0.05 })
+                }).collect(),
+            };
+            std::env::set_current_dir(directory)?;
+            functor_runtime_desktop::write_failure(&self.entry, picture, path.clone());
+            std::env::set_current_dir(&cwd)?;
+            if !path.with_extension("png").is_file() || !path.with_extension("gif").is_file() {
+                return Err(Error::other(format!("could not draw {}", path.display())));
+            }
+        }
+        emit(Event::Info { message: format!("Test media in {}", run.keep().display()) });
         Ok(())
     }
 

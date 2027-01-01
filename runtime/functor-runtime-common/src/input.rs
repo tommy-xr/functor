@@ -476,10 +476,178 @@ pub fn apply_touch_transition(
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(default, deny_unknown_fields)]
 pub struct XrInputSnapshot {
+    /// Optional synchronized rig-local skeleton. Omitted on tracking loss.
+    #[cfg_attr(feature = "ts", ts(optional))]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub body: Option<Box<XrBodySnapshot>>,
     /// Center-eye pose relative to the rig reference.
     pub head: Option<TrackingPose>,
     pub left: XrControllerSnapshot,
     pub right: XrControllerSnapshot,
+}
+
+/// A valid position and rotation are independent. Missing components are invalid.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(default, deny_unknown_fields)]
+pub struct XrBodyJoint {
+    pub position: Option<[f32; 3]>,
+    pub orientation: Option<[f32; 4]>,
+    pub position_tracked: bool,
+    pub orientation_tracked: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(rename_all = "lowercase")]
+pub enum BodyFidelity {
+    #[default]
+    Unknown,
+    Low,
+    High,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(default, deny_unknown_fields)]
+pub struct XrBodySnapshot {
+    pub confidence: f32,
+    pub fidelity: BodyFidelity,
+    pub joints: XrBodyJoints,
+}
+
+// Declare wire fields and their Functor record names together. A partial
+// injected sample leaves every omitted joint invalid.
+macro_rules! body_joints {
+    ($($field:ident => $name:ident),+ $(,)?) => {
+        #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+        #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+        #[serde(default, deny_unknown_fields)]
+        pub struct XrBodyJoints {
+            $(pub $field: XrBodyJoint,)+
+        }
+
+        impl XrBodyJoints {
+            fn value(&self) -> functor_lang::Value {
+                record([$( (stringify!($name), self.$field.value()), )+])
+            }
+        }
+    };
+}
+
+body_joints! {
+    root => root,
+    hips => hips,
+    spine_lower => spineLower,
+    spine_middle => spineMiddle,
+    spine_upper => spineUpper,
+    chest => chest,
+    neck => neck,
+    head => head,
+    left_shoulder => leftShoulder,
+    left_scapula => leftScapula,
+    left_upper_arm => leftUpperArm,
+    left_elbow => leftElbow,
+    left_wrist_twist => leftWristTwist,
+    right_shoulder => rightShoulder,
+    right_scapula => rightScapula,
+    right_upper_arm => rightUpperArm,
+    right_elbow => rightElbow,
+    right_wrist_twist => rightWristTwist,
+    left_palm => leftPalm,
+    left_wrist => leftWrist,
+    left_thumb_metacarpal => leftThumbMetacarpal,
+    left_thumb_proximal => leftThumbProximal,
+    left_thumb_distal => leftThumbDistal,
+    left_thumb_tip => leftThumbTip,
+    left_index_metacarpal => leftIndexMetacarpal,
+    left_index_proximal => leftIndexProximal,
+    left_index_intermediate => leftIndexIntermediate,
+    left_index_distal => leftIndexDistal,
+    left_index_tip => leftIndexTip,
+    left_middle_metacarpal => leftMiddleMetacarpal,
+    left_middle_proximal => leftMiddleProximal,
+    left_middle_intermediate => leftMiddleIntermediate,
+    left_middle_distal => leftMiddleDistal,
+    left_middle_tip => leftMiddleTip,
+    left_ring_metacarpal => leftRingMetacarpal,
+    left_ring_proximal => leftRingProximal,
+    left_ring_intermediate => leftRingIntermediate,
+    left_ring_distal => leftRingDistal,
+    left_ring_tip => leftRingTip,
+    left_little_metacarpal => leftLittleMetacarpal,
+    left_little_proximal => leftLittleProximal,
+    left_little_intermediate => leftLittleIntermediate,
+    left_little_distal => leftLittleDistal,
+    left_little_tip => leftLittleTip,
+    right_palm => rightPalm,
+    right_wrist => rightWrist,
+    right_thumb_metacarpal => rightThumbMetacarpal,
+    right_thumb_proximal => rightThumbProximal,
+    right_thumb_distal => rightThumbDistal,
+    right_thumb_tip => rightThumbTip,
+    right_index_metacarpal => rightIndexMetacarpal,
+    right_index_proximal => rightIndexProximal,
+    right_index_intermediate => rightIndexIntermediate,
+    right_index_distal => rightIndexDistal,
+    right_index_tip => rightIndexTip,
+    right_middle_metacarpal => rightMiddleMetacarpal,
+    right_middle_proximal => rightMiddleProximal,
+    right_middle_intermediate => rightMiddleIntermediate,
+    right_middle_distal => rightMiddleDistal,
+    right_middle_tip => rightMiddleTip,
+    right_ring_metacarpal => rightRingMetacarpal,
+    right_ring_proximal => rightRingProximal,
+    right_ring_intermediate => rightRingIntermediate,
+    right_ring_distal => rightRingDistal,
+    right_ring_tip => rightRingTip,
+    right_little_metacarpal => rightLittleMetacarpal,
+    right_little_proximal => rightLittleProximal,
+    right_little_intermediate => rightLittleIntermediate,
+    right_little_distal => rightLittleDistal,
+    right_little_tip => rightLittleTip,
+    left_hip => leftHip,
+    left_knee => leftKnee,
+    left_ankle_twist => leftAnkleTwist,
+    left_ankle => leftAnkle,
+    left_foot_subtalar => leftFootSubtalar,
+    left_foot_transverse => leftFootTransverse,
+    left_foot_ball => leftFootBall,
+    right_hip => rightHip,
+    right_knee => rightKnee,
+    right_ankle_twist => rightAnkleTwist,
+    right_ankle => rightAnkle,
+    right_foot_subtalar => rightFootSubtalar,
+    right_foot_transverse => rightFootTransverse,
+    right_foot_ball => rightFootBall,
+}
+
+impl XrBodyJoint {
+    fn value(&self) -> functor_lang::Value {
+        use functor_lang::Value::Bool;
+        record([
+            ("position", option_value(self.position.map(position_value))),
+            ("orientation", option_value(self.orientation.map(orientation_value))),
+            ("positionTracked", Bool(self.position.is_some() && self.position_tracked)),
+            ("orientationTracked", Bool(self.orientation.is_some() && self.orientation_tracked)),
+        ])
+    }
+}
+
+impl XrBodySnapshot {
+    fn value(&self) -> functor_lang::Value {
+        use functor_lang::Value;
+        let fidelity = match self.fidelity {
+            BodyFidelity::Unknown => "unknown",
+            BodyFidelity::Low => "low",
+            BodyFidelity::High => "high",
+        };
+        record([
+            ("confidence", Value::Number(self.confidence as f64)),
+            ("fidelity", Value::String(fidelity.into())),
+            ("joints", self.joints.value()),
+        ])
+    }
 }
 
 /// Target-neutral state for one tracked XR controller.
@@ -1037,27 +1205,26 @@ pub(crate) fn option_value(value: Option<functor_lang::Value>) -> functor_lang::
     }
 }
 
-/// Convert one rig-local tracking pose into the plain-data `Input.pose`
-/// record a Functor Lang game receives.
+fn position_value([x, y, z]: [f32; 3]) -> functor_lang::Value {
+    use functor_lang::Value::Number;
+    record([("x", Number(x as f64)), ("y", Number(y as f64)), ("z", Number(z as f64))])
+}
+
+fn orientation_value([x, y, z, w]: [f32; 4]) -> functor_lang::Value {
+    use functor_lang::Value::Number;
+    record([
+        ("x", Number(x as f64)),
+        ("y", Number(y as f64)),
+        ("z", Number(z as f64)),
+        ("w", Number(w as f64)),
+    ])
+}
+
+/// Convert one rig-local tracking pose into the plain-data Input.pose record.
 pub fn tracking_pose_value(pose: TrackingPose) -> functor_lang::Value {
     record([
-        (
-            "position",
-            record([
-                ("x", functor_lang::Value::Number(pose.position[0] as f64)),
-                ("y", functor_lang::Value::Number(pose.position[1] as f64)),
-                ("z", functor_lang::Value::Number(pose.position[2] as f64)),
-            ]),
-        ),
-        (
-            "orientation",
-            record([
-                ("x", functor_lang::Value::Number(pose.orientation[0] as f64)),
-                ("y", functor_lang::Value::Number(pose.orientation[1] as f64)),
-                ("z", functor_lang::Value::Number(pose.orientation[2] as f64)),
-                ("w", functor_lang::Value::Number(pose.orientation[3] as f64)),
-            ]),
-        ),
+        ("position", position_value(pose.position)),
+        ("orientation", orientation_value(pose.orientation)),
     ])
 }
 
@@ -1276,6 +1443,7 @@ pub fn input_snapshot_value(snapshot: &InputSnapshot) -> functor_lang::Value {
     };
     let xr = snapshot.xr.as_ref().map(|xr| {
         record([
+            ("body", option_value(xr.body.as_deref().map(XrBodySnapshot::value))),
             ("head", option_value(xr.head.map(tracking_pose_value))),
             ("left", controller_value(&xr.left)),
             ("right", controller_value(&xr.right)),
@@ -1543,6 +1711,7 @@ mod tests {
 
         let xr = InputSnapshot {
             xr: Some(XrInputSnapshot {
+                body: None,
                 head: Some(TrackingPose::IDENTITY),
                 left: XrControllerSnapshot {
                     active: true,
@@ -1617,6 +1786,7 @@ mod tests {
                 },
             },
             xr: Some(XrInputSnapshot {
+                body: None,
                 head: Some(TrackingPose::IDENTITY),
                 left: XrControllerSnapshot::default(),
                 right: XrControllerSnapshot {

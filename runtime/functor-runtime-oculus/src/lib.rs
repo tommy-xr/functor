@@ -29,6 +29,7 @@ use std::collections::HashSet;
 use std::sync::{mpsc, Arc};
 use std::time::Instant;
 
+use android_activity::input::{InputEvent, Keycode};
 use android_activity::{AndroidApp, InputStatus, MainEvent, PollEvent};
 use functor_runtime_common::asset::AssetCache;
 use functor_runtime_common::debug_protocol::{
@@ -57,6 +58,7 @@ use openxr as xr;
 mod battery;
 mod link;
 mod multiview;
+mod body;
 mod environment_depth;
 mod passthrough;
 mod panel;
@@ -849,6 +851,7 @@ impl XrActions {
         };
 
         XrInputSnapshot {
+            body: None,
             head: head.relative_to(reference),
             left: controller(self.left_path, &self.left_grip_space, &self.left_aim_space),
             right: controller(
@@ -881,6 +884,8 @@ const BUILD_LABEL: &str = match option_env!("FUNCTOR_BUILD_LABEL") {
 
 #[derive(Default)]
 struct DebugLoopState {
+    start_body: bool,
+    body_tracker: Option<body::BodyTracker>,
     /// Preloads from the last pipelined snapshot, for the next frame.
     preloads: Vec<functor_runtime_common::asset::preload::PreloadCommand>,
     frame_count: u64,
@@ -989,9 +994,10 @@ impl DebugLoopState {
     }
 
     /// A `/load-project` ended: which program runs now, or why it failed.
-    fn loaded(&mut self, result: &Result<String, String>) {
+    fn loaded(&mut self, result: &Result<String, String>, name: Option<String>) {
         match result {
             Ok(_) => {
+                link::set_project(name);
                 self.game = self.loading_game;
                 // Its spot was in the game before.
                 self.visitor = Default::default();
@@ -1134,6 +1140,10 @@ fn launch(
         debug.frame_count = 0;
         let config = sim.call(|g| g.config());
         debug.config = config;
+        // A reset can adopt a changed config just like a project load.
+        debug.body_tracker = None;
+        debug.start_body = config.is_some_and(|config| config.xr.body_tracking);
+        debug.input.xr = None;
         let config_hz = config.and_then(|c| c.xr.refresh_rate);
         let refused = debug
             .display_refresh_rate
@@ -1535,10 +1545,7 @@ desktop runtime's --headless/--debug-port path"
                 }
                 done => {
                     let result = launch(done.map(|(status, _)| status), Start::Load, session, sim, clock, debug, asset_cache, scene_context, passthrough, environment_depth);
-                    if result.is_ok() {
-                        link::set_project(name);
-                    }
-                    debug.loaded(&result);
+                    debug.loaded(&result, name);
                     let _ = response.send(result);
                 }
             }
@@ -1756,26 +1763,18 @@ pub fn android_main(app: AndroidApp) {
     let msrtt = Msrtt::load(&gl, &egl_ctx);
     battery::init(app.vm_as_ptr(), app.activity_as_ptr());
 
-    // android-activity stores the *Application* in ndk_context, but Meta's
-    // runtime needs the *Activity* in XrInstanceCreateInfoAndroidKHR to track
-    // the app's lifecycle — handed the Application, it logs "xrCreateSession:
-    // Activity is not yet in the ready state" and parks the session in IDLE
-    // forever. The openxr crate populates that struct from ndk_context; the
-    // only ndk_context reads happen below on this same thread (loader +
-    // instance init), so the non-atomic release→initialize swap is safe here.
+    // Voice permission requests need the Activity in ndk_context. Do the
+    // swap here before any voice callbacks run.
     unsafe {
         ndk_context::release_android_context();
         ndk_context::initialize_android_context(app.vm_as_ptr(), app.activity_as_ptr());
     }
 
-    // OpenXR: libopenxr_loader.so (Khronos or Meta's) is dlopen'd (the
-    // crate's `loaded` feature); the Android loader hook must run before
-    // create_instance.
-    let entry = unsafe { xr::Entry::load() }
-        .expect("load libopenxr_loader.so — is an OpenXR loader bundled in the APK? (see README)");
-    entry
-        .initialize_android_loader()
-        .expect("initialize android loader");
+    // The loader and instance need the lifecycle Activity, not the Application.
+    // Both JNI handles remain valid throughout android_main.
+    let platform = unsafe { xr::AndroidPlatformInfo::new(app.vm_as_ptr(), app.activity_as_ptr()) };
+    let entry = unsafe { xr::Entry::load(&platform) }
+        .expect("load and initialize libopenxr_loader.so — is an OpenXR loader bundled in the APK? (see README)");
 
     // Only ask for what the runtime advertises: an unsupported extension in the
     // set fails xrCreateInstance outright, which would take the whole app down
@@ -1801,9 +1800,7 @@ pub fn android_main(app: AndroidApp) {
     extensions.fb_foveation_configuration = foveation_available;
     extensions.fb_swapchain_update_state = foveation_available;
     extensions.fb_swapchain_update_state_opengl_es = foveation_available;
-    // Required on Android: openxr only chains the activity/JVM context into
-    // xrCreateInstance (XrInstanceCreateInfoAndroidKHR) when this is set —
-    // without it the runtime can reject instance creation.
+    // Enable the extension for the Activity and JVM supplied by AndroidPlatformInfo.
     extensions.khr_android_create_instance = true;
     // Lets the runtime schedule the sim and render threads for XR (Meta pins
     // them to the right cores and priorities); see `tag_xr_threads`.
@@ -1818,6 +1815,14 @@ pub fn android_main(app: AndroidApp) {
     // `Xr.streamCamera`: camera timestamps (CLOCK_MONOTONIC) → XrTime, to
     // locate the head when an image was exposed.
     extensions.khr_convert_timespec_time = available.khr_convert_timespec_time;
+    let body_mode = system_property("debug.functor.body_input");
+    if matches!(body_mode.as_deref(), Some("1" | "high")) {
+        log::info!("body: FB={} META full={}", available.fb_body_tracking, available.meta_body_tracking_full_body);
+        let full = available.fb_body_tracking && available.meta_body_tracking_full_body;
+        extensions.fb_body_tracking = full;
+        extensions.meta_body_tracking_full_body = full;
+        extensions.meta_body_tracking_fidelity = full && available.meta_body_tracking_fidelity;
+    }
     let instance = entry
         .create_instance(
             &xr::ApplicationInfo {
@@ -1829,6 +1834,7 @@ pub fn android_main(app: AndroidApp) {
             },
             &extensions,
             &[],
+            &platform,
         )
         .expect("create OpenXR instance");
     let system = instance
@@ -2062,15 +2068,20 @@ pub fn android_main(app: AndroidApp) {
     };
     // The same endpoint for requests tunnelled from a paired desktop, on a
     // port of its own so the shell knows where each came from.
-    let mut debug_link = None;
-    let link_rx = match functor_runtime_common::debug_http::spawn(("127.0.0.1", 0)) {
-        Ok((bound, rx)) => {
-            debug_link = link::start(app.internal_data_path(), bound, BUILD_LABEL);
-            Some(rx)
-        }
-        Err(error) => {
-            log::error!("device link: no tunnel endpoint: {error}");
-            None
+    // Body samples can survive in models and replay after a project swap.
+    // Keep this runner local for its lifetime unless explicitly shared.
+    let (debug_link, link_rx) = if extensions.fb_body_tracking
+        && system_property("debug.functor.body_link").as_deref() != Some("1")
+    {
+        log::info!("body input: paired desktop link disabled");
+        (None, None)
+    } else {
+        match functor_runtime_common::debug_http::spawn(("127.0.0.1", 0)) {
+            Ok((bound, rx)) => (link::start(app.internal_data_path(), bound, BUILD_LABEL), Some(rx)),
+            Err(error) => {
+                log::error!("device link: no tunnel endpoint: {error}");
+                (None, None)
+            }
         }
     };
 
@@ -2149,12 +2160,16 @@ pub fn android_main(app: AndroidApp) {
 
         // Drain Android input events: real input arrives via OpenXR actions,
         // but an undrained queue is an "isn't responding" ANR — the
-        // dispatcher times out waiting on the unread events. Key events are
-        // consumed (Handled): default-handling an unhandled BACK would
-        // finish the activity.
+        // dispatcher times out waiting on the unread events. Let Android
+        // adjust the volume, but keep consuming Back so it can't exit the game.
         if let Ok(mut input_iter) = app.input_events_iter() {
             while input_iter.next(|event| match event {
-                android_activity::input::InputEvent::KeyEvent(_) => InputStatus::Handled,
+                InputEvent::KeyEvent(key) => match key.key_code() {
+                    Keycode::VolumeUp | Keycode::VolumeDown | Keycode::VolumeMute => {
+                        InputStatus::Unhandled
+                    }
+                    _ => InputStatus::Handled,
+                },
                 _ => InputStatus::Unhandled,
             }) {}
         }
@@ -2280,10 +2295,7 @@ pub fn android_main(app: AndroidApp) {
         if let Some(result) = landed {
             let result = launch(result, Start::Load, &session, &mut sim, &mut clock, &mut debug, &asset_cache, &scene_context, &passthrough, &environment_depth);
             if let Some((response, _, name)) = debug.pending_load.take() {
-                if result.is_ok() {
-                    link::set_project(name);
-                }
-                debug.loaded(&result);
+                debug.loaded(&result, name);
                 let _ = response.send(result);
             }
         }
@@ -2423,18 +2435,26 @@ pub fn android_main(app: AndroidApp) {
                 stage_type == xr::ReferenceSpaceType::STAGE,
             )
         });
+        // Both the device owner and the game must opt in. Try once per load.
+        if session_focused && std::mem::take(&mut debug.start_body) && extensions.fb_body_tracking {
+            debug.body_tracker = body::BodyTracker::new(&instance, system, &session, body_mode.as_deref() == Some("high"));
+        }
         debug.input.xr = session_focused
             .then(|| {
                 tracking_reference
                     .zip(center_pose)
                     .map(|(reference, head)| {
-                        xr_actions.sample(
+                        let mut sample = xr_actions.sample(
                             &session,
                             &stage,
                             xr_frame_state.predicted_display_time,
                             reference,
                             head,
-                        )
+                        );
+                        if let Some(tracker) = &mut debug.body_tracker {
+                            sample.body = tracker.sample(&stage, xr_frame_state.predicted_display_time, reference);
+                        }
+                        sample
                     })
             })
             .flatten();
@@ -2442,16 +2462,17 @@ pub fn android_main(app: AndroidApp) {
         // the live sample (read here, before any injected one replaces it) or
         // by a sample injected on this device's own debug port, never the
         // link's.
-        let pairing = debug.link.as_ref().and_then(|client| {
-            let shown = client.pairing();
-            let sample = if debug.xr_override_pairs {
-                debug.xr_override.as_ref()
-            } else {
-                debug.input.xr.as_ref()
-            };
-            // A short menu press is the game's while one runs under a closed panel.
-            let game = debug.game && !debug.panel.nav.is_open();
-            if let Some(gesture) = debug.link_gestures.step(sample, shown.is_some(), game, Instant::now()) {
+        let sample = if debug.xr_override_pairs {
+            debug.xr_override.as_ref()
+        } else {
+            debug.input.xr.as_ref()
+        };
+        let pairing = debug.link.as_ref().and_then(|client| client.pairing()).map(link::pairing_state);
+        // Classify taps even when the paired desktop and its panel are disabled.
+        let game = debug.game && !debug.panel.nav.is_open();
+        let gesture = debug.link_gestures.step(sample, pairing.is_some(), game, Instant::now());
+        if let Some(client) = &debug.link {
+            if let Some(gesture) = gesture {
                 log::info!("device link: {gesture:?} pressed");
                 match link::command(gesture) {
                     Some(command) => client.send(command),
@@ -2464,15 +2485,6 @@ pub fn android_main(app: AndroidApp) {
                     }
                 }
             }
-            shown.map(link::pairing_state)
-        });
-        // Push-to-talk and the panel, from the same sample as pairing.
-        if let Some(client) = &debug.link {
-            let sample = if debug.xr_override_pairs {
-                debug.xr_override.as_ref()
-            } else {
-                debug.input.xr.as_ref()
-            };
             // The wrist light rides the left grip.
             debug.wrist_at = sample.and_then(|xr| {
                 functor_runtime_common::link_panel::wrist_position(xr.head?, xr.left.grip?)
@@ -2611,7 +2623,7 @@ pub fn android_main(app: AndroidApp) {
             }
             debug.panel.game_view(xr);
             // An injected sample the overlay does not read keeps its menu press.
-            if debug.link.is_some() && (debug.xr_override.is_none() || debug.xr_override_pairs) {
+            if debug.xr_override.is_none() || debug.xr_override_pairs {
                 taps.menu = debug.link_gestures.game_view(xr, !sub_frames.is_empty());
             }
             taps.click = debug.voice.game_view(xr, !sub_frames.is_empty());
