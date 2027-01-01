@@ -558,6 +558,7 @@ test("xr() posts a flat, tagged sample and passes partials through", async () =>
   // The wire shape is the sample INLINED beside the tag, not nested — and the
   // runtime defaults everything omitted, so a partial hand is legal.
   await client.xr({
+    body: { joints: { left_knee: { position: [0, 0.5, 0] } } },
     right: { active: true, grip: { position: [0, 0, 0.12] }, trigger: 1 },
   });
 
@@ -566,6 +567,7 @@ test("xr() posts a flat, tagged sample and passes partials through", async () =>
       path: "/input",
       body: {
         type: "xr",
+        body: { joints: { left_knee: { position: [0, 0.5, 0] } } },
         right: { active: true, grip: { position: [0, 0, 0.12] }, trigger: 1 },
       },
     },

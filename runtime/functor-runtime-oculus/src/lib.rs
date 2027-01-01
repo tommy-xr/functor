@@ -2067,21 +2067,20 @@ pub fn android_main(app: AndroidApp) {
     };
     // The same endpoint for requests tunnelled from a paired desktop, on a
     // port of its own so the shell knows where each came from.
-    let mut debug_link = None;
-    let link_rx = match functor_runtime_common::debug_http::spawn(("127.0.0.1", 0)) {
-        Ok((bound, rx)) => {
-            // Body samples can survive in models and replay after a project swap.
-            // Keep this runner local for its lifetime unless explicitly shared.
-            if !extensions.fb_body_tracking || system_property("debug.functor.body_link").as_deref() == Some("1") {
-                debug_link = link::start(app.internal_data_path(), bound, BUILD_LABEL);
-            } else {
-                log::info!("body input: paired desktop link disabled");
+    // Body samples can survive in models and replay after a project swap.
+    // Keep this runner local for its lifetime unless explicitly shared.
+    let (debug_link, link_rx) = if extensions.fb_body_tracking
+        && system_property("debug.functor.body_link").as_deref() != Some("1")
+    {
+        log::info!("body input: paired desktop link disabled");
+        (None, None)
+    } else {
+        match functor_runtime_common::debug_http::spawn(("127.0.0.1", 0)) {
+            Ok((bound, rx)) => (link::start(app.internal_data_path(), bound, BUILD_LABEL), Some(rx)),
+            Err(error) => {
+                log::error!("device link: no tunnel endpoint: {error}");
+                (None, None)
             }
-            Some(rx)
-        }
-        Err(error) => {
-            log::error!("device link: no tunnel endpoint: {error}");
-            None
         }
     };
 
@@ -2458,16 +2457,17 @@ pub fn android_main(app: AndroidApp) {
         // the live sample (read here, before any injected one replaces it) or
         // by a sample injected on this device's own debug port, never the
         // link's.
-        let pairing = debug.link.as_ref().and_then(|client| {
-            let shown = client.pairing();
-            let sample = if debug.xr_override_pairs {
-                debug.xr_override.as_ref()
-            } else {
-                debug.input.xr.as_ref()
-            };
-            // A short menu press is the game's while one runs under a closed panel.
-            let game = debug.game && !debug.panel.nav.is_open();
-            if let Some(gesture) = debug.link_gestures.step(sample, shown.is_some(), game, Instant::now()) {
+        let sample = if debug.xr_override_pairs {
+            debug.xr_override.as_ref()
+        } else {
+            debug.input.xr.as_ref()
+        };
+        let pairing = debug.link.as_ref().and_then(|client| client.pairing()).map(link::pairing_state);
+        // Classify taps even when the paired desktop and its panel are disabled.
+        let game = debug.game && !debug.panel.nav.is_open();
+        let gesture = debug.link_gestures.step(sample, pairing.is_some(), game, Instant::now());
+        if let Some(client) = &debug.link {
+            if let Some(gesture) = gesture {
                 log::info!("device link: {gesture:?} pressed");
                 match link::command(gesture) {
                     Some(command) => client.send(command),
@@ -2480,15 +2480,6 @@ pub fn android_main(app: AndroidApp) {
                     }
                 }
             }
-            shown.map(link::pairing_state)
-        });
-        // Push-to-talk and the panel, from the same sample as pairing.
-        if let Some(client) = &debug.link {
-            let sample = if debug.xr_override_pairs {
-                debug.xr_override.as_ref()
-            } else {
-                debug.input.xr.as_ref()
-            };
             // The wrist light rides the left grip.
             debug.wrist_at = sample.and_then(|xr| {
                 functor_runtime_common::link_panel::wrist_position(xr.head?, xr.left.grip?)
@@ -2627,7 +2618,7 @@ pub fn android_main(app: AndroidApp) {
             }
             debug.panel.game_view(xr);
             // An injected sample the overlay does not read keeps its menu press.
-            if debug.link.is_some() && (debug.xr_override.is_none() || debug.xr_override_pairs) {
+            if debug.xr_override.is_none() || debug.xr_override_pairs {
                 taps.menu = debug.link_gestures.game_view(xr, !sub_frames.is_empty());
             }
             taps.click = debug.voice.game_view(xr, !sub_frames.is_empty());
