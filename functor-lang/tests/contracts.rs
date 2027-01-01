@@ -597,3 +597,42 @@ fn within_is_erased_and_respects_the_outer_budget() {
     m.erase_contracts();
     assert!(matches!(eval(&m), ExpectOutcome::Fail(_)));
 }
+
+#[test]
+fn total_reports_the_body_error_and_preserves_its_location() {
+    let def = "let f = (n) requires n >= -1.0 total within 3 steps => Text.fixed(1.0, n)";
+    assert_eq!(call(def, "f(0.0)").unwrap(), "\"1\"");
+    let (error, at) = call(def, "f(-1.0)").unwrap_err();
+    assert!(error.contains("contract of `f` failed: `total`") && error.contains("Text.fixed"), "{error}");
+    assert!(at.contains("Text.fixed"), "{at}");
+    let error = message(call(def, "f(-2.0)"));
+    assert!(error.contains("requires") && !error.contains("total"));
+    assert_eq!(call("let total = (x) => x", "total(3.0)").unwrap(), "3");
+    parse_err("let f = (n) total total => n");
+}
+
+#[test]
+fn total_preserves_editor_fuel_and_erases_only_the_check() {
+    let src = "let f = (n) total => List.range(n)\nexpect f(1000.0) == []";
+    let out = functor_lang::run_expects_budgeted(&module(src), &mut NoHost, Some(100))
+        .unwrap_or_else(|f| panic!("{}", f.error.message));
+    assert!(matches!(&out[0].outcome, ExpectOutcome::Error(e)
+        if e.message.contains("step budget") && !e.message.contains("total")));
+
+    let mut m = module("let f = (n) total => Text.fixed(1.0, n)\nexpect forall (n in [0.0, -1.0]) => f(n) == \"1\"");
+    let report = |m: &Module| functor_lang::run_expects(m, &mut NoHost)
+        .unwrap_or_else(|f| panic!("{}", f.error.message)).remove(0);
+    let before = report(&m);
+    assert_eq!(before.counterexample.as_deref(), Some("n = -1"));
+    assert!(matches!(before.outcome, ExpectOutcome::Error(e) if e.message.contains("`total`")));
+    m.erase_contracts();
+    assert!(matches!(report(&m).outcome, ExpectOutcome::Error(e)
+        if e.message.contains("Text.fixed") && !e.message.contains("total")));
+}
+
+#[test]
+fn total_recursion_reports_one_failure_at_the_depth_cap() {
+    let text = message(call("let spin = (n: float): float total => spin(n + 1.0)", "spin(0.0)"));
+    assert!(text.contains("depth cap"), "{text}");
+    assert_eq!(text.matches("`total`").count(), 1);
+}

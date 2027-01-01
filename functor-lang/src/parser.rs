@@ -39,7 +39,7 @@
 //!            | "{" expr "with" (ident ":" expr),+ "}"
 //! list      := "[" (expr ("," expr)* ("," ".." expr)?)? "]"   (cons if ..)
 //! lambda    := "(" ((ident | tuplePat) (":" type)?),* ")" (":" type)? clause* "=>" expr
-//! clause    := ("requires" | "ensures") expr | "within" NUMBER "steps"
+//! clause    := ("requires" | "ensures") expr | "within" NUMBER "steps" | "total"
 //! ```
 //!
 //! Comma lists allow a trailing comma. `(` is disambiguated between lambda
@@ -1973,6 +1973,23 @@ function a contract, name it with a top-level `let`",
             }
             let kw = self.bump();
             let from = self.pos;
+            if kind == ClauseKind::Total {
+                if clauses.iter().any(|c: &Clause| c.kind == kind) {
+                    return Err(ParseError {
+                        code: Code::ParseForm,
+                        message: "a function takes only one `total` clause".into(),
+                        span: kw.span,
+                    });
+                }
+                // No predicate to run. The body must return successfully.
+                clauses.push(Clause {
+                    kind,
+                    expr: Expr { kind: ExprKind::Bool(true), span: kw.span },
+                    text: String::new(),
+                    span: kw.span,
+                });
+                continue;
+            }
             if kind == ClauseKind::Within {
                 if clauses.iter().any(|c: &Clause| c.kind == kind) {
                     return Err(ParseError {

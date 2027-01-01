@@ -2573,13 +2573,26 @@ implementation",
             unreachable!("called with a contract");
         };
         self.check_clauses(contract, ClauseKind::Requires, env, None)?;
+        let run = |this: &mut Self| {
+            this.eval(body, env).map_err(|mut error| {
+                // Preserve cancellation, editor fuel and the innermost contract failure.
+                if error.message != CANCELLED
+                    && !this.out_of_budget(&error)
+                    && !error.message.starts_with("contract of `")
+                    && clauses.iter().any(|c| c.kind == ClauseKind::Total)
+                {
+                    error.message = format!("contract of `{function}` failed: `total` — {}", error.message);
+                }
+                error
+            })
+        };
         // Measure completed work. Keep the editor's independent limit and
         // propagate a body failure before checking the cost postcondition.
         let value = if let Some(bound) = clauses.iter().find(|c| c.kind == ClauseKind::Within) {
             let ExprKind::Number(limit) = bound.expr.kind else {
                 unreachable!("the parser requires a literal step count");
             };
-            let (value, steps) = self.measure(|this| this.eval(body, env));
+            let (value, steps) = self.measure(run);
             let value = value?;
             if steps > limit as u64 {
                 return Err(RunError {
@@ -2589,7 +2602,7 @@ implementation",
             }
             value
         } else {
-            self.eval(body, env)?
+            run(self)?
         };
         if clauses.iter().any(|clause| clause.kind == ClauseKind::Ensures) {
             let env = env.bind(*result, value.clone());

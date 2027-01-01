@@ -376,6 +376,8 @@ pub enum ClauseKind {
     Requires,
     /// Checked on return; sees the parameters and `result`.
     Ensures,
+    /// Report a failed body evaluation as a totality violation.
+    Total,
     /// Maximum observed fuel charged while evaluating the body.
     Within,
 }
@@ -387,6 +389,7 @@ impl ClauseKind {
         match word {
             "requires" => Some(ClauseKind::Requires),
             "ensures" => Some(ClauseKind::Ensures),
+            "total" => Some(ClauseKind::Total),
             "within" => Some(ClauseKind::Within),
             _ => None,
         }
@@ -396,6 +399,7 @@ impl ClauseKind {
         match self {
             ClauseKind::Requires => "requires",
             ClauseKind::Ensures => "ensures",
+            ClauseKind::Total => "total",
             ClauseKind::Within => "within",
         }
     }
