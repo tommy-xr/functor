@@ -4282,6 +4282,43 @@ let serverDraw = (m, tts) =>\n\
     }
 
     #[test]
+    fn partial_body_input_is_recorded_and_clears_on_loss() {
+        let source = r#"
+let config = Config.create() |> Config.xr(Xr.create() |> Xr.bodyTracking(true))
+let init = false
+let sampledInput = (m, s: Input.snapshot) =>
+  match Option.bind((xr: Input.xr) => xr.body, s.xr) with
+  | Option.None => false
+  | Option.Some(b) =>
+    let knee = b.joints.leftKnee in
+    b.fidelity == "high" && b.confidence == 0.75 &&
+    knee.positionTracked && not knee.orientationTracked &&
+    Option.isNone(knee.orientation) && Option.isNone(b.joints.rightKnee.position) &&
+    Option.map((p: Input.point3) => p.y, knee.position) == Option.Some(0.5)
+let tick = (m, dt, tts) => m
+let draw = (m, tts) => Frame.create(Camera3D.lookAt(Vec3.make(0.0, 1.0, -3.0), Vec3.make(0.0, 0.0, 0.0)), Scene.cube())
+"#;
+        let mut game = FunctorLangEmbeddedGame::create(
+            vec![("game.fun".into(), source.into())], Box::new(NativePlatform),
+        ).unwrap();
+        let mut snapshot = crate::InputSnapshot::default();
+        snapshot.xr = Some(serde_json::from_value(serde_json::json!({
+            "body": {"confidence": 0.75, "fidelity": "high", "joints": {
+                "left_knee": {"position": [-0.2, 0.5, 0.0], "position_tracked": true}
+            }}
+        })).unwrap());
+        game.sampled_input(&snapshot);
+        game.tick(frame_time(0.016, 0.016));
+        assert_eq!(game.state_debug(), "true");
+        assert!(matches!(game.recorded_inputs_at(0).as_slice(),
+            [crate::RecordedInput::Snapshot(recorded)] if recorded.as_ref() == &snapshot));
+        snapshot.xr.as_mut().unwrap().body = None;
+        game.sampled_input(&snapshot);
+        game.tick(frame_time(0.032, 0.016));
+        assert_eq!(game.state_debug(), "false");
+    }
+
+    #[test]
     fn sampled_input_is_typed_delivered_and_recorded_per_tick() {
         let source = r#"
 let init = {

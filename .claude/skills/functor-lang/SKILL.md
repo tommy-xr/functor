@@ -419,6 +419,17 @@ let grab = (s) =>
   trigger/squeeze/thumbstick state, and named button booleans. Missing XR,
   inactive controllers, and temporarily invalid poses are explicit
   `Option.None`/`active: false`, never stale values.
+  Include `body: Option.None` in synthetic XR records. With launch config
+  `Xr.bodyTracking(true)`, `xr.body` may contain confidence, delivered fidelity
+  and named joints such as `body.joints.leftKnee`. Check optional position
+  and orientation independently. A valid component can be inferred even
+  when its tracking flag is false. Quest legs are estimates.
+  Enable only for trusted games with `adb shell setprop debug.functor.body_input 1`
+  and restart the runner (use `high` to request high fidelity, `0` to disable).
+  Use a trusted development headset. Local apps can read samples and replay
+  through the unauthenticated debug server. The paired
+  desktop link stays off unless you also set `debug.functor.body_link` to `1`.
+  See `examples/body-mirror`.
   `Camera3D.mapTrackedPose(camera, pose)` maps one into the world as
   `{position, forward, up}` (tracked -Z becomes authored forward).
   `Camera3D.fromPose(mapped, fov)` is a camera along that forward, rolled by
@@ -701,6 +712,13 @@ expect (                                      // any expression works — a
 
 ### Properties (`expect forall`)
 
+For each property, `test` reports the largest evaluator step count observed
+in a completed case body, including a false result. Generation, case dispatch
+and shrinking are excluded. An empty domain has no measurement. Steps count
+calls, container creation and charged bulk work such as list construction
+and structural equality. The maximum covers the cases run. It gives neither
+a wall-clock time nor a guarantee for unseen inputs.
+
 `expect forall (x in src, …) => <bool-expr>` checks a property over many
 inputs. A source is a `List` (EVERY element runs) or a `Gen.t` (edge cases
 first, then seeded samples, up to 100 cases total across the gen binders, or
@@ -805,6 +823,15 @@ let withdraw = (acct: Account, amt: float): Account
 - A contract takes one more eval level per call, so a recursive function meets
   the depth cap sooner (a bare tail call: 83 deep, not 126).
 
+### Host result checks
+
+A `.funi` function returning float, bool or string may add one result check,
+for example `let length : (t) => float ensures result >= 0.0`. Use
+`result`, literals, comparisons, arithmetic and boolean operators. Combine
+conditions with `&&`. Arguments and other calls are unavailable. A checked
+call validates a successful return and reports violations at the interface
+clause. Erasing contracts removes these checks too.
+
 ### Checking contracts and properties
 
 After adding a check, plant a bug in the body (or pass an invalid argument
@@ -896,6 +923,11 @@ at step 5: `invariant` failed — model: { …, health: -5 }
   second, and so on. Repeated subscriptions to a live key count once.
   The next step delivers `Net.Error` with the client ID or zero for a failed
   bind. Version 6 records the attempt number in `refused_connection`.
+- Game 4 opens the first connection 30 steps late. Game 5 opens it on the
+  next step and drops it 30 steps later. Games 6 and 7 do the same for the
+  second attempt, and so on. A listener gets one simulated peer. Shrinking
+  tries an earlier open and a shorter connection. Version 7 records the
+  attempt and both delays in `connection` (zero lifetime keeps it open).
 - Starting with game 6, the runner also fails one worker job before it runs.
   Game 6 fails the first job, game 7 the second, and so on across `File.load`,
   `Job.run` and `Nav.path`. Cancelled jobs and dropped duplicates don't count.
@@ -912,7 +944,7 @@ at step 5: `invariant` failed — model: { …, health: -5 }
       every other HTTP request: fails
   ```
 - Nothing leaves the run: saves live in memory, HTTP requests are never sent,
-  connections never open, assets report loaded, and sounds finish after half a second.
+  connections use no sockets, assets report loaded, and sounds finish after half a second.
   Terrain is read from the project; a heightmap it can't read stops the run.
   With `--play`, `test` doesn't regenerate `assets.fun`: run `import` after
   changing assets.
@@ -2237,7 +2269,7 @@ alone before anything runs, so `config` can't read files. `run vr` sends the
 headset what it reads. Names match case-sensitively; `|> Source.ignoreCase`
 matches them ignoring case (game data authored on Windows). `Source.device(path)` (standalone headset) is declared
 only: `--target device` isn't implemented yet. Each `Xr` knob belongs to
-one bucket — `refreshRate`, `passthrough`, `scene`, `floorLocked` and `msaa` (1/2/4 eye-buffer
+one bucket — `refreshRate`, `passthrough`, `scene`, `bodyTracking`, `floorLocked` and `msaa` (1/2/4 eye-buffer
 samples) in `config`, `foveation` and
 `passthroughEnabled` in `settings` — and the other is a teaching error naming
 the right one, raised at load (`settings` is evaluated on `init` there). Unlike every other entry point, each of these two may come

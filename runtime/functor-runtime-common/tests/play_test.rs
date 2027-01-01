@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use functor_runtime_common::functor_lang_producer::EntryRole;
 use functor_runtime_common::play_test::{
-    picture, play, search, shrink, Act, Answer, Failure, Fault, Found, Game, HostFaults, Input, Kind, LatePreload, Replay, STEPS,
+    picture, play, search, shrink, Act, Answer, ConnectionTiming, Failure, Fault, Found, Game, HostFaults, Input, Kind, LatePreload, Replay, STEPS,
 };
 use functor_runtime_common::storage::{set_project_reader, ProjectReadError, ProjectReader};
 use functor_runtime_common::{Key, MouseButton};
@@ -760,4 +760,66 @@ let invariant = (m) => m != 2.0
     assert!(Replay::parse(&text.replace("\"version\": 6", "\"version\": 5")).is_err());
     assert!(Replay::parse(&text.replace("\"refused_connection\": 2", "\"refused_connection\": 0")).is_err());
     assert_fault_needed(&game, &kept, HostFaults { refused_connection: Some(1), ..kept.host });
+}
+
+#[test]
+fn a_late_connection_shrinks_to_the_first_bad_step() {
+    let source = r#"
+type Msg = | Event(ev: Net.NetEvent)
+let init = { ticks: 0.0, late: false }
+let tick = (m, dt, tts) => if dt == 0.0 then m else { m with ticks: m.ticks + 1.0 }
+let subscriptions = (m) => Sub.connect("ws://game.invalid", Event)
+let update = (m, msg) =>
+  match msg with
+  | Event(ev) =>
+    (match ev with
+     | Net.Connected(id) => { m with late: id == 1.0 && m.ticks >= 4.0 }
+     | _ => m)
+let invariant = (m) => not m.late
+"#;
+    let (game, found) = find(source, 4);
+    let found = found.expect("late connection");
+    assert_eq!(found.game, 4);
+    assert_eq!(found.failure.step, 5);
+    let text = Replay::new(game.fingerprint, &found).to_json();
+    let kept = Replay::parse(&text).expect("parses");
+    let conn = ConnectionTiming { attempt: 1, late: 4, disconnect_after: 0 };
+    assert_eq!(kept.host.connection, Some(conn));
+    assert_fault_needed(&game, &kept, HostFaults {
+        connection: Some(ConnectionTiming { late: 3, ..conn }), ..kept.host
+    });
+    for (from, to) in [
+        ("version\": 7", "version\": 6"),
+        ("attempt\": 1", "attempt\": 0"),
+        ("late\": 4", "late\": 1801"),
+        ("disconnect_after\": 0", "disconnect_after\": 1801"),
+        ("\"connection\":", "\"refused_connection\": 1, \"connection\":"),
+    ] {
+        assert!(Replay::parse(&text.replace(from, to)).is_err(), "{from}: {text}");
+    }
+}
+
+#[test]
+fn resubscribing_does_not_receive_a_stale_open_or_disconnect() {
+    let source = r#"
+type Msg = | Event(ev: Net.NetEvent)
+let init = { ticks: 0.0, stale: false }
+let tick = (m, dt, tts) => if dt == 0.0 then m else { m with ticks: m.ticks + 1.0 }
+let subscriptions = (m) =>
+  if m.ticks == 3.0 then Sub.none() else Sub.connect("ws://game.invalid", Event)
+let update = (m, msg) => { m with stale: m.ticks >= 4.0 }
+let invariant = (m) => not m.stale
+"#;
+    let _playing = PLAYING.lock().unwrap_or_else(|e| e.into_inner());
+    let game = load(source);
+    let fails = |attempt, late, disconnect_after| {
+        let host = HostFaults {
+            connection: Some(ConnectionTiming { attempt, late, disconnect_after }),
+            ..Default::default()
+        };
+        play(&game, 1, &[], &[], host, 15).unwrap().is_some()
+    };
+    assert!(!fails(1, 8, 0));
+    assert!(!fails(1, 0, 8));
+    assert!(fails(2, 0, 0));
 }

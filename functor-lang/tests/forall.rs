@@ -468,3 +468,28 @@ fn sweeps_use_tested_inputs_and_end_on_the_accepted_view() {
     assert!(values(4).is_empty());
     assert_eq!(values(5), [3, 2]);
 }
+
+#[test]
+fn observed_steps_are_per_body_and_reset_for_each_property() {
+    let source = "let inc = (n) => n + 1.0\n\
+        expect forall (n in [0.0, 1.0, 2.0]) => (if n == 1.0 then inc(inc(n)) else inc(n)) > n\n\
+        expect forall (n in [1.0]) => true\n\
+        expect true\n";
+    let out = reports(source);
+    // The middle case pays for structural equality and two calls.
+    assert_eq!(out[0].max_case_steps, Some(3));
+    assert_eq!(out[1].max_case_steps, Some(0));
+    assert_eq!(out[2].max_case_steps, None);
+}
+
+#[test]
+fn observed_steps_keep_failures_and_exclude_incomplete_cases() {
+    let src = "let neg = (n) => 0.0 - n\nexpect forall (n in [1.0]) => neg(n) > n\n";
+    assert_eq!(reports(src)[0].max_case_steps, Some(1));
+    assert_eq!(budgeted(src, 200).max_case_steps, Some(1));
+    let heavy = "expect forall (n in [10000.0]) => List.length(List.range(n)) > 0.0\n";
+    let stopped = budgeted(heavy, 200);
+    assert!(matches!(stopped.outcome, ExpectOutcome::Error(_)));
+    assert_eq!(stopped.max_case_steps, None);
+    assert_eq!(reports("let xs: List<float> = []\nexpect forall (x in xs) => true\n")[0].max_case_steps, None);
+}

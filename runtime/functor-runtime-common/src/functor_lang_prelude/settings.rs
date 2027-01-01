@@ -20,6 +20,7 @@ struct XrKnobs {
     refresh_rate: Option<f32>,
     passthrough: Option<bool>,
     scene: Option<bool>,
+    body_tracking: Option<bool>,
     floor_locked: Option<bool>,
     msaa: Option<u32>,
     foveation: Option<FoveationLevel>,
@@ -168,6 +169,16 @@ pub(super) fn register(reg: &mut crate::host_registry::Registry) {
             ..xr.0
         })
     });
+    reg.fn2(
+        "Xr.bodyTracking",
+        "Xr.bodyTracking(on, xr)",
+        |on: bool, xr: FunctorLangXr| {
+            FunctorLangXr(XrKnobs {
+                body_tracking: Some(on),
+                ..xr.0
+            })
+        },
+    );
     reg.fn2(
         "Xr.floorLocked",
         "Xr.floorLocked(on, xr)",
@@ -347,6 +358,7 @@ on change — return it from `settings = (model) => Settings.create() |> Setting
                 refresh_rate: xr.0.refresh_rate,
                 passthrough: xr.0.passthrough.unwrap_or(false),
                 scene: xr.0.scene.unwrap_or(false),
+                body_tracking: xr.0.body_tracking.unwrap_or(false),
                 floor_locked: xr.0.floor_locked.unwrap_or(false),
                 msaa: xr.0.msaa,
             };
@@ -379,6 +391,13 @@ in `let config = Config.create() |> Config.xr(…)`, then pause or resume the fe
             if xr.0.scene.is_some() {
                 return Err(
                     "Settings.xr: `Xr.scene` is read once at launch — declare it in \
+`let config = Config.create() |> Config.xr(…)`, not `settings`"
+                        .to_string(),
+                );
+            }
+            if xr.0.body_tracking.is_some() {
+                return Err(
+                    "Settings.xr: `Xr.bodyTracking` is read once at launch — declare it in \
 `let config = Config.create() |> Config.xr(…)`, not `settings`"
                         .to_string(),
                 );

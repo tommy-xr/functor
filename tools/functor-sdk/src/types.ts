@@ -12,6 +12,9 @@ import type {
   RuntimeState as WireRuntimeState,
   TouchPhase,
   TrackingPose,
+  XrBodyJoint,
+  XrBodyJoints,
+  XrBodySnapshot,
   XrControllerSnapshot,
 } from "./generated/protocol.js";
 
@@ -87,6 +90,9 @@ export type GamepadInputSample = Partial<GamepadSnapshot>;
  * an omitted field takes its default (hand inactive, no pose, `0.0`, an identity
  * orientation) — so send both hands each step rather than relying on a merge. */
 export interface XrInputSample {
+  body?: (Partial<Omit<XrBodySnapshot, "joints">> & {
+    joints?: Partial<Record<keyof XrBodyJoints, Partial<XrBodyJoint>>>;
+  }) | null;
   head?: Partial<TrackingPose> | null;
   left?: XrControllerSample;
   right?: XrControllerSample;
