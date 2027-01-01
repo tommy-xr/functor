@@ -466,6 +466,91 @@ fn a_local_records_field_is_charged_alone() {
     }
 }
 
+#[test]
+fn local_record_results_are_charged_only_when_called() {
+    let factory = "let a = { mk: () => () => File.exists(\"x\") } in";
+    let record = "let a = { mk: () => { read: (p) => File.exists(p), ok: () => true } } in";
+    for (body, reads) in [
+        (
+            "let a = { mk: () => let f = () => File.exists(\"x\") in f } in a.mk()()".into(),
+            true,
+        ),
+        (
+            "let a = { mk: () => (p, q) => File.exists(p) } in let f = a.mk()(\"x\") in f(\"y\")".into(),
+            true,
+        ),
+        (
+            "let a = { mk: (x) => (y) => { read: () => File.exists(y) } } in \
+             a.mk(\"unused\", \"x\").read()".into(),
+            true,
+        ),
+        ("let a = { mk: (x) => (y) => File.exists(y) } in a.mk(\"x\", \"y\")".into(), true),
+        (
+            "let a = { inner: { mk: () => let f = () => File.exists(\"x\") in f } } in \
+             a.inner.mk()()".into(),
+            true,
+        ),
+        (
+            "let a = { inner: { mk: () => let ok = File.exists(\"x\") in () => ok } } in \
+             a.inner.mk()()".into(),
+            true,
+        ),
+        (
+            "let a = { mk: () => () => let f = (p, q) => File.exists(p) && File.exists(q) in \
+             let unused = f(\"x\") in true } in a.mk()()".into(),
+            false,
+        ),
+        ("let f = (p, q) => File.exists(p) in let b = f(\"x\") in b(\"y\")".into(), true),
+        ("let a = { mk: () => { read: File.exists } } in a.mk().read(\"x\")".into(), true),
+        ("let a = { mk: () => File.exists } in let b = a.mk() in true".into(), false),
+        (format!("{factory} a.mk()()"), true),
+        (format!("{factory} let b = a.mk() in b()"), true),
+        (format!("{record} a.mk().read(\"x\")"), true),
+        (format!("{record} let b = a.mk() in b.ok()"), false),
+        (format!("{record} let b = a.mk() in b.ok() && b.read(\"x\")"), true),
+        (
+            "let a = { mk: () => (p, q) => File.exists(p) } in let b = a.mk()(\"x\") in true".into(),
+            false,
+        ),
+        (
+            "let mut a = { mk: () => () => File.exists(\"x\") } in \
+             a := { mk: () => () => true }; a.mk()()".into(),
+            false,
+        ),
+    ] {
+        let errors = phase(&format!("let draw = (m, tts) => {body}\n"));
+        assert_eq!(errors.len(), usize::from(reads), "{body}: {errors:?}");
+        if reads {
+            assert!(errors[0].contains("File.exists"), "{errors:?}");
+        }
+    }
+}
+
+#[test]
+fn local_factory_lookup_has_a_shared_visit_limit() {
+    // The call, field, local, record and two lambdas use six visits.
+    for (aliases, expected) in [(26, 1), (27, 0)] {
+        let mut src = "let draw = (m, tts) => let a0 = { mk: () => () => File.exists(\"x\") } in ".to_string();
+        for n in 1..=aliases {
+            src += &format!("let a{n} = a{} in ", n - 1);
+        }
+        src += &format!("a{aliases}.mk()()\n");
+        assert_eq!(phase(&src).len(), expected, "{aliases} aliases");
+    }
+}
+
+#[test]
+fn building_or_discarding_a_factory_result_does_not_call_it() {
+    let errors = phase(
+        "let exported = let api = { mk: () => () => File.exists(\"x\") } in api.mk\n\
+         let make = () => let h = { mk: () => let n = File.size(\"x\") in (x) => x + n } in\n\
+           let f = h.mk() in { step: (x) => f(x) }\n\
+         let built = make()\n\
+         let draw = (m, tts) => let b = exported() in let a = built in a.step(1.0)\n",
+    );
+    assert!(errors.is_empty(), "{errors:?}");
+}
+
 /// Each field is walked once, however many calls reach it.
 #[test]
 fn nested_local_records_are_walked_once() {

@@ -231,6 +231,7 @@ impl<'m> Context<'m> {
         Walker {
             cx: self,
             lets: HashMap::new(),
+            mutable: HashSet::new(),
             ran: HashSet::new(),
             kept: HashSet::new(),
             fields: HashSet::new(),
@@ -344,21 +345,35 @@ impl Use<'_> {
     }
 }
 
+/// A local literal reached through aliases, fields or calls.
+struct LocalValue<'m> {
+    expr: &'m Expr,
+    bound: usize,
+}
+
 /// Collects the uses of one expression, under one of three readings.
 struct Walker<'c, 'm> {
     cx: &'c Context<'m>,
     /// `let` values in scope, so a local lambda counts where it is called.
     lets: HashMap<u32, &'m Expr>,
+    mutable: HashSet<u32>,
     /// `let` bindings already run, so a local called twice is walked once.
     ran: HashSet<u32>,
     /// `let` bindings whose held code is already collected.
     kept: HashSet<u32>,
-    /// Local records' field values already walked, by expression id.
+    /// Local fields and functions already walked, by expression id.
     fields: HashSet<u32>,
     uses: Vec<Use<'m>>,
 }
 
 impl<'m> Walker<'_, 'm> {
+    fn bind_local(&mut self, id: u32, value: &'m Expr, mutable: bool) {
+        self.lets.insert(id, value);
+        if mutable {
+            self.mutable.insert(id);
+        }
+    }
+
     fn builtin(&mut self, path: &[String], span: Span) {
         let path = path.join(".");
         if let Some(&classes) = self.cx.builtins.get(&path) {
@@ -421,23 +436,33 @@ impl<'m> Walker<'_, 'm> {
                 // tagger)`, `probe("x", () => …)`), as far as we can tell.
                 let ctor = matches!(callee.kind, ExprKind::Ctor { .. });
                 let stores = ctor || self.holds_code(expr);
-                self.now(callee, true);
+                // A known local lambda may only be partially applied. Evaluate
+                // its callee expression here and run its body in local_call.
+                let mut budget = 32;
+                let target = match callee.kind {
+                    ExprKind::Global(_) | ExprKind::External(_) | ExprKind::Ctor { .. } => None,
+                    _ => self.local_value(callee, &mut budget),
+                };
+                self.now(callee, target.is_none());
                 for arg in args {
                     self.now(arg, !stores);
                 }
-                // `make(a)(b)` runs code `make` returned.
-                if runs && !ctor {
+                if let Some(target) = target {
+                    self.local_call(target, args.len(), &mut budget);
+                } else if runs && !ctor {
+                    // `make(a)(b)` runs code `make` returned.
                     self.held_root(callee, expr.span);
                 }
             }
             ExprKind::Let {
                 binding,
+                mutable,
                 value,
                 body,
                 ..
             } => {
                 self.now(value, false);
-                self.lets.insert(binding.0, value);
+                self.bind_local(binding.0, value, *mutable);
                 self.now(body, runs);
             }
             ExprKind::Assign { value, rest, .. } => {
@@ -474,6 +499,74 @@ impl<'m> Walker<'_, 'm> {
                 }
                 crate::rebind::each_child(expr, &mut |child| self.now(child, false));
             }
+        }
+    }
+
+    /// Follow arguments through a local factory. Only run a returned
+    /// function once it has all its arguments, even across partial calls.
+    fn local_call(
+        &mut self,
+        mut target: LocalValue<'m>,
+        mut given: usize,
+        budget: &mut u8,
+    ) -> Option<LocalValue<'m>> {
+        loop {
+            given += target.bound;
+            let function = target.expr;
+            let ExprKind::Lambda { params, body, .. } = &function.kind else {
+                if let ExprKind::External(path) = &function.kind {
+                    if matches!(
+                        self.cx.types.expr(function.id),
+                        Some(Type::Fn(params, _)) if given == params.len()
+                    ) && self.fields.insert(function.id.raw()) {
+                        self.builtin(path, function.span);
+                    }
+                }
+                return None;
+            };
+            if given < params.len() {
+                target.bound = given;
+                return Some(target);
+            }
+            if self.fields.insert(function.id.raw()) {
+                self.now(body, false);
+            }
+            target = self.local_value(body, budget)?;
+            given -= params.len();
+            if given == 0 {
+                return Some(target);
+            }
+        }
+    }
+
+    /// Resolve a local literal through a chain of calls and fields, e.g.
+    /// `a.mk().read`. Share one budget across both sides of each lookup
+    /// so a chain of reused factories cannot expand exponentially.
+    fn local_value(&mut self, expr: &'m Expr, budget: &mut u8) -> Option<LocalValue<'m>> {
+        *budget = budget.checked_sub(1)?;
+        match &expr.kind {
+            ExprKind::Local { binding, .. } if !self.mutable.contains(&binding.0) => {
+                self.local_value(*self.lets.get(&binding.0)?, budget)
+            }
+            ExprKind::Let { binding, value, body, mutable, .. } => {
+                // A nested field may not have been visited by the ordinary walk.
+                self.bind_local(binding.0, value, *mutable);
+                self.local_value(body, budget)
+            }
+            ExprKind::FieldAccess { object, field } => {
+                let record = self.local_value(object, budget)?;
+                let ExprKind::Record(fields) = &record.expr.kind else { return None };
+                let member = fields.iter().find(|f| &f.name == field)?;
+                self.local_value(&member.value, budget)
+            }
+            ExprKind::Call { callee, args } => {
+                let target = self.local_value(callee, budget)?;
+                self.local_call(target, args.len(), budget)
+            }
+            ExprKind::Lambda { .. } | ExprKind::Record(_) | ExprKind::External(_) => {
+                Some(LocalValue { expr, bound: 0 })
+            }
+            _ => None,
         }
     }
 
@@ -615,11 +708,12 @@ impl<'m> Walker<'_, 'm> {
             // (`let load = … in { size: load() }`) holds nothing.
             ExprKind::Let {
                 binding,
+                mutable,
                 value,
                 body,
                 ..
             } => {
-                self.lets.insert(binding.0, value);
+                self.bind_local(binding.0, value, *mutable);
                 self.held(body);
             }
             ExprKind::Local { binding, .. } => {
