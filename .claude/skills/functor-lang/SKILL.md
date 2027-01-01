@@ -409,9 +409,10 @@ let grab = (s) =>
   and named joints such as `body.joints.leftKnee`. Check optional position
   and orientation independently. A valid component can be inferred even
   when its tracking flag is false. Quest legs are estimates.
-  Enable only for trusted games with `adb shell setprop debug.functor.body 1`
+  Enable only for trusted games with `adb shell setprop debug.functor.body_input 1`
   and restart the runner (use `high` to request high fidelity, `0` to disable).
-  Samples are visible to game code, debug inspection and replay.
+  Samples are visible to game code, debug inspection and replay. The paired
+  desktop link stays off unless you also set `debug.functor.body_link` to `1`.
   See `examples/body-mirror`.
   `Camera3D.mapTrackedPose(camera, pose)` maps one into the world as
   `{position, forward, up}` (tracked -Z becomes authored forward).

@@ -256,24 +256,32 @@ impl BodyTracker {
 fn relative_joint(joint: sys::BodyJointLocationFB, reference: TrackingPose) -> XrBodyJoint {
     use xr::SpaceLocationFlags as Flags;
     let flags = joint.location_flags;
-    let mut pose = TrackingPose::IDENTITY;
-    let position = flags.contains(Flags::POSITION_VALID);
-    let orientation = flags.contains(Flags::ORIENTATION_VALID);
-    if position {
+    let position = if flags.contains(Flags::POSITION_VALID) {
         let p = joint.pose.position;
-        pose.position = [p.x, p.y, p.z];
-    }
-    if orientation {
+        TrackingPose {
+            position: [p.x, p.y, p.z],
+            ..TrackingPose::IDENTITY
+        }
+        .relative_to(reference)
+        .map(|local| local.position)
+    } else {
+        None
+    };
+    let orientation = if flags.contains(Flags::ORIENTATION_VALID) {
         let q = joint.pose.orientation;
-        pose.orientation = [q.x, q.y, q.z, q.w];
-    }
-    let Some(local) = pose.relative_to(reference) else {
-        return XrBodyJoint::default();
+        TrackingPose {
+            orientation: [q.x, q.y, q.z, q.w],
+            ..TrackingPose::IDENTITY
+        }
+        .relative_to(reference)
+        .map(|local| local.orientation)
+    } else {
+        None
     };
     XrBodyJoint {
-        position: position.then_some(local.position),
-        orientation: orientation.then_some(local.orientation),
-        position_tracked: position && flags.contains(Flags::POSITION_TRACKED),
-        orientation_tracked: orientation && flags.contains(Flags::ORIENTATION_TRACKED),
+        position,
+        orientation,
+        position_tracked: position.is_some() && flags.contains(Flags::POSITION_TRACKED),
+        orientation_tracked: orientation.is_some() && flags.contains(Flags::ORIENTATION_TRACKED),
     }
 }

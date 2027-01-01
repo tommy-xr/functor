@@ -1,14 +1,15 @@
 // functor -d examples/body-mirror run native   # four-second fixture
 // functor -d examples/body-mirror run vr       # face forward, raise one hand
-// Quest probe: install the updated APK, then before "run vr" use
+// Quest: install the updated APK, then before "run vr" use
 // adb shell dumpsys package dev.functor.runner | grep BODY_TRACKING
-// adb shell setprop debug.functor.body high
+// adb shell setprop debug.functor.body_input high
 // Use 1 for default fidelity. FIDELITY shows what the runtime delivers.
 // adb shell am force-stop dev.functor.runner
-// Set 0 and restart to return to the baseline. Keep the body-mirror folder name.
-// The shell draws META over this view when the full tracker is available.
+// Set 0 and restart to return to the baseline.
+// Enable only for trusted games. Debug state and replay include body input.
+// Use USB. Paired desktops require debug.functor.body_link=1 at startup.
 // The XR IK baseline uses head and grips only. Its feet slide with the head.
-let config = Config.create() |> Config.xr(Xr.create() |> Xr.floorLocked(true) |> Xr.refreshRate(120.0))
+let config = Config.create() |> Config.xr(Xr.create() |> Xr.floorLocked(true) |> Xr.bodyTracking(true) |> Xr.refreshRate(120.0))
 let v = Vec3.make
 let cyan = Color.rgb(0.14, 0.95, 1.0)
 let gold = Color.rgb(1.0, 0.66, 0.21)
@@ -38,7 +39,7 @@ let demo = (t: float): Input.xr =>
   let lift = Math.sin(phase) in
   let y = 1.64 - 0.35 * Math.max(0.0, -Math.cos(phase)) in
   let x = 0.16 * lift in
-  { head: Option.Some(tracked(x, y, 0.0)),
+  { body: Option.None, head: Option.Some(tracked(x, y, 0.0)),
     left: controller(tracked(x - 0.48, y - 0.2 + 0.52 * lift, -0.27)),
     right: controller(tracked(x + 0.48, y - 0.2 - 0.52 * lift, -0.27)) }
 
@@ -89,16 +90,68 @@ let sample = (m, xr) => match xr with
   | Option.Some(_) => Headset(xr)
 let sampledInput = (m, s: Input.snapshot) => sample(m, s.xr)
 let tick = (m, dt, tts) => m
-let draw = (m, tts) =>
-  let (camera, pose, label) = match m with
-    | Demo => (Camera3D.lookAt(v(0.0, 1.25, -0.83), v(0.0, 1.04, 2.4)), live(demo(tts)), "DEMO   HEAD + GRIPS")
-    | Headset(xr) => (Camera3D.firstPerson(v(0.0, 0.0, 0.0), 0rad, 0rad, 90deg), Option.bind(live, xr), "XR IK  HEAD + GRIPS") in
+let legend = (text, y, color) => Scene.textMono(text) |> Scene.scale(0.055) |> Scene.rotateY(180deg)
+  |> Scene.emissive(color) |> Scene.translate(v(1.55, y, 2.5))
+
+let fallback = (pose, label) =>
   let body = match pose with | Option.Some(p) => figure(p) | Option.None => Scene.group([]) in
-  let legend = (text, y, color) => Scene.textMono(text) |> Scene.scale(0.055) |> Scene.rotateY(180deg)
-    |> Scene.emissive(color) |> Scene.translate(v(1.55, y, 2.5)) in
-  Frame.create(camera, Scene.group([body, legend(label, 1.6, cyan), legend("ESTIMATED JOINTS", 1.49, gold),
+  Scene.group([body, legend(label, 1.6, cyan), legend("ESTIMATED JOINTS", 1.49, gold)])
+
+let pink = Color.rgb(1.0, 0.38, 0.65)
+let marker = (leg, j: Input.bodyJoint) =>
+  match j.position with
+  | Option.None => []
+  | Option.Some(p) => [dot(mirror(p), 0.05, if leg then gold else if j.positionTracked then cyan else pink)]
+
+// Pair before checking validity so a missing elbow leaves a gap.
+let segment = (a: Input.bodyJoint, b: Input.bodyJoint) =>
+  match a.position with
+  | Option.None => []
+  | Option.Some(p) => match b.position with
+    | Option.None => []
+    | Option.Some(q) => if p == q then [] else [link(mirror(p), mirror(q))]
+
+let bones = (chain) => chain |> List.zip(chain |> List.drop(1.0))
+  |> List.concatMap((pair) => let (a, b) = pair in segment(a, b))
+
+let skeleton = (body: Input.body) =>
+  let j = body.joints in
+  let spine = [j.head, j.neck, j.chest, j.spineMiddle, j.hips] in
+  let arms = [[j.chest, j.leftUpperArm, j.leftElbow, j.leftWrist, j.leftPalm],
+              [j.chest, j.rightUpperArm, j.rightElbow, j.rightWrist, j.rightPalm]] in
+  let legs = [[j.hips, j.leftHip, j.leftKnee, j.leftAnkle, j.leftFootBall],
+              [j.hips, j.rightHip, j.rightKnee, j.rightAnkle, j.rightFootBall]] in
+  let limb = (leg, chain) => chain |> List.drop(1.0) |> List.concatMap((joint) => marker(leg, joint)) in
+  let points = List.flatten([spine |> List.concatMap((joint) => marker(false, joint)),
+    arms |> List.concatMap((chain) => limb(false, chain)),
+    legs |> List.concatMap((chain) => limb(true, chain))]) in
+  if List.isEmpty(points) then Option.None else
+    Option.Some(Scene.group([Scene.group(points),
+      Scene.group(List.flatten([[spine], arms, legs]) |> List.concatMap(bones)),
+      legend("TRACKED", 1.6, cyan), legend("VALID ONLY", 1.49, pink), legend("INFERRED LEGS", 1.38, gold),
+      legend($"CONF {Text.fixed(body.confidence, 2.0)}", 1.21, bone),
+      legend($"FIDELITY {body.fidelity}", 1.1, bone)]))
+
+let draw = (m, tts) =>
+  let (camera, body) = match m with
+    | Demo => (Camera3D.lookAt(v(0.0, 1.25, -0.83), v(0.0, 1.04, 2.4)), fallback(live(demo(tts)), "DEMO   HEAD + GRIPS"))
+    | Headset(xr) =>
+      let pose = match Option.bind(skeleton, Option.bind((x) => x.body, xr)) with
+        | Option.Some(scene) => scene
+        | Option.None => fallback(Option.bind(live, xr), "XR IK  HEAD + GRIPS") in
+      (Camera3D.firstPerson(v(0.0, 0.0, 0.0), 0rad, 0rad, 90deg), pose) in
+  Frame.create(camera, Scene.group([body,
     Scene.plane() |> Scene.scale(12.0) |> Scene.emissive(Color.rgb(0.075, 0.11, 0.17))]))
     |> Frame.withClearColor(Color.rgb(0.035, 0.05, 0.095))
+
+let joint = (x): Input.bodyJoint => { position: Option.Some(tracked(x, 1.0, 0.0).position),
+  orientation: Option.None, positionTracked: false, orientationTracked: false }
+let missing = { joint(0.0) with position: Option.None }
+expect List.length(bones([joint(0.0), joint(0.2), joint(0.4)])) == 2.0
+expect List.isEmpty(bones([joint(0.0), missing, joint(0.4)]))
+expect List.isEmpty(segment(joint(0.0), joint(0.0)))
+expect List.length(marker(true, joint(0.0))) == 1.0
+expect List.isEmpty(marker(false, missing))
 
 let fixture = demo(1.0)
 expect Vec3.distance(point(tracked(-0.3, 1.4, -0.5)), v(0.3, 1.4, 1.9)) < 0.0001

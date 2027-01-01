@@ -90,8 +90,9 @@ let scene : (bool, t) => t
 let floorLocked : (bool, t) => t
 /// Request body joints in sampledInput's xr.body. Off by default. Use
 /// Config.xr at launch. Unavailable or lost tracking gives Option.None.
-/// On Quest set debug.functor.body to 1 or high before starting the runner.
-/// Body samples are ordinary game input, including debug inspection and replay.
+/// On Quest set debug.functor.body_input to 1 or high before starting the runner.
+/// Enable only for trusted games. Debug state and replay include body input.
+/// Paired desktops require debug.functor.body_link=1 at startup.
 let bodyTracking : (bool, t) => t
 /// Multisample the eye images: `samples` (1, 2 or 4) coverage samples per
 /// pixel smooth thin, high-contrast edges that crawl at a distance. The

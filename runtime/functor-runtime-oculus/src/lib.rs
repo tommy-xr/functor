@@ -996,9 +996,6 @@ impl DebugLoopState {
     fn loaded(&mut self, result: &Result<String, String>, name: Option<String>) {
         match result {
             Ok(_) => {
-                self.body_tracker = None;
-                self.start_body = self.config.is_some_and(|config| config.xr.body_tracking);
-                self.input.xr = None;
                 link::set_project(name);
                 self.game = self.loading_game;
                 // Its spot was in the game before.
@@ -1142,6 +1139,10 @@ fn launch(
         debug.frame_count = 0;
         let config = sim.call(|g| g.config());
         debug.config = config;
+        // A reset can adopt a changed config just like a project load.
+        debug.body_tracker = None;
+        debug.start_body = config.is_some_and(|config| config.xr.body_tracking);
+        debug.input.xr = None;
         let config_hz = config.and_then(|c| c.xr.refresh_rate);
         let refused = debug
             .display_refresh_rate
@@ -1813,7 +1814,7 @@ pub fn android_main(app: AndroidApp) {
     // `Xr.streamCamera`: camera timestamps (CLOCK_MONOTONIC) → XrTime, to
     // locate the head when an image was exposed.
     extensions.khr_convert_timespec_time = available.khr_convert_timespec_time;
-    let body_mode = system_property("debug.functor.body");
+    let body_mode = system_property("debug.functor.body_input");
     if matches!(body_mode.as_deref(), Some("1" | "high")) {
         log::info!("body: FB={} META full={}", available.fb_body_tracking, available.meta_body_tracking_full_body);
         let full = available.fb_body_tracking && available.meta_body_tracking_full_body;
@@ -2069,7 +2070,13 @@ pub fn android_main(app: AndroidApp) {
     let mut debug_link = None;
     let link_rx = match functor_runtime_common::debug_http::spawn(("127.0.0.1", 0)) {
         Ok((bound, rx)) => {
-            debug_link = link::start(app.internal_data_path(), bound, BUILD_LABEL);
+            // Body samples can survive in models and replay after a project swap.
+            // Keep this runner local for its lifetime unless explicitly shared.
+            if !extensions.fb_body_tracking || system_property("debug.functor.body_link").as_deref() == Some("1") {
+                debug_link = link::start(app.internal_data_path(), bound, BUILD_LABEL);
+            } else {
+                log::info!("body input: paired desktop link disabled");
+            }
             Some(rx)
         }
         Err(error) => {
