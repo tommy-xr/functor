@@ -764,6 +764,10 @@ a still. Passing tests and failures without a renderable view write nothing.
 
 ### Function contracts (`requires` / `ensures`)
 
+Static `build wasm` exports erase function contracts and skip the model
+`invariant` hook at runtime. Build validation, dev sessions, inline tests and
+`test --replay` keep checks, even with a release-built CLI.
+
 A top-level `let` function (or an inline `module`'s) may state its contract
 between its signature and its `=>`: zero or more clauses, in any order.
 
