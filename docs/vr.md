@@ -994,7 +994,7 @@ adb shell am force-stop dev.functor.runner         # then launch / `functor run 
 
 Shapes, models, materials, instances, text, lights, shadows, fog and skies draw
 this way so far. With terrain, `Scene.cells`, a portal, a render target,
-passthrough, environment depth or one of the shell's own overlays, the whole
+passthrough, environment depth, a close-up (`Frame.withCloseUp`) or one of the shell's own overlays, the whole
 frame draws once per eye as before; the first such frame compiles that way's
 shaders, which can hitch. A pinned foveation level keeps the outer
 edge of each eye sharper this way. Every 300 frames logcat prints how many

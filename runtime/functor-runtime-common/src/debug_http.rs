@@ -14,7 +14,7 @@ use serde::de::DeserializeOwned;
 
 use crate::debug_protocol::{
     self, CaptureError, DebugRequest, InputCommand, LoadHost, ProjectAssetPaths, ProjectSources, FRAME_HEADER, STEP_ERROR_HEADER,
-    RewindCommand, RuntimeState, TimeRequest,
+    RewindCommand, RuntimeState, StateModel, TimeRequest,
 };
 use crate::frame_stream;
 use crate::function_profile::{self, ProfileCommand};
@@ -23,6 +23,8 @@ use crate::{inspector, physics_summary, scene_summary, ui_controls};
 const MAX_HEADER_LINE_BYTES: u64 = 8 * 1024;
 const MAX_HEADER_LINES: usize = 64;
 const MAX_COMMAND_BYTES: usize = 64 * 1024;
+const MAX_UPLOAD_BODY_BYTES: usize =
+    debug_protocol::MAX_ASSET_BYTES + 2 * debug_protocol::MAX_ASSET_PATH_BYTES + 4;
 const CLIENT_TIMEOUT: Duration = Duration::from_secs(10);
 const RUNTIME_REPLY_TIMEOUT: Duration = Duration::from_secs(30);
 /// A capture is answered at the end of the next rendered frame; give up
@@ -48,13 +50,14 @@ pub fn spawn(
 }
 
 fn spawn_listener(listener: TcpListener) -> std::io::Result<mpsc::Receiver<DebugRequest>> {
+    let launch = std::env::var(debug_protocol::LAUNCH_ID_ENV).ok();
     let (tx, rx) = mpsc::channel::<DebugRequest>();
     std::thread::Builder::new()
         .name("functor-debug-http".to_string())
         .spawn(move || {
             for stream in listener.incoming() {
                 let Ok(stream) = stream else { continue };
-                if handle(stream, &tx).is_none() {
+                if handle_launch(stream, &tx, launch.as_deref()).is_none() {
                     break;
                 }
             }
@@ -141,7 +144,12 @@ fn ask<Q, T>(
 }
 
 /// `None` means the frame-loop receiver is gone and the accept loop should end.
-fn handle(mut stream: TcpStream, tx: &mpsc::Sender<DebugRequest>) -> Option<()> {
+#[cfg(test)]
+fn handle(stream: TcpStream, tx: &mpsc::Sender<DebugRequest>) -> Option<()> {
+    handle_launch(stream, tx, None)
+}
+
+fn handle_launch(mut stream: TcpStream, tx: &mpsc::Sender<DebugRequest>, launch: Option<&str>) -> Option<()> {
     let _ = stream.set_read_timeout(Some(CLIENT_TIMEOUT));
     let _ = stream.set_write_timeout(Some(CLIENT_TIMEOUT));
     let mut reader = match stream.try_clone() {
@@ -199,6 +207,34 @@ fn handle(mut stream: TcpStream, tx: &mpsc::Sender<DebugRequest>) -> Option<()> 
     }
     let cors_origin = origin.as_deref();
 
+    // A stale launcher must fail before dispatch. Older servers also
+    // reject these paths as unknown if the port has been reused.
+    let path = if let Some(rest) = path.strip_prefix(debug_protocol::LAUNCH_PATH_PREFIX) {
+        let (id, route) = rest.split_at(rest.find('/').unwrap_or(rest.len()));
+        if id.is_empty() || Some(id) != launch {
+            // Unread uploads can reset the connection and hide the rejection.
+            // Keep the serial listener available even for a stalled sender.
+            if method == "POST" {
+                let deadline = Instant::now() + Duration::from_secs(1);
+                let mut left = content_length.unwrap_or(0).min(MAX_UPLOAD_BODY_BYTES);
+                let _ = stream.set_read_timeout(Some(Duration::from_millis(100)));
+                while left > 0 && Instant::now() < deadline {
+                    let n = match reader.fill_buf() {
+                        Ok([]) | Err(_) => break,
+                        Ok(bytes) => bytes.len().min(left),
+                    };
+                    reader.consume(n);
+                    left -= n;
+                }
+            }
+            respond_text(&mut stream, cors_origin, 409, "Conflict", "different runtime launch");
+            return Some(());
+        }
+        route
+    } else {
+        path
+    };
+
     match (method, path) {
         ("OPTIONS", path) if is_protocol_path(path) => respond_bytes(
             &mut stream,
@@ -214,7 +250,7 @@ fn handle(mut stream: TcpStream, tx: &mpsc::Sender<DebugRequest>) -> Option<()> 
             200,
             "OK",
             "application/json",
-            debug_protocol::discovery_json().as_bytes(),
+            debug_protocol::launch_discovery(launch).as_bytes(),
         ),
         ("POST", "/capture") => {
             // Capture takes no body, but one sent must still be read: closing
@@ -252,9 +288,8 @@ fn handle(mut stream: TcpStream, tx: &mpsc::Sender<DebugRequest>) -> Option<()> 
                 .spawn(move || stream_frames(stream, &tx, &query, cors_origin.as_deref()));
         }
         ("GET", "/state") => {
-            // `?model=0`: a cheap poll that never serializes the model.
-            let model = match query_number::<u8>(query, "model") {
-                Ok(model) => model != Some(0),
+            let model = match state_model(query) {
+                Ok(model) => model,
                 Err(error) => {
                     respond_text(&mut stream, cors_origin, 400, "Bad Request", &error);
                     return Some(());
@@ -972,7 +1007,7 @@ fn handle(mut stream: TcpStream, tx: &mpsc::Sender<DebugRequest>) -> Option<()> 
             let body = match read_body(
                 &mut reader,
                 content_length,
-                debug_protocol::MAX_ASSET_BYTES + 2 * debug_protocol::MAX_ASSET_PATH_BYTES + 4,
+                MAX_UPLOAD_BODY_BYTES,
             ) {
                 Ok(body) => body,
                 Err(BodyError::MissingLength | BodyError::TooLarge) => {
@@ -1396,6 +1431,27 @@ fn capture(
     Some(())
 }
 
+fn state_model(query: &str) -> Result<StateModel, String> {
+    let model = query_number::<u8>(query, "model")?;
+    let mut fields = query.split('&').filter_map(|pair| {
+        let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
+        (key == "fields").then_some(value)
+    });
+    let Some(raw) = fields.next() else {
+        return Ok(if model == Some(0) { StateModel::Omit } else { StateModel::Full });
+    };
+    if model == Some(0) || fields.next().is_some() {
+        return Err("give fields once and without model=0".into());
+    }
+    // URLSearchParams escapes the comma. Record identifiers cannot contain one.
+    let decoded = debug_protocol::percent_decode(raw)?;
+    let names: Vec<_> = decoded.split(',').map(String::from).collect();
+    if names.iter().any(String::is_empty) {
+        return Err("fields needs comma-separated names".into());
+    }
+    Ok(StateModel::Fields(names))
+}
+
 /// `key=N` from a query (`None` when absent): `GET /frames`' `last`,
 /// `GET /input-log`'s `from`, `GET /state`'s `model`.
 fn query_number<T: std::str::FromStr>(query: &str, key: &str) -> Result<Option<T>, String> {
@@ -1726,6 +1782,33 @@ mod tests {
             stream.read_to_string(&mut response).unwrap();
             response
         })
+    }
+
+    #[test]
+    fn scoped_routes_check_the_launch_before_dispatch() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let (tx, rx) = mpsc::channel();
+        let send = |launch, request: &str| {
+            let client = connect(&listener, format!("{request} HTTP/1.1\r\nContent-Length: 0\r\n\r\n"));
+            handle_launch(listener.accept().unwrap().0, &tx, launch).unwrap();
+            client.join().unwrap()
+        };
+        for route in ["GET /", "GET /launch/one/"] {
+            let response = send(Some("one"), route);
+            let (_, body) = response.split_once("\r\n\r\n").unwrap();
+            assert_eq!(serde_json::from_str::<serde_json::Value>(body).unwrap()["launch_id"], "one");
+        }
+        for launch in [Some("two"), None] {
+            let response = send(launch, "POST /launch/one/reset");
+            assert!(response.starts_with("HTTP/1.1 409"), "{response}");
+        }
+        let body = "a".repeat(128 * 1024);
+        let upload = connect(&listener, format!(
+            "POST /launch/one/reload-asset HTTP/1.1\r\nContent-Length: {}\r\n\r\n{body}", body.len()
+        ));
+        handle_launch(listener.accept().unwrap().0, &tx, Some("two")).unwrap();
+        assert!(upload.join().unwrap().starts_with("HTTP/1.1 409"));
+        assert!(rx.try_recv().is_err());
     }
 
     #[test]
@@ -2402,9 +2485,18 @@ Content-Length: {}\r\n\r\n{body}",
             server.join().unwrap();
             (model, client.join().unwrap())
         };
-        assert_eq!(get("/state").0, Some(true));
-        assert_eq!(get("/state?model=1").0, Some(true));
-        assert_eq!(get("/state?model=0").0, Some(false));
+        assert_eq!(get("/state").0, Some(StateModel::Full));
+        assert_eq!(get("/state?model=1").0, Some(StateModel::Full));
+        assert_eq!(get("/state?model=0").0, Some(StateModel::Omit));
+        assert_eq!(
+            get("/state?fields=score%2Cplayer%5Fid").0,
+            Some(StateModel::Fields(vec!["score".into(), "player_id".into()]))
+        );
+        for query in ["fields=", "fields=x,,y", "fields=%xx", "fields=a&fields=b", "model=0&fields=a"] {
+            let (model, response) = get(&format!("/state?{query}"));
+            assert_eq!(model, None);
+            assert!(response.starts_with("HTTP/1.1 400 "), "{response}");
+        }
         let (model, response) = get("/state?model=no");
         assert_eq!(model, None);
         assert!(response.starts_with("HTTP/1.1 400 "), "{response}");

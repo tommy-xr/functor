@@ -49,6 +49,11 @@ struct Args {
     #[arg(long, global = true)]
     json: bool,
 
+    /// Emit JSON events with a primary span for located diagnostics and errors
+    /// on check, test and build. Related spans identify the underlying cause.
+    #[arg(long, global = true, value_parser = ["json"])]
+    diagnostic_format: Option<String>,
+
     /// Print only errors and the final status.
     #[arg(long, global = true)]
     quiet: bool,
@@ -135,6 +140,9 @@ enum Command {
         #[arg(long, conflicts_with = "template")]
         list: bool,
     },
+    /// Check types and read permissions for the selected entry without
+    /// running game code, updating assets or verifying asset locations.
+    Check,
     /// Typecheck the Functor Lang project (the strict build gate — diagnostics are
     /// errors). `build wasm` also exports a self-contained static web bundle
     /// to `dist/web/` (zip it for itch.io, or serve from any static host).
@@ -143,17 +151,15 @@ enum Command {
         #[arg(value_enum)]
         environment: Option<Environment>,
     },
-    /// Run the project's inline `expect` tests headlessly under the engine
-    /// prelude — no GPU, no window. Typechecks first (like `build`), then
-    /// evaluates every `expect` in the entry and its sibling modules,
-    /// reporting each failure at its source location. Exits non-zero if any
-    /// expect fails. E.g. `functor -d examples/platformer test`.
+    /// Typecheck, then run all inline `expect` tests headlessly. Without
+    /// --play, also run the project's replays/*.json in filename order
+    /// against the selected entry. Any failure exits non-zero.
     Test {
         /// Then play the game headlessly with random input (the keys and
-        /// mouse it reads) and HTTP requests that fail, answer nonsense or
-        /// answer late, until its `invariant` fails or an entry point
-        /// raises an error. A failure prints the shortest input found that
-        /// causes it, and writes a GIF of the steps up to it. The same games are played every time.
+        /// mouse it reads), missing saves, delayed preloads, worker failures,
+        /// connection refusals and faulty HTTP responses. Stop when an invariant
+        /// fails or an entry point raises an error. Print the shortest input found that
+        /// causes the failure and write a GIF of the steps up to it. The same games are played every time.
         #[arg(long)]
         play: bool,
         /// Games to play, of 30 seconds each.
@@ -163,6 +169,10 @@ enum Command {
         /// random input: does it still fail?
         #[arg(long, value_name = "FILE", requires = "play", conflicts_with = "games")]
         replay: Option<PathBuf>,
+        /// Save PNG and GIF views of failing inline expects that call Debug.view.
+        /// Requires a graphics display. Paths are relative to the calling directory.
+        #[arg(long, value_name = "DIR", conflicts_with = "play")]
+        media: Option<PathBuf>,
         /// Only draw the replay's failure, to this path plus `.gif` and
         /// `.png`: how a failure's GIF is made, in a process of its own.
         #[arg(long, hide = true, requires = "replay")]
@@ -571,6 +581,7 @@ async fn run_command(args: Args, started: Instant) -> tokio::io::Result<()> {
 
     output::init(
         args.json,
+        args.diagnostic_format.is_some(),
         args.quiet,
         args.no_color,
         args.ascii,
@@ -636,6 +647,11 @@ async fn run_command(args: Args, started: Instant) -> tokio::io::Result<()> {
 }
 
 fn validate_args(args: &Args) -> Result<(), &'static str> {
+    if args.diagnostic_format.is_some()
+        && !matches!(args.command, Command::Check | Command::Test { .. } | Command::Build { .. })
+    {
+        return Err("`--diagnostic-format` is available on check, test and build");
+    }
     if args.json && matches!(&args.command, Command::Docs { .. }) {
         Err(
             "`--json` selects the CLI event stream and is not valid for `docs`; \
@@ -714,7 +730,8 @@ async fn run(args: &Args) -> io::Result<()> {
     // in. Only those are language-routed; Init was handled above.
     let is_routed = matches!(
         &args.command,
-        Command::Build { .. }
+        Command::Check
+            | Command::Build { .. }
             | Command::Test { .. }
             | Command::Fuzz { .. }
             | Command::Reads
@@ -776,9 +793,10 @@ async fn run(args: &Args) -> io::Result<()> {
             | Command::Import => {
                 unreachable!("is_routed excludes")
             }
+            Command::Check => project.check_only(&working_directory_str),
             // The typecheck gate runs first so an `expect` failure is
             // unambiguously a RUNTIME failure, never a type error in disguise.
-            Command::Test { play, games, replay, gif } => {
+            Command::Test { play, games, replay, gif, media } => {
                 // Playing, like fuzzing, never writes the project or goes online.
                 let loaded = match play {
                     true => project.build_without_refresh(&working_directory_str, false)?,
@@ -786,18 +804,19 @@ async fn run(args: &Args) -> io::Result<()> {
                 };
                 // A replay's exit code is about the replay alone.
                 if replay.is_none() {
-                    project.test(&loaded)?;
+                    project.test(&loaded, &working_directory_str, media.as_deref())?;
                 }
                 match play {
                     true => commands::play_test::execute(
                         &project,
+                        &loaded,
                         &working_directory_str,
                         *games,
                         replay.as_deref(),
                         gif.as_deref(),
                         &project_flags(args, &working_directory_str),
                     ),
-                    false => Ok(()),
+                    false => commands::play_test::committed(&project, &loaded, &working_directory_str),
                 }
             }
             Command::Fuzz {
@@ -964,7 +983,8 @@ async fn run(args: &Args) -> io::Result<()> {
         // The F#/Fable pipeline was removed in E3: every Functor project is now
         // Functor Lang (functor.json `"language": "functor-lang"`), routed above. A project that
         // isn't Functor Lang has no build/run/develop/push path.
-        Command::Build { .. }
+        Command::Check
+        | Command::Build { .. }
         | Command::Test { .. }
         | Command::Fuzz { .. }
         | Command::Reads
@@ -1042,6 +1062,7 @@ fn command_name(command: &Command) -> &'static str {
     match command {
         Command::Init { .. } => "init",
         Command::Docs { .. } => "docs",
+        Command::Check => "check",
         Command::Build { .. } => "build",
         Command::Test { .. } => "test",
         Command::Fuzz { .. } => "fuzz",

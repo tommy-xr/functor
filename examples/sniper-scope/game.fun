@@ -820,7 +820,7 @@ let hand = (grip, trigger, a, b) =>
     thumbstick: { x: 0.0, y: 0.0 }, primaryPressed: a, secondaryPressed: b,
     thumbstickPressed: false, menuPressed: false }
 let lostHand = { hand(levelGrip, 0.0, false, false) with active: false, grip: Option.None, aim: Option.None }
-let vr = (right) => { idle with xr: Option.Some({ head: Option.None, left: lostHand, right: right }) }
+let vr = (right) => { idle with xr: Option.Some({ body: Option.None, head: Option.None, left: lostHand, right: right }) }
 let rest = vr(hand(levelGrip, 0.0, false, false))
 let pressA = vr(hand(levelGrip, 0.0, true, false))
 let pressB = vr(hand(levelGrip, 0.0, false, true))
@@ -842,7 +842,7 @@ expect not shouldered(run(20.0, rest, run(1.0, pressA, vrUp)))
 expect zoomFov(run(3.0, pressB, init)) == narrowFov
 expect zoomFov(run(1.0, pressB, run(1.0, rest, run(1.0, pressB, init)))) == wideFov
 expect (
-  let pressY = { pressB with xr: Option.Some({ head: Option.None, left: hand(levelGrip, 0.0, false, true),
+  let pressY = { pressB with xr: Option.Some({ body: Option.None, head: Option.None, left: hand(levelGrip, 0.0, false, true),
                                                right: hand(levelGrip, 0.0, false, true) }) } in
   zoomFov(run(1.0, pressY, run(1.0, pressB, init))) == wideFov
 )

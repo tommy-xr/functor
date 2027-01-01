@@ -346,6 +346,18 @@ let keepResident : (t) => t
 /// (`… |> Scene.instanced(xs) |> Scene.opacity(a)`).
 let instanced : (List<Instance.t>, t) => t
 
+/// Stamp a scene once per particle, where each is at `clock`.
+///
+/// `scene |> Scene.particles(clock, motion, particles)` is `Scene.instanced`
+/// with the copies placed by the engine: each `Particle.t` says how it was
+/// born, `motion` what they share, and nothing is worked out in the game. One
+/// not yet born or past its life isn't drawn. Keep the list the same value
+/// between births (in the model): it is read once, so a frame costs one call
+/// however many there are. Add to it as they are born and drop the oldest.
+///
+/// `clock` is any seconds the game keeps, the one `Particle.thrown` was told.
+let particles : (float, Particle.motion, List<Particle.t>, t) => t
+
 /// `Scene.instanced` with a paint per copy that can change every frame
 /// without re-describing the instances.
 ///

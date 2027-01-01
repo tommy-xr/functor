@@ -101,6 +101,9 @@
 //! Frame.withSkyGradient(zenith, frame)                       -> Frame
 //!   (the background fades from the clear color at the horizon to zenith;
 //!    fog takes the sky's color behind each fragment)
+//! Frame.withCloseUp(near, scene, frame)                      -> Frame
+//!   (scene drawn again from `near` to the camera's near plane, over the
+//!    rest: what is held to the eye isn't cut open)
 //! Frame.withPassthrough(frame)                              -> Frame
 //!   (the background is the real world: no skybox; a headset compositing
 //!    its camera feed clears transparent, elsewhere a stand-in room)
@@ -204,7 +207,8 @@ use crate::math::Angle;
 use crate::physics;
 use crate::render_target::RenderTargetDescriptor;
 use crate::scene3d::{
-    InstanceData, InstanceList, MaterialDescription, ModelDescription, ModelHandle, PaintList,
+    particles_at, InstanceData, InstanceList, MaterialDescription, ModelDescription, ModelHandle,
+    PaintList, Particle, ParticleBirth, ParticleMotion,
     SpriteSampling,
     TextureDescription,
 };
@@ -238,6 +242,14 @@ pub struct FunctorLangScene(pub Scene3D);
 /// combinators. Plain data underneath, so it is reload-safe.
 #[derive(Clone)]
 pub struct FunctorLangInstance(pub InstanceData);
+
+/// One `Particle.t`, as it was born, for `Scene.particles`.
+#[derive(Clone)]
+pub struct FunctorLangParticle(pub Particle);
+
+/// A `Particle.motion`: what a list of particles has in common.
+#[derive(Clone)]
+pub struct FunctorLangParticleMotion(pub ParticleMotion);
 
 /// A [`TerrainDescription`] as an opaque, immutable Functor Lang value.
 pub struct FunctorLangTerrain(pub TerrainDescription);
@@ -854,6 +866,17 @@ pub fn value_to_json(value: &Value) -> serde_json::Value {
     value_to_json_at(value, 0)
 }
 
+/// Project a native debug read before converting any unrequested values.
+pub fn state_fields(model: &Value, names: &[String]) -> serde_json::Value {
+    let Value::Record(fields) = model else { return serde_json::Value::Null };
+    serde_json::Value::Object(
+        fields.iter()
+            .filter(|(key, _)| names.contains(key))
+            .map(|(key, value)| (key.clone(), value_to_json_at(value, 1)))
+            .collect(),
+    )
+}
+
 /// `depth` is the JSON-container depth this node is emitted at: lists and
 /// records place children one container deeper (as a host value does its
 /// numbers), tuples and variants two (the sigil object wrapping the args array).
@@ -916,6 +939,18 @@ fn value_to_json_at(value: &Value, depth: usize) -> serde_json::Value {
                 vec![("radians", a.0.radians() as f64)]
             } else if let Some(d) = any.downcast_ref::<FunctorLangDuration>() {
                 vec![("seconds", d.0)]
+            } else if let Some(p) = any.downcast_ref::<FunctorLangParticle>() {
+                let [x, y, z] = p.0.start.position;
+                let [vx, vy, vz] = p.0.velocity;
+                let mut fields = vec![
+                    ("born", p.0.born), ("life", p.0.life as f64), ("spin", p.0.spin as f64),
+                    ("x", x as f64), ("y", y as f64), ("z", z as f64),
+                    ("vx", vx as f64), ("vy", vy as f64), ("vz", vz as f64),
+                ];
+                if let Some(floor) = p.0.floor {
+                    fields.push(("floor", floor as f64));
+                }
+                fields
             } else {
                 vec![]
             };
@@ -1804,6 +1839,30 @@ impl HostData for FunctorLangInstance {
     }
 }
 
+impl HostData for FunctorLangParticle {
+    fn type_name(&self) -> &'static str {
+        "Particle"
+    }
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+    fn is_reload_safe_snapshot(&self) -> bool {
+        true
+    }
+}
+
+impl HostData for FunctorLangParticleMotion {
+    fn type_name(&self) -> &'static str {
+        "Particle.motion"
+    }
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+    fn is_reload_safe_snapshot(&self) -> bool {
+        true
+    }
+}
+
 impl HostData for FunctorLangTerrain {
     fn type_name(&self) -> &'static str {
         "Terrain"
@@ -1931,6 +1990,7 @@ pub(crate) fn registry() -> &'static crate::host_registry::Registry {
         model::register(&mut reg);
         register_scene(&mut reg);
         register_instance(&mut reg);
+        register_particle(&mut reg);
         sprite::register(&mut reg);
         register_camera(&mut reg);
         register_light(&mut reg);
@@ -1975,6 +2035,24 @@ fn register_branded_constructors(reg: &mut crate::host_registry::Registry) {
         "Angle.toDegrees(angle)",
         |a: FunctorLangAngle| Value::Number((a.0.radians() as f64).to_degrees()),
     );
+    reg.fn1("Angle.abs", "Angle.abs(angle)", |a: FunctorLangAngle| {
+        FunctorLangAngle(Angle::from_radians(a.0.radians().abs()))
+    });
+    reg.fn1("Angle.wrap", "Angle.wrap(angle)", |a: FunctorLangAngle| {
+        use std::f32::consts::TAU;
+        let r = a.0.radians().rem_euclid(TAU);
+        // A tiny negative remainder can round up to a full turn.
+        FunctorLangAngle(Angle::from_radians(if r == TAU { 0.0 } else { r }))
+    });
+    reg.fn1("Angle.sin", "Angle.sin(angle)", |a: FunctorLangAngle| {
+        Value::Number((a.0.radians() as f64).sin())
+    });
+    reg.fn1("Angle.cos", "Angle.cos(angle)", |a: FunctorLangAngle| {
+        Value::Number((a.0.radians() as f64).cos())
+    });
+    reg.fn1("Angle.tan", "Angle.tan(angle)", |a: FunctorLangAngle| {
+        Value::Number((a.0.radians() as f64).tan())
+    });
     // Angle arithmetic — what `unit deg (+)` / `(-)` / `(*)` in `angle.funi`
     // resolve to, so `90deg + 45deg` is exactly `Angle.add(90deg, 45deg)`.
     reg.fn2(
@@ -2154,6 +2232,8 @@ crate::host_returnable!(
     FunctorLangTerrainLayer,
     FunctorLangScene,
     FunctorLangInstance,
+    FunctorLangParticle,
+    FunctorLangParticleMotion,
     FunctorLangCamera,
     FunctorLangFrame,
     FunctorLangLight,
@@ -2729,6 +2809,97 @@ fn register_instance(reg: &mut crate::host_registry::Registry) {
     );
 }
 
+/// `Particle.*` (particle.funi): each particle as it is born, and the motion
+/// a list of them shares.
+fn register_particle(reg: &mut crate::host_registry::Registry) {
+    reg.fn5(
+        "Particle.thrown",
+        "Particle.thrown(velocity, spin, born, life, instance)",
+        |velocity: FunctorLangVec3,
+         spin: FunctorLangAngle,
+         born: f64,
+         life: f64,
+         instance: FunctorLangInstance| {
+            let (x, y, z) = velocity.0;
+            let spin: cgmath::Rad<f32> = spin.0.into();
+            if !spin.0.is_finite() {
+                return Err("Particle.thrown spin must be finite".to_string());
+            }
+            Ok(FunctorLangParticle(Particle::from(ParticleBirth {
+                start: instance.0,
+                velocity: [x, y, z],
+                spin: spin.0,
+                born,
+                life: non_negative(life, "Particle.thrown life")? as f32,
+                floor: None,
+            })))
+        },
+    );
+    reg.fn2(
+        "Particle.landsAt",
+        "Particle.landsAt(height, particle)",
+        |height: f64, particle: FunctorLangParticle| {
+            FunctorLangParticle(Particle::from(ParticleBirth {
+                floor: Some(height as f32),
+                ..(*particle.0).clone()
+            }))
+        },
+    );
+    reg.fn0("Particle.motion", "Particle.motion()", || {
+        FunctorLangParticleMotion(ParticleMotion::default())
+    });
+    macro_rules! amounts {
+        ($($name:literal, $field:ident;)+) => {$(
+            reg.fn2(
+                $name,
+                concat!($name, "(amount, motion)"),
+                |amount: f64, motion: FunctorLangParticleMotion| {
+                    let $field = non_negative(amount, $name)? as f32;
+                    Ok(FunctorLangParticleMotion(ParticleMotion { $field, ..motion.0 }))
+                },
+            );
+        )+};
+    }
+    amounts!(
+        "Particle.gravity", gravity;
+        "Particle.drag", drag;
+        "Particle.grow", grow;
+        "Particle.appear", appear;
+        "Particle.bounce", bounce;
+    );
+    reg.fn2(
+        "Particle.shrink",
+        "Particle.shrink(amount, motion)",
+        |amount: f64, motion: FunctorLangParticleMotion| {
+            if !(0.0..=1.0).contains(&amount) {
+                return Err("Particle.shrink must be between 0 and 1".to_string());
+            }
+            Ok(FunctorLangParticleMotion(ParticleMotion { shrink: amount as f32, ..motion.0 }))
+        },
+    );
+    reg.fn2(
+        "Particle.rise",
+        "Particle.rise(speed, motion)",
+        |speed: f64, motion: FunctorLangParticleMotion| {
+            FunctorLangParticleMotion(ParticleMotion {
+                rise: speed as f32,
+                ..motion.0
+            })
+        },
+    );
+    reg.fn3(
+        "Particle.fade",
+        "Particle.fade(color, power, motion)",
+        |color: FunctorLangColor, power: f64, motion: FunctorLangParticleMotion| {
+            let (r, g, b) = color.0;
+            Ok(FunctorLangParticleMotion(ParticleMotion {
+                fade: Some(([r, g, b], non_negative(power, "Particle.fade power")? as f32)),
+                ..motion.0
+            }))
+        },
+    );
+}
+
 fn register_scene(reg: &mut crate::host_registry::Registry) {
     // Primitive geometry: constructors take no arguments — the registry
     // rejects any with the usage error, so a guessed `Scene.cube(size)`
@@ -3109,6 +3280,30 @@ instanced node instead: scene |> Scene.instancedPaint(instances, paints) |> Scen
             }
             let paints = paints_of(&paints.0, instances.0.len())?;
             Ok(FunctorLangScene(Scene3D::instanced_painted(scene.0, instances.0, paints)))
+        },
+    );
+    // `Scene.instanced`, with each copy placed by the clock from how it was born.
+    reg.fn4(
+        "Scene.particles",
+        "Scene.particles(clock, motion, particles, scene)",
+        |clock: f64,
+         motion: FunctorLangParticleMotion,
+         particles: ParticleListArg,
+         scene: FunctorLangScene| {
+            if scene.0.has_opacity() {
+                return Err(
+                    "Scene.particles: the template contains Scene.opacity — wrap the whole \
+node instead: scene |> Scene.particles(clock, motion, particles) |> Scene.opacity(alpha)"
+                        .to_string(),
+                );
+            }
+            if motion.0.drag > 0.0 && particles.0.iter().any(|p| p.floor.is_some()) {
+                return Err("Scene.particles: Particle.landsAt needs a motion without \
+Particle.drag"
+                    .to_string());
+            }
+            let copies = particles_at(clock, &motion.0, &particles.0);
+            Ok(FunctorLangScene(Scene3D::instanced(scene.0, copies)))
         },
     );
     // A memoized pure builder (see `scene_memo`).
@@ -3507,25 +3702,8 @@ fn register_frame(reg: &mut crate::host_registry::Registry) {
         "Frame.createLit(camera, scene, [light, …])",
         |camera: FunctorLangCamera, scene: FunctorLangScene, lights: Vec<FunctorLangLight>| {
             FunctorLangFrame(Frame {
-                camera: camera.0,
-                scene: scene.0,
                 lights: lights.into_iter().map(|l| l.0).collect(),
-                render_targets: vec![],
-                ui_targets: vec![],
-                web_pages: vec![],
-                portals: vec![],
-                portals_from: None,
-                fog: None,
-                skybox: None,
-                clear_color: None,
-                sky_zenith: None,
-                sprite_layers: vec![],
-                pure_2d: false,
-                passthrough: false,
-                stand_in_room: None,
-                surface_grid: None,
-                fused_room: None,
-                room_occlusion: false,
+                ..Frame::new(camera.0, scene.0)
             })
         },
     );
@@ -3636,6 +3814,13 @@ pointer is Option.Some({x, y}), 0..1 from the page's top left, while something p
         |zenith: FunctorLangColor, frame: FunctorLangFrame| {
             let (r, g, b) = zenith.0;
             FunctorLangFrame(Frame::with_sky_gradient(frame.0, [r, g, b]))
+        },
+    );
+    reg.fn3(
+        "Frame.withCloseUp",
+        "Frame.withCloseUp(near, scene, frame)",
+        |near: f64, scene: FunctorLangScene, frame: FunctorLangFrame| {
+            FunctorLangFrame(Frame::with_close_up(frame.0, near as f32, scene.0))
         },
     );
     // Sets the background clear color explicitly, overriding the fog-color
@@ -5294,6 +5479,41 @@ fn register_ui_widgets(reg: &mut crate::host_registry::Registry) {
     reg.fn1("Ui.row", "Ui.row([view, …])", |views: Vec<FunctorLangView>| {
         FunctorLangView(View::Row(views.into_iter().map(|v| v.0).collect()))
     });
+    reg.fn2("Ui.textSize", "Ui.textSize(points, view)", |points: f64, view: FunctorLangView| {
+        FunctorLangView(View::TextSize {
+            points: points.clamp(1.0, 128.0) as f32,
+            child: Box::new(view.0),
+        })
+    });
+    reg.fn2("Ui.minWidth", "Ui.minWidth(points, view)", |points: f64, view: FunctorLangView| {
+        FunctorLangView(View::MinWidth {
+            points: points.clamp(0.0, 16384.0) as f32,
+            child: Box::new(view.0),
+        })
+    });
+    reg.fn3(
+        "Ui.background",
+        "Ui.background(color, opacity, view)",
+        |color: FunctorLangColor, opacity: f64, view: FunctorLangView| {
+            let (r, g, b) = color.0;
+            let [r, g, b] = ui::rgb_u8(r, g, b);
+            let a = (opacity.clamp(0.0, 1.0) * 255.0).round() as u8;
+            FunctorLangView(View::Background { rgba: [r, g, b, a], child: Box::new(view.0) })
+        },
+    );
+    // egui margins store whole points in an i8.
+    reg.fn2("Ui.padding", "Ui.padding(points, view)", |points: f64, view: FunctorLangView| {
+        FunctorLangView(View::Padding {
+            points: points.round().clamp(0.0, 127.0) as i8,
+            child: Box::new(view.0),
+        })
+    });
+    reg.fn2("Ui.gap", "Ui.gap(points, view)", |points: f64, view: FunctorLangView| {
+        FunctorLangView(View::Gap {
+            points: points.clamp(0.0, 127.0) as f32,
+            child: Box::new(view.0),
+        })
+    });
     // View LAST (subject-last), so it pipes:
     // `Ui.column([…]) |> Ui.panel(Ui.topLeft())`.
     reg.fn2(
@@ -5343,13 +5563,19 @@ fn register_ui_widgets(reg: &mut crate::host_registry::Registry) {
     // A single-line text input showing the MODEL's text (controlled,
     // docs/ui-interaction.md U4). The tagger is applied to the new text on
     // each edit — the `Effect.now` tagger shape.
+    fn text_input(placeholder: String, value: String, tagger: Tagger) -> FunctorLangView {
+        let slot = push_ui_handler(UiHandler::Tagger(tagger.0));
+        FunctorLangView(View::TextInput { slot, value, placeholder })
+    }
     reg.fn2(
         "Ui.textInput",
         "Ui.textInput(value, tagger) — tagger: (newText) => msg",
-        |value: String, tagger: Tagger| {
-            let slot = push_ui_handler(UiHandler::Tagger(tagger.0));
-            FunctorLangView(View::TextInput { slot, value })
-        },
+        |value: String, tagger: Tagger| text_input(String::new(), value, tagger),
+    );
+    reg.fn3(
+        "Ui.textInputWithPlaceholder",
+        "Ui.textInputWithPlaceholder(placeholder, value, tagger)",
+        text_input,
     );
     // View LAST, so it pipes: `Ui.button("Buy", Buy) |> Ui.disabled(cant)`.
     // The subtree's widgets pushed their handlers when built (arguments
@@ -5912,6 +6138,8 @@ handle_arg!(
     FunctorLangTerrainLayer => "a Terrain.layer",
     FunctorLangScene => "a Scene",
     FunctorLangInstance => "an Instance",
+    FunctorLangParticle => "a Particle",
+    FunctorLangParticleMotion => "a Particle.motion",
     FunctorLangLight => "a Light",
     FunctorLangCamera => "a Camera3D",
     FunctorLangFrame => "a Frame",
@@ -6058,79 +6286,108 @@ struct InstanceListArg(InstanceList);
 /// Dead lists are pruned on every miss, so live entries are what the game
 /// holds — the cap only bounds lists kept alive elsewhere (e.g. in
 /// time-travel history) and keeps an eviction scan cheap.
-const INSTANCE_LIST_MEMO_CAP: usize = 256;
+const LIST_MEMO_CAP: usize = 256;
 
-struct InstanceListMemoEntry {
+struct ListMemoEntry<T> {
     // Weak, so the memo never keeps a list alive — yet it keeps the `Rc`'s
     // allocation (and so its address) from being reused while the entry
     // lives, which is what makes the pointer key sound. Values are
     // immutable, and `Rc::get_mut`/`make_mut` refuse while a weak exists.
     list: std::rc::Weak<Vec<Value>>,
-    converted: InstanceList,
+    converted: T,
     last_used: u64,
 }
 
-#[derive(Default)]
-struct InstanceListMemo {
-    entries: std::collections::HashMap<usize, InstanceListMemoEntry>,
+/// Lists converted to `T`, by the list's identity.
+struct ListMemo<T> {
+    entries: std::collections::HashMap<usize, ListMemoEntry<T>>,
     clock: u64,
+}
+
+impl<T> Default for ListMemo<T> {
+    fn default() -> Self {
+        ListMemo {
+            entries: Default::default(),
+            clock: 0,
+        }
+    }
+}
+
+impl<T: Clone> ListMemo<T> {
+    fn get_or_convert(
+        &mut self,
+        items: &Rc<Vec<Value>>,
+        convert: impl FnOnce() -> Result<T, RunError>,
+    ) -> Result<T, RunError> {
+        let key = Rc::as_ptr(items) as usize;
+        self.clock += 1;
+        if let Some(entry) = self.entries.get_mut(&key) {
+            entry.last_used = self.clock;
+            return Ok(entry.converted.clone());
+        }
+        let converted = convert()?;
+        // Dead lists can never be looked up again — drop them first, then
+        // the least recently used if still full.
+        self.entries.retain(|_, entry| entry.list.strong_count() > 0);
+        if self.entries.len() >= LIST_MEMO_CAP {
+            if let Some(oldest) = self
+                .entries
+                .iter()
+                .min_by_key(|(_, entry)| entry.last_used)
+                .map(|(key, _)| *key)
+            {
+                self.entries.remove(&oldest);
+            }
+        }
+        self.entries.insert(
+            key,
+            ListMemoEntry {
+                list: Rc::downgrade(items),
+                converted: converted.clone(),
+                last_used: self.clock,
+            },
+        );
+        Ok(converted)
+    }
 }
 
 thread_local! {
     /// Pure memoization (same list → same content), so it cannot affect
     /// determinism, replay, or hot reload — only skip repeated conversions.
-    static INSTANCE_LISTS: std::cell::RefCell<InstanceListMemo> =
-        std::cell::RefCell::new(InstanceListMemo::default());
+    static INSTANCE_LISTS: std::cell::RefCell<ListMemo<InstanceList>> = Default::default();
+    /// `Scene.particles`' lists: the same rules.
+    static PARTICLE_LISTS: std::cell::RefCell<ListMemo<Rc<[Particle]>>> = Default::default();
 }
 
 impl crate::host_registry::FromArg for InstanceListArg {
     fn from_arg(value: &Value, path: &str, span: Span) -> Result<Self, RunError> {
+        let convert =
+            || Vec::<FunctorLangInstance>::from_arg(value, path, span).map(instances_into_list);
+        // Not a list: the generic conversion owns the error text.
         let Value::List(items) = value else {
-            // Not a list: the generic conversion owns the error text.
-            return Vec::<FunctorLangInstance>::from_arg(value, path, span)
-                .map(|instances| InstanceListArg(instances_into_list(instances)));
+            return convert().map(InstanceListArg);
         };
-        let key = Rc::as_ptr(items) as usize;
-        let hit = INSTANCE_LISTS.with(|memo| {
-            let mut memo = memo.borrow_mut();
-            memo.clock += 1;
-            let clock = memo.clock;
-            memo.entries.get_mut(&key).map(|entry| {
-                entry.last_used = clock;
-                entry.converted.clone()
-            })
-        });
-        if let Some(converted) = hit {
-            return Ok(InstanceListArg(converted));
-        }
-        let converted =
-            instances_into_list(Vec::<FunctorLangInstance>::from_arg(value, path, span)?);
-        INSTANCE_LISTS.with(|memo| {
-            let mut memo = memo.borrow_mut();
-            // Dead lists can never be looked up again — drop them first, then
-            // the least recently used if still full.
-            memo.entries.retain(|_, entry| entry.list.strong_count() > 0);
-            if memo.entries.len() >= INSTANCE_LIST_MEMO_CAP {
-                if let Some(oldest) = memo
-                    .entries
-                    .iter()
-                    .min_by_key(|(_, entry)| entry.last_used)
-                    .map(|(key, _)| *key)
-                {
-                    memo.entries.remove(&oldest);
-                }
-            }
-            let last_used = memo.clock;
-            memo.entries.insert(
-                key,
-                InstanceListMemoEntry {
-                    list: Rc::downgrade(items),
-                    converted: converted.clone(),
-                    last_used,
-                },
-            );
-        });
-        Ok(InstanceListArg(converted))
+        INSTANCE_LISTS
+            .with(|memo| memo.borrow_mut().get_or_convert(items, convert))
+            .map(InstanceListArg)
+    }
+}
+
+/// `Scene.particles`' list, converted once per Functor Lang list.
+struct ParticleListArg(Rc<[Particle]>);
+
+impl crate::host_registry::FromArg for ParticleListArg {
+    fn from_arg(value: &Value, path: &str, span: Span) -> Result<Self, RunError> {
+        let convert = || {
+            Vec::<FunctorLangParticle>::from_arg(value, path, span)
+                .map(|particles| particles.into_iter().map(|p| p.0).collect::<Rc<[_]>>())
+        };
+        let Value::List(items) = value else {
+            return convert().map(ParticleListArg);
+        };
+        PARTICLE_LISTS
+            .with(|memo| memo.borrow_mut().get_or_convert(items, convert))
+            .map(ParticleListArg)
     }
 }
 
@@ -8665,6 +8922,37 @@ in this file (they quote `90deg` / `1.5rad` / `0.5s` / `500ms`) and this list to
         );
     }
 
+    #[test]
+    fn distance_rejects_overflow_at_the_vector_constructor() {
+        let src = "let main = () => let v = Vec3.make(1e100, 0.0, 0.0) in Vec3.distance(v, v)";
+        let error = eval_with_prelude(src).err().expect("outside the f32 range");
+        assert!(error.contains("expected a finite number"), "{error}");
+    }
+
+    #[test]
+    fn nonnegative_measurements_check_the_real_host() {
+        for (name, call, expected) in [
+            ("length", "Vec3.length(Vec3.make(3.0, 4.0, 0.0))", 5.0),
+            ("distance", "Vec3.distance(Vec3.make(1.0, 2.0, 3.0), Vec3.make(1.0, 2.0, 3.0))", 0.0),
+        ] {
+            let src = format!("let main = () => {call}");
+            let value = eval_with_prelude(&src).unwrap();
+            assert!(matches!(value, Value::Number(n) if n == expected), "{call}: {value}");
+
+            // Invert only this declaration to prove the host call runs the check.
+            let mut modules = functor_prelude::modules();
+            let (_, interface) = modules.iter_mut().find(|(m, _)| m == "Vec3").unwrap();
+            let line = interface.lines().find(|s| s.starts_with(&format!("let {name} :"))).unwrap();
+            *interface = interface.replace(line, &line.replace("result >= 0.0", "result < 0.0"));
+            let project = functor_lang::project::load_sources_with_prelude(
+                vec![("game.fun".into(), src)], &modules,
+            ).unwrap_or_else(|e| panic!("{}", e.message));
+            let failure = functor_lang::run_with_host(&project.module, Tracing::Off, &mut FunctorHost)
+                .err().unwrap_or_else(|| panic!("{call} missed its inverted check"));
+            assert!(failure.error.message.contains(&format!("contract of `Vec3.{name}` failed")));
+        }
+    }
+
     /// Evaluate a `main` under the prelude WITH the engine's `.funi`
     /// interfaces linked, so unit suffixes and their operators resolve —
     /// `eval` above lowers one bare source, where no `unit` is declared.
@@ -8745,6 +9033,23 @@ in this file (they quote `90deg` / `1.5rad` / `0.5s` / `500ms`) and this list to
         assert_eq!(number("Angle.toRadians(0.1rad)"), 0.1f32 as f64);
         let sin = number("Math.sin(Angle.toRadians(90deg + 45deg))");
         assert!((sin - (3.0 * quarter / 2.0).sin()).abs() < 1e-6);
+    }
+
+    #[test]
+    fn angle_helpers_keep_units_until_trig() {
+        for op in ["sin", "cos", "tan"] {
+            let direct = number(&format!("Angle.{op}(200deg)"));
+            assert_eq!(direct, number(&format!("Math.{op}(Angle.toRadians(200deg))")));
+        }
+        assert_eq!(number("Angle.toRadians(Angle.abs(-2rad))"), 2.0);
+        for (angle, degrees) in [
+            ("-90deg", 270.0), ("450deg", 90.0), ("-360deg", 0.0),
+            ("720deg", 0.0), ("-1e-10rad", 0.0),
+        ] {
+            let actual = number(&format!("Angle.toDegrees(Angle.wrap({angle}))"));
+            assert!((actual - degrees).abs() < 0.0001, "{angle} gave {actual}");
+        }
+        assert!(eval_with_prelude("let main = () => Angle.sin(1s)\n").is_err());
     }
 
     /// Durations are stored as f64 seconds; extraction returns that number.
@@ -9018,6 +9323,7 @@ module is CLOSED, so games referencing these break at load: {missing:?}"
                 "Ui.slider",
                 "Ui.slider(0.0, 1.0, 0.5, (v) => v)".to_string(),
             ),
+            ("Ui.textInputWithPlaceholder", "Ui.textInputWithPlaceholder(\"Name\", \"\", (s) => s)".to_string()),
             ("Ui.textInput", "Ui.textInput(\"t\", (s) => s)".to_string()),
             ("Attr.onClick", "Attr.onClick(1.0)".to_string()),
             ("Attr.onInput", "Attr.onInput((s) => s)".to_string()),
@@ -11743,6 +12049,45 @@ Vec3.make(x, y, z)"
         assert_eq!(instance.rotation[2], 0.0);
     }
 
+    /// Born by the builders, placed by the clock: one flying and one landed are
+    /// instances, one not yet born is not; what makes no sense is refused.
+    #[test]
+    fn particles_are_instances_where_the_clock_puts_them() {
+        let source = |clock: &str, motion: &str| {
+            format!(
+                "let chip = (born) => Instance.at(Vec3.make(0.0, 1.0, 0.0)) |> Instance.scale(0.2) \
+                   |> Particle.thrown(Vec3.make(1.0, 0.0, 0.0), Angle.degrees(90.0), born, 5.0) |> Particle.landsAt(0.0) \
+                 let chips = [chip(0.0), chip(3.9), chip(9.0)] \
+                 let main = () => Scene.cube() |> Scene.lit(Color.rgb(1.0, 1.0, 1.0)) \
+                   |> Scene.particles({clock}, {motion}, chips)"
+            )
+        };
+        let particle = eval("let main = () => Instance.at(Vec3.make(0.0, 2.0, 0.0)) |> Particle.thrown(Vec3.make(1.0, 0.0, 0.0), Angle.degrees(0.0), 3.0, 5.0) |> Particle.landsAt(0.0)");
+        let info = value_to_json(&particle);
+        assert_eq!((info["born"].as_f64(), info["vx"].as_f64()), (Some(3.0), Some(1.0)));
+        assert_eq!(info["floor"], 0.0);
+        let motion = "Particle.motion() |> Particle.gravity(10.0) |> Particle.bounce(0.0)";
+        let value = eval(&source("4.0", motion));
+        let scene = scene_of(&value).expect("a Scene");
+        let SceneObject::Instanced { instances, .. } = &scene.obj else {
+            panic!("expected Instanced, got {:?}", scene.obj);
+        };
+        assert_eq!(instances.len(), 2);
+        assert!((instances[0].position[1] - 0.1).abs() < 0.05, "{instances:?}");
+        assert!((instances[1].position[1] - 0.95).abs() < 1e-4, "{instances:?}");
+        assert!((instances[1].position[0] - 0.1).abs() < 1e-4, "{instances:?}");
+
+        for (motion, expected) in [
+            ("Particle.motion() |> Particle.shrink(2.0)", "between 0 and 1"),
+            ("Particle.motion() |> Particle.drag(1.0)", "without Particle.drag"),
+            ("Particle.motion() |> Particle.gravity(-1.0)", "Particle.gravity must not be negative"),
+        ] {
+            let source = source("4.0", motion);
+            let message = fail_message(&source);
+            assert!(message.contains(expected), "{message}");
+        }
+    }
+
     /// `Instance.raycast` answers the nearest box's index and face, or None.
     #[test]
     fn instance_raycast_picks_the_nearest_box() {
@@ -13007,16 +13352,30 @@ Anim.clip(\"walk\", tts)"
     }
 
     #[test]
-    fn bundled_animator_executes_against_anim_host() {
-        let sources = vec![(
-            std::path::PathBuf::from("game.fun"),
-            "let main =\n\
-             Animator.pose(\n\
-               Animator.play(\"run\", 2.0, Animator.start(\"idle\", 0.0)),\n\
-               1.0,\n\
-               2.5)"
-                .to_string(),
-        )];
+    fn bundled_animator_freezes_an_interrupted_fade_and_bounds_repeated_interruptions() {
+        let src = r#"
+            let idle = Animator.start("idle", 0.0)
+            let run = Animator.play("run", 2.0, idle)
+            let walk = Animator.play("walk", 2.5, run)
+            let jump = Animator.play("jump", 3.0, walk)
+            let before = Animator.pose(run, 1.0, 2.5)
+            let at = Animator.pose(walk, 1.0, 2.5)
+            let later = Animator.pose(walk, 1.0, 2.75)
+            let again = Animator.pose(jump, 1.0, 3.0)
+            let replay = Animator.pose(walk, 1.0, 2.75)
+            let settled = Animator.pose(jump, 1.0, 4.25)
+            let cut = Animator.pose(walk, 0.0, 2.5)
+            let same = Animator.pose(Animator.play("walk", 2.7, walk), 1.0, 2.75)
+            let replaced = Animator.pose(Animator.play("jump", 2.5, walk), 1.0, 2.5)
+            let replacement = Animator.pose(Animator.play("jump", 2.5, walk), 1.0, 2.75)
+            let resumed = Animator.play("run", 5.0, jump)
+            let normal = Animator.pose(resumed, 1.0, 5.5)
+            let restart = Animator.pose(Animator.play("walk", 5.5, resumed), 1.0, 5.5)
+            let third = Animator.pose(Animator.play("fall", 3.5, jump), 1.0, 3.5)
+            let rapid = Animator.play("walk", 2.0001, run)
+            let tiny = Animator.pose(Animator.play("jump", 2.0002, rapid), 1.0, 2.0002)
+        "#;
+        let sources = vec![(std::path::PathBuf::from("game.fun"), src.to_string())];
         let project = functor_lang::project::load_sources_with_bundled_modules(
             sources,
             &functor_prelude::bundled_modules(),
@@ -13029,19 +13388,40 @@ Anim.clip(\"walk\", tts)"
         );
         let session = functor_lang::Session::load(&project.module, &mut FunctorHost)
             .unwrap_or_else(|failure| panic!("session loads: {}", failure.error.message));
-        let value = session.global("main").expect("entry value");
-        let AnimExpr::Blend(entries) = anim_of(&value, "test", Span::new(0, 0)).expect("Anim") else {
-            panic!("mid-transition Animator pose should be a blend");
+        let pose = |name| {
+            let value = session.global(name).expect("pose binding");
+            anim_of(&value, "test", Span::new(0, 0)).expect("Anim").clone()
         };
-        assert_eq!(entries.len(), 2);
-        assert!(
-            matches!(&entries[0], (AnimExpr::Clip { name, playhead }, weight)
-                if name == "idle" && (*playhead - 2.5).abs() < 1e-6 && (*weight - 0.5).abs() < 1e-6)
-        );
-        assert!(
-            matches!(&entries[1], (AnimExpr::Clip { name, playhead }, weight)
-                if name == "run" && (*playhead - 0.5).abs() < 1e-6 && (*weight - 0.5).abs() < 1e-6)
-        );
+        let clip = |name: &str, playhead| AnimExpr::Clip { name: name.into(), playhead };
+        let before = AnimExpr::Blend(vec![(clip("idle", 2.5), 0.5), (clip("run", 0.5), 0.5)]);
+        assert_eq!(pose("before"), before);
+        assert_eq!(pose("at"), before);
+        assert_eq!(pose("replaced"), before);
+        assert_eq!(pose("replacement"), AnimExpr::Blend(vec![
+            (before.clone(), 0.84375), (clip("jump", 0.25), 0.15625),
+        ]));
+        // Outer weight advances, but neither outgoing playhead does.
+        assert_eq!(pose("later"), AnimExpr::Blend(vec![
+            (before, 0.84375), (clip("walk", 0.25), 0.15625),
+        ]));
+        assert_eq!(pose("replay"), pose("later"));
+        assert_eq!(pose("same"), pose("later"));
+        // Dropping idle and normalizing leaves a 1:2 ratio.
+        assert_eq!(pose("again"), AnimExpr::Blend(vec![
+            (clip("run", 0.5), 1.0 / 3.0), (clip("walk", 0.5), 2.0 / 3.0),
+        ]));
+        assert_eq!(pose("third"), AnimExpr::Blend(vec![
+            (clip("walk", 0.5), 1.0 / 3.0), (clip("jump", 0.5), 2.0 / 3.0),
+        ]));
+        let AnimExpr::Blend(pair) = pose("tiny") else { panic!("expected a frozen pair") };
+        assert_eq!(pair.len(), 2);
+        assert!(pair.iter().all(|(_, w)| (*w - 0.5).abs() < 1e-6));
+        assert_eq!(pose("restart"), pose("normal"));
+        assert_eq!(pose("settled"), clip("jump", 1.25));
+        assert_eq!(pose("cut"), clip("walk", 0.0));
+        assert_eq!(pose("normal"), AnimExpr::Blend(vec![
+            (clip("jump", 2.5), 0.5), (clip("run", 0.5), 0.5),
+        ]));
     }
 
     // The full pose algebra composes through pipes and lands on the Model
@@ -15752,6 +16132,20 @@ size: Vec3.make(1.0, 1.0, 1.0), force: Vec3.make(0.0, 0.0, 0.0), turbulence: 0.0
         assert!(!closures.is_reload_safe_snapshot());
     }
 
+    #[test]
+    fn state_fields_never_visits_an_unselected_value() {
+        struct Unread;
+        impl HostData for Unread {
+            fn type_name(&self) -> &'static str { panic!("formatted an unselected field") }
+            fn as_any(&self) -> &dyn std::any::Any { panic!("converted an unselected field") }
+        }
+        let model = Value::Record(Rc::new(vec![
+            ("cells".into(), Value::HostData(Rc::new(Unread))),
+            ("score".into(), Value::Number(7.0)),
+        ]));
+        assert_eq!(state_fields(&model, &["score".into()]), serde_json::json!({"score": 7.0}));
+    }
+
     /// The lossy model-JSON walker (`GET /state` `model`, v4): plain data
     /// maps structurally; callables, host values, and non-finite numbers
     /// become sigil placeholders instead of failing.
@@ -16726,6 +17120,56 @@ the game dir"
         assert!(matches!(&handlers[0], UiHandler::Disabled));
         assert!(matches!(&handlers[1], UiHandler::Msg(m) if m.to_string() == "Sell"));
         assert!(matches!(&handlers[2], UiHandler::Disabled));
+    }
+
+    #[test]
+    fn ui_spacing_keeps_disabled_handlers_and_round_trips() {
+        let _ = take_ui_handlers();
+        let value = eval(
+            "type Msg = | Buy\n\
+             let main = () => Ui.row([Ui.button(\"Buy\", Buy)])\n\
+               |> Ui.gap(-1.0) |> Ui.padding(200.0) |> Ui.disabled(true)",
+        );
+        let view = view_value(&value).unwrap();
+        let json = serde_json::to_string(view).unwrap();
+        assert_eq!(json, r#"{"Disabled":{"Padding":{"points":127,"child":{"Gap":{"points":0.0,"child":{"Row":[{"Button":{"slot":0,"label":"Buy"}}]}}}}}}"#);
+        assert_eq!(&serde_json::from_str::<View>(&json).unwrap(), view);
+        assert!(view.has_widgets());
+        assert!(matches!(&take_ui_handlers()[..], [UiHandler::Disabled]));
+    }
+
+    #[test]
+    fn ui_text_size_bounds_the_label_and_preserves_its_color() {
+        for (size, expected) in [(-1.0, 1.0), (22.5, 22.5), (500.0, 128.0)] {
+            let value = eval(&format!(
+                "let main = () => Ui.textColor(Color.rgb(1.0, 0.0, 0.0), \"HP\") |> Ui.textSize({size:.1})"
+            ));
+            let view = view_value(&value).unwrap();
+            let View::TextSize { points, child } = view else { panic!("{view:?}") };
+            assert_eq!(*points, expected);
+            assert!(matches!(child.as_ref(), View::Text { color: [255, 0, 0], .. }));
+            let back: View = serde_json::from_str(&serde_json::to_string(view).unwrap()).unwrap();
+            assert_eq!(&back, view);
+        }
+    }
+
+    #[test]
+    fn ui_background_wraps_minimum_width_and_keeps_the_hint_out_of_the_value() {
+        let _ = take_ui_handlers();
+        let value = eval(
+            r#"let main = () => Ui.textInputWithPlaceholder("Name", "", (s) => s)
+                |> Ui.minWidth(180.0) |> Ui.background(Color.rgb(1.0, 0.0, 0.0), 0.5)"#,
+        );
+        let view = view_value(&value).unwrap();
+        let View::Background { rgba, child } = view else { panic!("{view:?}") };
+        assert_eq!(*rgba, [255, 0, 0, 128]);
+        let View::MinWidth { points, child } = child.as_ref() else { panic!("{child:?}") };
+        assert_eq!(*points, 180.0);
+        assert!(matches!(child.as_ref(), View::TextInput { slot: 0, value, placeholder }
+            if value.is_empty() && placeholder == "Name"));
+        assert!(matches!(take_ui_handlers().as_slice(), [UiHandler::Tagger(_)]));
+        let back: View = serde_json::from_str(&serde_json::to_string(view).unwrap()).unwrap();
+        assert_eq!(&back, view);
     }
 
     // Ui.progress clamps to [0, 1] at construction; a non-finite fraction

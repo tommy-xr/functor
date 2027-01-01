@@ -1590,7 +1590,7 @@ fn service_debug_request(
         }
         // Producer reads reply from the sim side, after every call queued
         // before them, so the shell never waits on them.
-        debug_server::DebugRequest::State(with_model, resp) => {
+        debug_server::DebugRequest::State(selection, resp) => {
             let frame = *frame_count;
             let paused = clock.is_paused();
             let paused_by = clock.paused_by();
@@ -1611,7 +1611,7 @@ fn service_debug_request(
             let annotate = failure_recorder.annotate();
             sim.post(move |g| {
                 // Before `errors`, which a failing hook adds to.
-                let pointing_at = if with_model { g.pointing_at() } else { None };
+                let (model, model_debug, pointing_at) = selection.read(g);
                 let _ = resp.send(debug_server::RuntimeState {
                     // Recorded steps (what `/rewind` takes) where the game
                     // records history; else the shell's tick count.
@@ -1627,16 +1627,8 @@ fn service_debug_request(
                     clock: functor_runtime_common::protocol::clock_state(g, paused, paused_by),
                     viewport: debug_server::RuntimeViewport::new(width, height),
                     views: vec![debug_server::RuntimeView::new("main", width, height)],
-                    model: if with_model {
-                        g.state_json()
-                    } else {
-                        serde_json::Value::Null
-                    },
-                    model_debug: if with_model {
-                        g.state_debug()
-                    } else {
-                        String::new()
-                    },
+                    model,
+                    model_debug,
                     input: state_input,
                     sim_thread: Some(sim_thread),
                     pointer: Some(if mouse_capture && g.uses_captured_mouse_input() {
@@ -4398,6 +4390,7 @@ Escape again to quit"
                             camera,
                             *eye_viewport,
                             &debug_lines,
+                            drawn_frame.close_up_at(camera.eye).filter(|_| diagnostics.render_mode != functor_runtime_common::DebugRenderMode::Transparent),
                         );
                     }
                 }
@@ -4443,9 +4436,14 @@ Escape again to quit"
                     diagnostics.render_mode,
                 );
             }
+            let close_up = drawn_frame.close_up_at(view_camera.eye).filter(|_| {
+                diagnostics.render_mode != functor_runtime_common::DebugRenderMode::Transparent
+            });
             for (at, resp) in picks.drain(..) {
                 let frame = snapshot.state_frame();
-                let hit = functor_runtime_common::pick::read(&gl, &view_camera, viewport, [at.x, at.y]);
+                let hit = functor_runtime_common::pick::read_with_close_up(
+                    &gl, &view_camera, viewport, [at.x, at.y], close_up,
+                );
                 let _ = resp.send(hit.map(|hit| {
                     let source = at.source.then(|| {
                         // The same pixel and camera as the depth read.
@@ -4473,6 +4471,7 @@ Escape again to quit"
                         asset_cache.clone(),
                         &scene_context,
                         over,
+                        close_up,
                         &view_camera,
                         None,
                         frame_time.clone(),
@@ -4489,6 +4488,7 @@ Escape again to quit"
                     &view_camera,
                     viewport,
                     &debug_lines,
+                    close_up,
                 );
             }
             let render_ns = render_started.elapsed().as_nanos() as u64;
@@ -5996,6 +5996,7 @@ mod tests {
     /// previously untestable without a headset.
     fn injected_sample() -> XrInputSnapshot {
         XrInputSnapshot {
+            body: None,
             head: Some(TrackingPose::new([0.0, 0.05, 0.0], [0.0, 0.0, 0.0, 1.0])),
             left: XrControllerSnapshot {
                 active: true,

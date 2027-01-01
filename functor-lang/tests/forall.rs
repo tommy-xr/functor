@@ -403,3 +403,105 @@ fn a_bad_case_count_is_refused() {
     assert!(errors.iter().any(|m| m.contains("takes no case count")), "{errors:?}");
     assert!(check_errors("expect forall 5 (s in [1.0], x in Gen.float(0.0, 1.0)) => x * s >= 0.0\n").is_empty());
 }
+
+#[test]
+fn primitive_types_derive_seeded_generators() {
+    assert_eq!(case("expect forall 1 (n: float) => n != -1.0"), "n = -1");
+    assert_eq!(case("expect forall (b: bool) => not(b)"), "b = true");
+    assert_eq!(case("expect forall (s: string) => Text.length(s) > 0.0"), "s = \"\"");
+    let property = "expect forall 30 (s: string, n in [1.0]) => Text.length(s) <= n || Text.length(s) == 12.0";
+    let sample = case(property);
+    assert_eq!(sample, case(property));
+    assert!(sample.contains("n = 1"), "{sample}");
+    assert!(!check_errors("expect forall (b: bool) => b + 1.0 == 2.0").is_empty());
+}
+
+#[test]
+fn unsupported_generators_point_to_an_explicit_source() {
+    for ty in ["unknown", "bool<float>", "int"] {
+        let src = format!("expect forall (n: {ty}) => true");
+        let err = load_sources_with_prelude(vec![(PathBuf::from("game.fun"), src)], &[]).err().unwrap();
+        assert!(err.message.contains("x in source"), "{}", err.message);
+    }
+}
+
+#[test]
+fn debug_view_keeps_only_the_final_failure() {
+    let project = project(
+        "expect forall (n in Gen.int(0.0, 1000.0)) => Debug.view(n) < 123.0\n\
+         expect forall (n in [1.0, 2.0]) => Debug.view(n) > 0.0\n\
+         expect forall (n in [1.0, 2.0]) => if n == 1.0 then Debug.view(true) else false\n\
+         expect Debug.view(4.0) == 5.0\n\
+         expect false\n",
+    );
+    assert!(project.check().is_empty());
+    let out = functor_lang::eval::run_expects_with_views(&project.module, &mut NoHost)
+        .unwrap_or_else(|failure| panic!("{}", failure.error.message));
+    assert_eq!(out[0].0.counterexample.as_deref(), Some("n = 123"));
+    assert_eq!(out[0].1.as_ref().unwrap().to_string(), "123");
+    assert!(out[1].1.is_none());
+    assert!(out[2].1.is_none());
+    assert_eq!(out[3].1.as_ref().unwrap().to_string(), "4");
+    assert!(out[4].1.is_none());
+}
+
+#[test]
+fn sweeps_use_tested_inputs_and_end_on_the_accepted_view() {
+    let project = project(
+        "expect forall (n in Gen.int(0.0, 1000.0)) => Debug.view(n) < 123.0\n\
+         expect forall (n in [3.0, 1.0, 3.0, 2.0]) => Debug.view(n) != 2.0\n\
+         expect forall (n in [1.0, 2.0]) => Debug.view(n) > 0.0\n\
+         expect forall (n in [1.0, 2.0], b in [true]) => Debug.view(n) < 2.0\n\
+         expect false\n\
+         expect forall (n in [1.0, 3.0, 2.0]) => if n == 1.0 then Debug.view(true) else Debug.view(n) != 2.0\n",
+    );
+    let out = functor_lang::eval::run_expects_with_sweeps(&project.module, &mut NoHost, |v| matches!(v, functor_lang::Value::Number(_)))
+        .unwrap_or_else(|failure| panic!("{}", failure.error.message));
+    let values = |i: usize| out[i].1.iter().map(|v| v.to_string().parse::<i32>().unwrap()).collect::<Vec<_>>();
+    let sweep = values(0);
+    assert!((2..=17).contains(&sweep.len()));
+    assert!(sweep.windows(2).all(|pair| pair[0] < pair[1]));
+    assert_eq!(sweep.last(), Some(&123));
+    assert_eq!(values(1), [1, 2]);
+    assert!(values(2).is_empty());
+    assert_eq!(values(3), [2]);
+    assert!(values(4).is_empty());
+    assert_eq!(values(5), [3, 2]);
+}
+
+#[test]
+fn observed_steps_are_per_body_and_reset_for_each_property() {
+    let source = "let inc = (n) => n + 1.0\n\
+        expect forall (n in [0.0, 1.0, 2.0]) => (if n == 1.0 then inc(inc(n)) else inc(n)) > n\n\
+        expect forall (n in [1.0]) => true\n\
+        expect true\n";
+    let out = reports(source);
+    // The middle case pays for structural equality and two calls.
+    assert_eq!(out[0].max_case_steps, Some(3));
+    assert_eq!(out[1].max_case_steps, Some(0));
+    assert_eq!(out[2].max_case_steps, None);
+}
+
+#[test]
+fn observed_steps_keep_failures_and_exclude_incomplete_cases() {
+    let src = "let neg = (n) => 0.0 - n\nexpect forall (n in [1.0]) => neg(n) > n\n";
+    assert_eq!(reports(src)[0].max_case_steps, Some(1));
+    assert_eq!(budgeted(src, 200).max_case_steps, Some(1));
+    let heavy = "expect forall (n in [10000.0]) => List.length(List.range(n)) > 0.0\n";
+    let stopped = budgeted(heavy, 200);
+    assert!(matches!(stopped.outcome, ExpectOutcome::Error(_)));
+    assert_eq!(stopped.max_case_steps, None);
+    assert_eq!(reports("let xs: List<float> = []\nexpect forall (x in xs) => true\n")[0].max_case_steps, None);
+}
+
+#[test]
+fn derived_lists_and_options_compose_and_shrink() {
+    assert_eq!(case("expect forall (xs: List<float>) => not(List.isEmpty(xs))"), "xs = []");
+    let opt = "expect forall (x: Option.t<bool>) => Option.isNone(x)";
+    assert_eq!(case(opt), case("expect forall (x in [Option.Some(false)]) => false"));
+    let shrink = "expect forall (x: Option.t<float>) => Option.defaultValue(0.0, x) < 10.0";
+    assert_eq!(case(shrink), "x = Option.Some(10)");
+    let nested = "expect forall (xs: List<Option.t<bool>>) => not(List.any(Option.isSome, xs))";
+    assert_eq!(case(nested), case("expect forall (xs in [[Option.Some(false)]]) => false"));
+    assert!(matches!(reports("expect forall (xs: List<string>) => List.length(xs) <= 8.0")[0].outcome, ExpectOutcome::Pass));
+}

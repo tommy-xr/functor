@@ -1,64 +1,63 @@
-// Animator — the engine-bundled derived crossfade over Anim clips, in pure
-// Functor Lang.
-//
-// The engine's Anim.* algebra is stateless: a pose is a function of explicit
-// playheads and weights. This module derives smooth clip transitions from
-// plain data stored in the game model — the elm-animator pattern reduced to
-// depth 1:
-//
-//   { current, since, prevClip, prevSince, fadeStart }
-//
-// `play` records a state change (what changed, when); `pose` derives the
-// blend at draw time. Playheads are CLIP-LOCAL (`tts - since`), so a clip
-// always enters at its first frame. Because the state is plain model data
-// and the weights derive from `tts`, scrubbing time-travel through a
-// transition replays the fade exactly, and hot-reload carries it over.
-//
-// Interruption policy: `play` during an in-flight fade TRUNCATES — the old
-// `current` becomes `prev` as-is and the fade restarts, so the outgoing pose
-// can pop under rapid re-targeting (mash two keys to see it). The bounded
-// alternative (snapshotting the mid-fade pose as data) can layer on later
-// without changing this surface.
-
-// The state for one animated character, stamped at `tts`.
+// Crossfades are plain model data. Keep the two outgoing clips and their
+// start times so pose can reconstruct an interruption using the caller's fade.
 let start = (clip: string, tts: float) =>
   {
     current: clip,
     since: tts,
     prevClip: clip,
     prevSince: tts,
-    // Far in the past: the first pose is fully `current`, no fade-in.
-    fadeStart: -1000.0,
+    olderClip: clip,
+    olderSince: tts,
+    fadeStart: tts,
+    fades: 0.0,
   }
 
-// Record a state change. Re-playing the current clip is a no-op (it keeps
-// looping rather than restarting — call `start` to hard-reset).
+// Replaying the current clip keeps its playhead. Multiple requests at the
+// same instant replace the target before it has gained any weight.
 let play = (clip: string, tts: float, st) =>
-  match clip == st.current with
-  | true => st
-  | false =>
-    {
-      current: clip,
-      since: tts,
-      prevClip: st.current,
-      prevSince: st.since,
-      fadeStart: tts,
-    }
+  if clip == st.current then st
+  else if st.fades > 0.0 && tts == st.since then { st with current: clip }
+  else {
+    current: clip,
+    since: tts,
+    prevClip: st.current,
+    prevSince: st.since,
+    olderClip: st.prevClip,
+    olderSince: st.prevSince,
+    fadeStart: tts,
+    // At three transitions even the older clip may have been fading in.
+    fades: Math.min(3.0, st.fades + 1.0),
+  }
 
-// The derived pose: a smoothstep crossfade from `prev` to `current` over
-// `fade` seconds, collapsing to the bare current clip once settled. A
-// non-positive fade is a hard cut (guards the divide).
-let pose = (st, fade: float, tts: float): Anim.t =>
-  let w =
-    (match fade > 0.0 with
-     | true =>
-       let c = Math.clamp01((tts - st.fadeStart) / fade) in
-       c * c * (3.0 - 2.0 * c)
-     | false => 1.0) in
-  match w < 1.0 with
-  | true =>
-    Anim.blend([
-      (Anim.clip(st.prevClip, tts - st.prevSince), 1.0 - w),
-      (Anim.clip(st.current, tts - st.since), w),
+// Normally the outgoing clip keeps playing. On interruption both samples
+// freeze at the playheads they had when the next transition began.
+let outgoing = (st, fade: float, tts: float): Anim.t =>
+  let age = st.fadeStart - st.prevSince in
+  if st.fades < 2.0 || age >= fade then Anim.clip(st.prevClip, tts - st.prevSince)
+  else
+    let w = Math.smoothstep(0.0, fade, age) in
+    let olderAge = st.prevSince - st.olderSince in
+    let frozen = st.fades >= 3.0 && olderAge < fade in
+    // Reconstruct only the newest pair on repeated interruptions.
+    let olderTime = if frozen then olderAge else st.fadeStart - st.olderSince in
+    let share = if frozen then Math.smoothstep(0.0, fade, olderAge) else 1.0 in
+    // Very short intervals can leave both weights below the renderer's
+    // rotation threshold. Normalize before converting to float32.
+    let olderWeight = (1.0 - w) * share in
+    let total = olderWeight + w in
+    if total <= 0.0 then Anim.clip(st.olderClip, olderTime)
+    else Anim.blend([
+      (Anim.clip(st.olderClip, olderTime), olderWeight / total),
+      (Anim.clip(st.prevClip, age), w / total),
     ])
-  | false => Anim.clip(st.current, tts - st.since)
+
+let pose = (st, fade: float, tts: float): Anim.t =>
+  let current = Anim.clip(st.current, tts - st.since) in
+  let elapsed = tts - st.fadeStart in
+  if st.fades == 0.0 || fade <= 0.0 || elapsed >= fade then current
+  else
+    let from = outgoing(st, fade, tts) in
+    if elapsed <= 0.0 then from
+    else
+      let w = Math.smoothstep(0.0, fade, elapsed) in
+      Anim.blend([(from, 1.0 - w), (current, w)])

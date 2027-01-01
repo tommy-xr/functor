@@ -65,6 +65,9 @@ pub struct XrConfig {
     /// run; elsewhere the frame's stand-in room stands in for it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub scene: bool,
+    /// `Xr.bodyTracking(true)`: sample body joints when available.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub body_tracking: bool,
     /// `Xr.floorLocked(true)`: anchor tracked poses to the floor under the
     /// head, level and yaw-only, instead of the full first head pose.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -327,6 +330,7 @@ mod tests {
                 refresh_rate: Some(90.0),
                 passthrough: false,
                 scene: false,
+                body_tracking: false,
                 floor_locked: false,
                 msaa: None,
             },
@@ -355,6 +359,7 @@ mod tests {
                 refresh_rate: None,
                 passthrough: true,
                 scene: true,
+                body_tracking: true,
                 floor_locked: true,
                 msaa: Some(4),
             },
@@ -363,7 +368,7 @@ mod tests {
         assert_eq!(
             serde_json::to_value(config).unwrap(),
             serde_json::json!({
-                "xr": { "passthrough": true, "scene": true, "floor_locked": true, "msaa": 4 }
+                "xr": { "passthrough": true, "scene": true, "body_tracking": true, "floor_locked": true, "msaa": 4 }
             })
         );
         let depth = XrState {
@@ -440,6 +445,7 @@ mod tests {
                     refresh_rate: None,
                     passthrough: on,
                     scene: false,
+                    body_tracking: false,
                     floor_locked: false,
                     msaa: None,
                 },

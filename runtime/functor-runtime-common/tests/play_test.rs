@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use functor_runtime_common::functor_lang_producer::EntryRole;
 use functor_runtime_common::play_test::{
-    picture, play, search, shrink, Act, Answer, Failure, Fault, Found, Game, Input, Kind, Replay, STEPS,
+    picture, play, search, shrink, Act, Answer, ConnectionTiming, Failure, Fault, Found, Game, HostFaults, Input, Kind, LatePreload, Replay, STEPS,
 };
 use functor_runtime_common::storage::{set_project_reader, ProjectReadError, ProjectReader};
 use functor_runtime_common::{Key, MouseButton};
@@ -35,7 +35,7 @@ fn find(source: &str, games: u64) -> (Game, Option<Found>) {
         faults,
     }) = &found
     {
-        let again = play(&game, *seed, acts, faults, failure.step)
+        let again = play(&game, *seed, acts, faults, failure.host, failure.step)
             .expect("replays")
             .expect("fails again");
         assert_eq!(
@@ -268,7 +268,7 @@ let draw = (m, tts) => match (if tts > 0.16 then [m] else []) with
     let game = Game::load(sources, EntryRole::Prefix(String::new())).expect("loads");
     let press = Act { at: 10, hold: 1, input: Input::Key(Key::A) };
     for (acts, raised) in [(vec![press], "input"), (vec![], "draw")] {
-        let failure = play(&game, 1, &acts, &[], 10).expect("plays").expect("fails");
+        let failure = play(&game, 1, &acts, &[], HostFaults::default(), 10).expect("plays").expect("fails");
         assert_eq!(failure.step, 10);
         assert!(matches!(&failure.kind, Kind::Error { entry, .. } if entry == raised), "{failure:?}");
     }
@@ -300,13 +300,13 @@ let draw = (m, tts) => Frame.create(
     let found = found.expect("found");
     let step = found.failure.step;
     let _playing = PLAYING.lock().unwrap_or_else(|e| e.into_inner());
-    let drawn = picture(&game, found.game, &found.acts, &found.faults).expect("plays").expect("fails");
+    let drawn = picture(&game, found.game, &found.acts, &found.faults, found.failure.host).expect("plays").expect("fails");
     assert_eq!(drawn.heading, format!("INVARIANT FAILED AT STEP {step}"));
     assert!(drawn.details.changed[0].starts_with("x: "), "{:?}", drawn.details);
     let eyes: Vec<f32> = drawn.frames.iter().map(|(frame, _)| frame.camera.eye[0]).collect();
     assert!(eyes.len() > 1 && eyes.is_sorted(), "oldest first: {eyes:?}");
     assert!(*eyes.last().unwrap() >= 100.0, "ends on the failure: {eyes:?}");
-    assert!(picture(&game, found.game, &[], &[]).expect("plays").is_none(), "nothing fails");
+    assert!(picture(&game, found.game, &[], &[], HostFaults::default()).expect("plays").is_none(), "nothing fails");
 }
 
 #[test]
@@ -332,7 +332,7 @@ let draw = (m, tts) => match (if tts < 0.01 || Math.abs(tts - 0.1667) < 0.005 th
         let (loaded, found) = find(&game, 1);
         let found = found.expect(&game);
         let _playing = PLAYING.lock().unwrap_or_else(|e| e.into_inner());
-        let drawn = picture(&loaded, found.game, &found.acts, &found.faults).expect("plays").expect("fails");
+        let drawn = picture(&loaded, found.game, &found.acts, &found.faults, found.failure.host).expect("plays").expect("fails");
         assert_eq!((drawn.heading.as_str(), drawn.frames.len()), (heading, frames), "{game}");
     }
     // `draw` fails too, whether or not it is what failed first.
@@ -341,7 +341,7 @@ let draw = (m, tts) => match (if tts < 0.01 || Math.abs(tts - 0.1667) < 0.005 th
         let (loaded, found) = find(&game, 1);
         let found = found.expect("found");
         let _playing = PLAYING.lock().unwrap_or_else(|e| e.into_inner());
-        assert!(picture(&loaded, found.game, &found.acts, &found.faults).is_err_and(|e| e.contains("never drew")));
+        assert!(picture(&loaded, found.game, &found.acts, &found.faults, found.failure.host).is_err_and(|e| e.contains("never drew")));
     }
 }
 
@@ -357,7 +357,7 @@ let draw = (m, tts) => Frame.create2D(Camera2D.create(20.0, 12.0), Sprite.circle
     let _playing = PLAYING.lock().unwrap_or_else(|e| e.into_inner());
     let tap = |key| Act { at: 1, hold: 1, input: Input::Key(key) };
     let shown = |acts: &[Act]| {
-        let drawn = picture(&game, 1, acts, &[]).expect("plays").expect("fails");
+        let drawn = picture(&game, 1, acts, &[], HostFaults::default()).expect("plays").expect("fails");
         assert_eq!((drawn.heading.as_str(), drawn.frames.len()), ("ERROR AT STEP 1 (STEP 0 SHOWN)", 1));
         serde_json::to_string(&drawn.frames[0].0).unwrap()
     };
@@ -413,7 +413,7 @@ let invariant = (m) => m > 4.0"
 /// How `source` fails under `faults`, with no input, within 100 steps.
 fn play_faults(game: &Game, faults: &[Fault]) -> Option<Failure> {
     let _playing = PLAYING.lock().unwrap_or_else(|e| e.into_inner());
-    play(game, 1, &[], faults, 100).expect("plays")
+    play(game, 1, &[], faults, HostFaults::default(), 100).expect("plays")
 }
 
 /// Sends requests 1, 2 and 3 in one batch at step 1, and fails once all have
@@ -524,7 +524,7 @@ let invariant = (before, after) => after.best >= before.best"#;
         Fault { request: 2, late: 0, answer: Answer::Status(429) },
         Fault { request: 3, late: 33, answer: Answer::Empty },
     ];
-    let failure = play(&loaded, 1, &acts, &faults, STEPS).expect("plays").expect("fails");
+    let failure = play(&loaded, 1, &acts, &faults, HostFaults::default(), STEPS).expect("plays").expect("fails");
     assert_eq!((failure.step, failure.requests.len()), (74, 3));
     let shrunk = shrink(&loaded, Found { game: 1, failure, acts, faults });
     assert_eq!((shrunk.failure.step, shrunk.acts, shrunk.faults), (2, found.acts, found.faults));
@@ -588,7 +588,7 @@ fn a_replay_file_plays_its_faults() {
     assert!(text.contains("\"version\": 2"), "{text}");
     let kept = Replay::parse(&text).expect("parses");
     let _playing = PLAYING.lock().unwrap_or_else(|e| e.into_inner());
-    let failed = |faults: &[Fault]| play(&game, kept.game, &kept.acts, faults, STEPS).expect("plays").map(|f| f.step);
+    let failed = |faults: &[Fault]| play(&game, kept.game, &kept.acts, faults, kept.host, STEPS).expect("plays").map(|f| f.step);
     assert_eq!(failed(&kept.faults), Some(found.failure.step));
     assert_eq!(failed(&[]), None, "the fault is what does it");
 }
@@ -609,4 +609,217 @@ let invariant = (m) => m < 40.0";
     let asks = first(&asks);
     assert_eq!((asks.failure.step, asks.acts), (quiet.failure.step, quiet.acts));
     assert_eq!(asks.failure.requests.len(), 39);
+}
+
+#[test]
+fn a_missing_load_survives_shrinking_and_replay() {
+    let source = r#"
+type Msg = | Loaded(slot: Option.t<float>)
+let init = { started: false, seen: [] }
+let tick = (m, dt, tts) => m
+let input = (m, key, down) =>
+  if down && key == Key.Space && not m.started then
+    ({ m with started: true }, Effect.batch([
+      Persistence.save("slot", 7.0),
+      Persistence.load("slot", Loaded),
+      Persistence.load("slot", Loaded)]))
+  else m
+let update = (m, msg) =>
+  match msg with
+  | Loaded(slot) => { m with seen: List.cons(Option.defaultValue(0.0, slot), m.seen) }
+let invariant = (m) => m.seen != [7.0, 0.0]
+"#;
+    let (game, found) = find(source, 8);
+    let found = found.expect("only the first load missed");
+    assert_eq!(found.failure.host.missing_load, Some(1));
+    let text = Replay::new(game.fingerprint, &found).to_json();
+    assert!(text.contains("\"version\": 3"), "{text}");
+    assert!(Replay::parse(&text.replace("\"version\": 3", "\"version\": 1")).is_err());
+    assert!(Replay::parse(&text.replace("\"missing_load\": 1", "\"missing_load\": 0")).is_err());
+    let kept = Replay::parse(&text).expect("parses");
+    let _playing = PLAYING.lock().unwrap_or_else(|e| e.into_inner());
+    let fails = |load| play(&game, kept.game, &kept.acts, &kept.faults, HostFaults { missing_load: load, ..kept.host }, 20).unwrap().is_some();
+    assert!(fails(kept.host.missing_load));
+    assert!(!fails(None));
+    assert!(!fails(Some(2)));
+    assert_eq!(found.acts.len(), 1);
+}
+
+#[test]
+fn the_second_load_counts_across_slots() {
+    let source = r#"
+type Msg = | Loaded(slot: Option.t<float>)
+let init = { started: false, seen: [] }
+let tick = (m, dt, tts) =>
+  if m.started || dt == 0.0 then m else
+    ({ m with started: true }, Effect.batch([
+      Persistence.save("a", 1.0), Persistence.save("b", 2.0),
+      Persistence.load("a", Loaded), Persistence.load("b", Loaded),
+      Persistence.load("a", Loaded), Persistence.load("b", Loaded)]))
+let update = (m, msg) =>
+  match msg with
+  | Loaded(slot) => { m with seen: List.cons(Option.defaultValue(0.0, slot), m.seen) }
+let invariant = (m) => m.seen != [2.0, 1.0, 0.0, 1.0]
+"#;
+    let (_, found) = find(source, 4);
+    let found = found.expect("only load two missed");
+    assert_eq!((found.game, found.failure.host.missing_load), (4, Some(2)));
+}
+
+fn assert_fault_needed(game: &Game, kept: &Replay, other: HostFaults) {
+    let _playing = PLAYING.lock().unwrap_or_else(|e| e.into_inner());
+    let fails = |host| play(game, kept.game, &kept.acts, &kept.faults, host, 40).unwrap().is_some();
+    assert!(fails(kept.host));
+    assert!(!fails(HostFaults::default()));
+    assert!(!fails(other));
+}
+
+#[test]
+fn a_late_preload_can_finish_after_the_next_one() {
+    let source = r#"
+type Msg = | First | Second
+let init = { started: false, seen: [] }
+let tick = (m, dt, tts) =>
+  if m.started || dt == 0.0 then m else
+    ({ m with started: true }, Effect.batch([
+      Effect.preload(Asset.model("background.glb")),
+      Effect.preloadThen(Asset.model("a.glb"), First),
+      Effect.preloadThen(Asset.model("b.glb"), Second)]))
+let update = (m, msg) => { m with seen: List.cons(msg, m.seen) }
+let invariant = (m) => m.seen != [First, Second]
+"#;
+    let (game, found) = find(source, 3);
+    let found = found.expect("the second callback beat the first");
+    assert_eq!(found.game, 3);
+    assert_eq!(found.failure.step, 3);
+    let text = Replay::new(game.fingerprint, &found).to_json();
+    let kept = Replay::parse(&text).expect("parses");
+    assert_eq!(kept.host.late_preload, Some(LatePreload { request: 1, late: 1 }));
+    for (from, to) in [("version\": 4", "version\": 3"), ("request\": 1", "request\": 0"),
+                       ("late\": 1", "late\": 0"), ("late\": 1", "late\": 9999")] {
+        assert!(Replay::parse(&text.replace(from, to)).is_err(), "{from}");
+    }
+    assert_fault_needed(&game, &kept, HostFaults { late_preload: Some(LatePreload { request: 2, late: 1 }), ..kept.host });
+}
+
+#[test]
+fn a_failed_worker_job_skips_cancelled_and_duplicate_requests() {
+    let source = r#"
+type Msg = | Done(r: Result.t<float, Job.error>)
+let twice = (x) => x * 2.0
+let init = { started: false, seen: [] }
+let tick = (m, dt, tts) =>
+  if m.started || dt == 0.0 then m else
+    ({ m with started: true }, Effect.batch([
+      Job.run("a", twice, 7.0, Done), Job.cancel("a"),
+      Job.run("a", twice, 1.0, Done), Job.run("a", twice, 9.0, Done),
+      Job.run("b", twice, 2.0, Done), Job.run("c", twice, 3.0, Done)]))
+let update = (m, msg) =>
+  match msg with
+  | Done(result) =>
+    let n = match result with
+      | Result.Ok(value) => value
+      | Result.Error(e) => (match e with | Job.Failed(_) => -1.0 | _ => -2.0)
+    in { m with seen: List.cons(n, m.seen) }
+let invariant = (m) => m.seen != [6.0, -1.0, 2.0]
+"#;
+    let (game, found) = find(source, 7);
+    let found = found.expect("only the second live worker job failed");
+    assert_eq!(found.game, 7);
+    let text = Replay::new(game.fingerprint, &found).to_json();
+    let kept = Replay::parse(&text).expect("parses");
+    assert_eq!(kept.host, HostFaults { failed_job: Some(2), ..Default::default() });
+    assert!(Replay::parse(&text.replace("\"version\": 5", "\"version\": 4")).is_err());
+    assert!(Replay::parse(&text.replace("\"failed_job\": 2", "\"failed_job\": 0")).is_err());
+    assert_fault_needed(&game, &kept, HostFaults { failed_job: Some(1), ..kept.host });
+}
+
+#[test]
+fn a_refusal_reaches_only_the_selected_connection() {
+    let source = r#"
+type Msg = | First(ev: Net.NetEvent) | Second(ev: Net.NetEvent)
+let init = 0.0
+let tick = (m, dt, tts) => m
+let subscriptions = (m) => Sub.batch([
+  Sub.connect("ws://first.invalid", First),
+  Sub.connect("ws://first.invalid", First),
+  Sub.connect("ws://second.invalid", Second)])
+let update = (m, msg) =>
+  match msg with
+  | First(_) => -1.0
+  | Second(ev) => (match ev with | Net.Error(id, _) => id | _ => -1.0)
+let invariant = (m) => m != 2.0
+"#;
+    let (game, found) = find(source, 3);
+    let found = found.expect("the second connection was refused");
+    assert_eq!(found.game, 3);
+    let text = Replay::new(game.fingerprint, &found).to_json();
+    let kept = Replay::parse(&text).expect("parses");
+    assert_eq!(kept.host, HostFaults { refused_connection: Some(2), ..Default::default() });
+    assert!(!text.contains("second.invalid"));
+    assert!(Replay::parse(&text.replace("\"version\": 6", "\"version\": 5")).is_err());
+    assert!(Replay::parse(&text.replace("\"refused_connection\": 2", "\"refused_connection\": 0")).is_err());
+    assert_fault_needed(&game, &kept, HostFaults { refused_connection: Some(1), ..kept.host });
+}
+
+#[test]
+fn a_late_connection_shrinks_to_the_first_bad_step() {
+    let source = r#"
+type Msg = | Event(ev: Net.NetEvent)
+let init = { ticks: 0.0, late: false }
+let tick = (m, dt, tts) => if dt == 0.0 then m else { m with ticks: m.ticks + 1.0 }
+let subscriptions = (m) => Sub.connect("ws://game.invalid", Event)
+let update = (m, msg) =>
+  match msg with
+  | Event(ev) =>
+    (match ev with
+     | Net.Connected(id) => { m with late: id == 1.0 && m.ticks >= 4.0 }
+     | _ => m)
+let invariant = (m) => not m.late
+"#;
+    let (game, found) = find(source, 4);
+    let found = found.expect("late connection");
+    assert_eq!(found.game, 4);
+    assert_eq!(found.failure.step, 5);
+    let text = Replay::new(game.fingerprint, &found).to_json();
+    let kept = Replay::parse(&text).expect("parses");
+    let conn = ConnectionTiming { attempt: 1, late: 4, disconnect_after: 0 };
+    assert_eq!(kept.host.connection, Some(conn));
+    assert_fault_needed(&game, &kept, HostFaults {
+        connection: Some(ConnectionTiming { late: 3, ..conn }), ..kept.host
+    });
+    for (from, to) in [
+        ("version\": 7", "version\": 6"),
+        ("attempt\": 1", "attempt\": 0"),
+        ("late\": 4", "late\": 1801"),
+        ("disconnect_after\": 0", "disconnect_after\": 1801"),
+        ("\"connection\":", "\"refused_connection\": 1, \"connection\":"),
+    ] {
+        assert!(Replay::parse(&text.replace(from, to)).is_err(), "{from}: {text}");
+    }
+}
+
+#[test]
+fn resubscribing_does_not_receive_a_stale_open_or_disconnect() {
+    let source = r#"
+type Msg = | Event(ev: Net.NetEvent)
+let init = { ticks: 0.0, stale: false }
+let tick = (m, dt, tts) => if dt == 0.0 then m else { m with ticks: m.ticks + 1.0 }
+let subscriptions = (m) =>
+  if m.ticks == 3.0 then Sub.none() else Sub.connect("ws://game.invalid", Event)
+let update = (m, msg) => { m with stale: m.ticks >= 4.0 }
+let invariant = (m) => not m.stale
+"#;
+    let _playing = PLAYING.lock().unwrap_or_else(|e| e.into_inner());
+    let game = load(source);
+    let fails = |attempt, late, disconnect_after| {
+        let host = HostFaults {
+            connection: Some(ConnectionTiming { attempt, late, disconnect_after }),
+            ..Default::default()
+        };
+        play(&game, 1, &[], &[], host, 15).unwrap().is_some()
+    };
+    assert!(!fails(1, 8, 0));
+    assert!(!fails(1, 0, 8));
+    assert!(fails(2, 0, 0));
 }

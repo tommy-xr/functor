@@ -351,7 +351,30 @@ pub const DEBUG_PROTOCOL_SERVICE: &str = "functor debug runtime";
 /// 72 adds `GET /ui` ([`crate::ui_controls`]).
 ///
 /// 73 adds `GET /physics` ([`crate::physics_summary`]).
-pub const DEBUG_PROTOCOL_VERSION: u32 = 73;
+///
+/// 74 adds optional `launch_id` discovery and launch-scoped routes.
+///
+/// 75 adds top-level record projection via `GET /state?fields=score,lives`.
+///
+/// 76 adds optional solver point, normal and impulse to `GET /physics` contacts.
+///
+/// 77 adds bounded contact transitions to `GET /physics`.
+///
+/// 78 adds optional XR body joints to sampled and injected input and body_tracking to XrConfig.
+pub const DEBUG_PROTOCOL_VERSION: u32 = 78;
+
+/// A launcher supplies a fresh id for its child. Public, not a credential.
+pub const LAUNCH_ID_ENV: &str = "FUNCTOR_DEBUG_LAUNCH_ID";
+
+/// Prefix reserved for commands targeting a particular launch.
+pub const LAUNCH_PATH_PREFIX: &str = "/launch/";
+
+/// After verifying `GET /` returns the child's `launch_id`, use this base
+/// for every request. A replacement server returns 409 before dispatch.
+/// Unscoped routes remain available for clients attaching by address.
+pub fn launch_url(url: &str, launch_id: &str) -> String {
+    format!("{url}{LAUNCH_PATH_PREFIX}{launch_id}")
+}
 
 /// The well-known localhost port `functor develop` serves this protocol on
 /// when no explicit `--debug-port` is given, so an agent can attach to a
@@ -410,7 +433,7 @@ pub const DEBUG_ROUTES: &[DebugRoute] = &[
     DebugRoute {
         method: "GET",
         path: "/state",
-        description: "runtime state JSON: frame, rendered_frames (frames rendered and submitted; advances while paused, except in a paused hidden session with nothing to change its picture), tts, pending_steps (queued clock steps not yet run), clock (paused, paused_by — agent | user | start | invariant, omitted when nobody was named — the recorded window {oldest, newest} numbered as frame, its generation, program_revision), model_revision (model replacements so far — the version label for a networked model, since pause freezes the clock and not the network), pending_net (inbound network events accepted but not yet delivered to the game), viewport, views, input snapshot (held_keys + mouse position/logical surface/buttons + optional xr/gamepad/touch), model (structured lossy JSON view of the model), model_debug (Rust Debug text), invariant ({frame, recorded, message, gif?}: the latest settled invariant failure and the frame it was observed in; it paused the clock unless already pinned; omitted without one), pointing_at (the game's pointingAt(model) answer, what the user points at; omitted without the hook or when it answers None); ?model=0 leaves model null, model_debug empty and pointing_at out, for a cheap poll",
+        description: "runtime state JSON: frame, rendered_frames (frames rendered and submitted; advances while paused, except in a paused hidden session with nothing to change its picture), tts, pending_steps (queued clock steps not yet run), clock (paused, paused_by — agent | user | start | invariant, omitted when nobody was named — the recorded window {oldest, newest} numbered as frame, its generation, program_revision), model_revision (model replacements so far — the version label for a networked model, since pause freezes the clock and not the network), pending_net (inbound network events accepted but not yet delivered to the game), viewport, views, input snapshot (held_keys + mouse position/logical surface/buttons + optional xr/gamepad/touch), model (structured lossy JSON view of the model), model_debug (Rust Debug text), invariant ({frame, recorded, message, gif?}: the latest settled invariant failure and the frame it was observed in; it paused the clock unless already pinned; omitted without one), pointing_at (the game's pointingAt(model) answer, what the user points at; omitted without the hook or when it answers None); ?model=0 leaves model null, model_debug empty and pointing_at out, for a cheap poll. ?fields=score,lives returns only those top-level record fields and skips model_debug and pointing_at",
     },
     DebugRoute {
         method: "GET",
@@ -586,16 +609,23 @@ pub const DEBUG_ROUTES: &[DebugRoute] = &[
 
 /// Build the JSON body returned by `GET /` on every runtime target.
 pub fn discovery_json() -> String {
+    launch_discovery(None)
+}
+
+pub(crate) fn launch_discovery(launch_id: Option<&str>) -> String {
     let endpoints: BTreeMap<_, _> = DEBUG_ROUTES
         .iter()
         .map(|route| (route.label(), route.description))
         .collect();
-    serde_json::json!({
+    let mut info = serde_json::json!({
         "service": DEBUG_PROTOCOL_SERVICE,
         "protocol_version": DEBUG_PROTOCOL_VERSION,
         "endpoints": endpoints,
-    })
-    .to_string()
+    });
+    if let Some(id) = launch_id {
+        info["launch_id"] = serde_json::Value::String(id.to_owned());
+    }
+    info.to_string()
 }
 
 /// `GET /state`'s `pointer` (v45): whether the game takes the mouse captured
@@ -2040,6 +2070,28 @@ pub fn validate_project_asset_path(path: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// How much of the live model a native `GET /state` request needs.
+#[derive(Debug, PartialEq)]
+pub enum StateModel {
+    Full,
+    Omit,
+    Fields(Vec<String>),
+}
+
+impl StateModel {
+    /// Only a full read runs the game hook or formats the whole model.
+    pub fn read(self, game: &mut dyn crate::protocol::GameProducer) -> (serde_json::Value, String, Option<String>) {
+        match self {
+            Self::Full => {
+                let pointing_at = game.pointing_at();
+                (game.state_json(), game.state_debug(), pointing_at)
+            }
+            Self::Omit => (serde_json::Value::Null, String::new(), None),
+            Self::Fields(names) => (game.state_fields(&names), String::new(), None),
+        }
+    }
+}
+
 /// Request delivered from a runtime's transport thread to its frame loop.
 pub enum DebugRequest {
     /// Answer [`CaptureError::NotYet`] while the picture shows a game frame
@@ -2051,8 +2103,7 @@ pub enum DebugRequest {
         crate::frame_stream::StreamParams,
         Sender<Result<crate::frame_stream::StreamClient, String>>,
     ),
-    /// `GET /state`; `false` (`?model=0`) leaves the model out.
-    State(bool, Sender<RuntimeState>),
+    State(StateModel, Sender<RuntimeState>),
     Scene(Sender<String>),
     /// `GET /mirror`; `None` before the first frame.
     Mirror(Sender<Option<MirrorSnapshot>>),
@@ -2142,8 +2193,9 @@ impl DebugRequest {
         match self {
             DebugRequest::Capture(..) => "POST /capture",
             DebugRequest::Stream(..) => "GET /stream",
-            DebugRequest::State(true, _) => "GET /state",
-            DebugRequest::State(false, _) => "GET /state?model=0",
+            DebugRequest::State(StateModel::Full, _) => "GET /state",
+            DebugRequest::State(StateModel::Omit, _) => "GET /state?model=0",
+            DebugRequest::State(StateModel::Fields(_), _) => "GET /state?fields",
             DebugRequest::Scene(..) => "GET /scene",
             DebugRequest::Mirror(..) => "GET /mirror or /scene/summary",
             DebugRequest::Physics(..) => "GET /physics",

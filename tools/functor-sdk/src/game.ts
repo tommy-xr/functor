@@ -40,7 +40,11 @@ function keyId(key: string): string {
  * running on the wall clock, or **drive** it deterministically by pinning the
  * clock (`pause`), injecting input, and advancing a frame at a time (`step`). */
 export class FunctorClient {
-  constructor(protected readonly http: HttpClient) {}
+  protected readonly http: HttpClient;
+
+  constructor(http: HttpClient) {
+    this.http = http;
+  }
 
   // --- Observe -------------------------------------------------------------
 
@@ -339,7 +343,7 @@ export class FunctorClient {
     if (n <= 0) return;
     await this.http.postText("/time", { type: "advance", dts, frames: n });
     await waitFor(
-      () => this.state(),
+      () => this.http.getJson<Pick<RuntimeState, "pending_steps">>("/state?model=0"),
       (s) => s.pending_steps === 0,
       {
         timeoutMs: 1000 + n * 100,

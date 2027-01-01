@@ -469,10 +469,11 @@ impl FunctorLangProject {
     /// `config`'s `Config.external` declarations, from the project on disk
     /// (see [`Self::config_externals`]).
     fn externals(&self, working_directory: &str) -> Result<Vec<ExternalPrefix>, Error> {
-        let project = functor_lang::project::load_with_bundled_modules(
+        let project = functor_lang::project::load_with_bundled_modules_in(
             &self.entry_path(working_directory)?,
             &std::collections::HashMap::new(),
             &functor_prelude::bundled_modules(),
+            Some(Path::new(working_directory)),
         )
         .map_err(CodedError::located)?;
         self.config_externals(&project)
@@ -597,16 +598,17 @@ value `config` doesn't use"
         self.build_without_refresh(working_directory, verify_assets)
     }
 
-    /// [`Self::build`] without regenerating `assets.fun`: writes nothing.
-    pub fn build_without_refresh(
+    /// Stop at the static gate, before evaluating even `config`.
+    pub fn check_only(&self, working_directory: &str) -> Result<(), Error> {
+        let (_, project) = self.load_checked(working_directory)?;
+        self.finish_build(project).map(|_| ())
+    }
+
+    fn load_checked(
         &self,
         working_directory: &str,
-        verify_assets: bool,
-    ) -> Result<functor_lang::project::Project, Error> {
+    ) -> Result<(PathBuf, functor_lang::project::Project), Error> {
         let path = self.entry_path(working_directory)?;
-        // Project files (`Typeface.file`) and saves resolve from the entry's
-        // folder, as in the native runner.
-        functor_runtime_common::storage::set_project_root(path.clone());
         let display = path.display().to_string();
         // A load failure (parse error, bad module name, cycle) is a positioned
         // diagnostic too — surface its file:line:col structurally, like a check
@@ -614,10 +616,11 @@ value `config` doesn't use"
         // Inject the engine's bundled `.fun` modules and `.funi` interfaces
         // so reusable modules such as `Animator` execute and host externals
         // such as `Scene.*` typecheck against their real types.
-        let project = match functor_lang::project::load_with_bundled_modules(
+        let project = match functor_lang::project::load_with_bundled_modules_in(
             &path,
             &std::collections::HashMap::new(),
             &functor_prelude::bundled_modules(),
+            Some(Path::new(working_directory)),
         ) {
             Ok(project) => project,
             Err(e) => {
@@ -641,7 +644,19 @@ value `config` doesn't use"
                 diags.len()
             )));
         }
+        Ok((path, project))
+    }
 
+    /// [`Self::build`] without regenerating `assets.fun`: writes nothing.
+    pub fn build_without_refresh(
+        &self,
+        working_directory: &str,
+        verify_assets: bool,
+    ) -> Result<functor_lang::project::Project, Error> {
+        let (path, project) = self.load_checked(working_directory)?;
+        // Project files (`Typeface.file`) and saves resolve from the entry's
+        // folder, as in the native runner.
+        functor_runtime_common::storage::set_project_root(path.clone());
         // `external` prefixes resolve through this machine's mounts.
         let externals = self.config_externals(&project)?;
         let mounts = match externals.is_empty() {
@@ -679,8 +694,8 @@ value `config` doesn't use"
         }
         if !findings.errors.is_empty() {
             return Err(Error::other(format!(
-                "{} missing asset(s) in the {display} project",
-                findings.errors.len()
+                "{} missing asset(s) in the {} project",
+                findings.errors.len(), path.display()
             )));
         }
         self.finish_build(project)
@@ -788,8 +803,8 @@ value `config` doesn't use"
     /// let an editor save land in between). A failure here is therefore a
     /// *runtime* one, rendered as a positioned diagnostic at the `expect`
     /// that produced it.
-    pub fn test(&self, project: &functor_lang::project::Project) -> Result<(), Error> {
-        let run = match functor_runtime_common::functor_lang_test::run_expects_in(project) {
+    pub fn test(&self, project: &functor_lang::project::Project, directory: &str, media: Option<&Path>) -> Result<(), Error> {
+        let run = match functor_runtime_common::functor_lang_test::run_with_media(project, media.is_some()) {
             Ok(run) => run,
             Err(e) => {
                 let source_line = std::fs::read_to_string(&e.path)
@@ -801,27 +816,76 @@ value `config` doesn't use"
         };
 
         for case in &run.cases {
+            if let Some(steps) = case.max_case_steps {
+                emit(Event::Info {
+                    message: format!("{}:{}: max observed steps per case: {steps}", case.file.display(), case.line),
+                });
+            }
             if let Some(failure) = &case.failure {
-                emit(Event::located(Severity::Error, failure.clone(), case.source_line.clone()));
+                let event = Event::located(Severity::Error, failure.clone(), case.source_line.clone());
+                emit(match &case.cause {
+                    Some(cause) => event.caused_by(cause),
+                    None => event,
+                });
             }
         }
 
-        if run.total() == 0 {
+        let (total, passed, failed) = (run.total(), run.passed(), run.failed());
+        if let Some(dir) = media {
+            self.write_views(directory, dir, run.cases)?;
+        }
+        if total == 0 {
             emit(Event::Info {
                 message: "no `expect` tests found".to_string(),
             });
             return Ok(());
         }
-        let (passed, failed) = (run.passed(), run.failed());
         if failed > 0 {
             return Err(Error::other(format!(
-                "{} expect(s): {passed} passed, {failed} failed",
-                run.total()
+                "{total} expect(s): {passed} passed, {failed} failed"
             )));
         }
         emit(Event::Info {
-            message: format!("{} expect(s): {passed} passed", run.total()),
+            message: format!("{total} expect(s): {passed} passed"),
         });
+        Ok(())
+    }
+
+    fn write_views(
+        &self,
+        directory: &str,
+        output: &Path,
+        cases: Vec<functor_runtime_common::functor_lang_test::ExpectCase>,
+    ) -> Result<(), Error> {
+        use functor_runtime_common::{play_test::Picture, FrameTime};
+        let cwd = std::env::current_dir()?;
+        // Keep prior evidence separate, even when every test now passes.
+        let output = cwd.join(output);
+        std::fs::create_dir_all(&output)?;
+        let run = tempfile::Builder::new().prefix("run-").tempdir_in(output)?;
+        for (index, case) in cases.into_iter().enumerate() {
+            let Some(failure) = case.failure else { continue };
+            if case.frames.is_empty() {
+                continue;
+            }
+            let path = run.path().join(format!("expect-{}", index + 1));
+            let picture = Picture {
+                step: case.frames.len() as u32 - 1,
+                heading: format!("EXPECT FAILED AT LINE {}", case.line),
+                message: failure.message,
+                details: Default::default(),
+                frames: case.frames.into_iter().enumerate().map(|(i, frame)| {
+                    (frame, FrameTime { tts: i as f32 / 20.0, dts: 0.05 })
+                }).collect(),
+            };
+            std::env::set_current_dir(directory)?;
+            functor_runtime_desktop::write_failure(&self.entry, picture, path.clone());
+            std::env::set_current_dir(&cwd)?;
+            if !path.with_extension("png").is_file() || !path.with_extension("gif").is_file() {
+                return Err(Error::other(format!("could not draw {}", path.display())));
+            }
+        }
+        emit(Event::Info { message: format!("Test media in {}", run.keep().display()) });
         Ok(())
     }
 
@@ -1495,7 +1559,7 @@ project root, not from {}/",
         // Load only after every initial file is resident, so top-level
         // `File.bytes` sees the data. Keep retries for a cable reconnect
         // between the readiness probe and this request.
-        let files = read_project_json(&entry_path)?;
+        let files = read_project_json(&entry_path, project_root)?;
         let mut attempted = None;
         let mut fetch_rounds = 0;
         for _ in 0..20 {
@@ -1613,7 +1677,7 @@ project root, not from {}/",
             }
             // Atomic-save editors briefly unlink files mid-save; wait for
             // the next poll rather than failing the loop.
-            let Ok(current) = read_project_json(&entry_path) else {
+            let Ok(current) = read_project_json(&entry_path, project_root) else {
                 continue;
             };
             let Ok(ProjectFiles {
@@ -1643,7 +1707,7 @@ project root, not from {}/",
             }
             // An asset add/rename can regenerate assets.fun during `build`.
             // Sync and push the exact post-build snapshots, in that order.
-            let current = read_project_json(&entry_path)?;
+            let current = read_project_json(&entry_path, project_root)?;
             let scan = project_asset_files(project_root, &external)?;
             warn_escaped_links(&scan.escaped, &mut escaped);
             let current_assets = scan.files;
@@ -2566,14 +2630,14 @@ fn post_asset_manifest(addr: &str, paths: &[&str]) -> Result<(u16, String), Erro
 /// JSON array of `[file name, source]` pairs, entry FIRST (`file = module`,
 /// so names are enough). Serialized once: the watch loop's change-compare
 /// and the POST body are the same string.
-fn read_project_json(entry_path: &Path) -> Result<String, Error> {
-    serde_json::to_string(&read_project_files(entry_path)?).map_err(Error::other)
+fn read_project_json(entry_path: &Path, root: &Path) -> Result<String, Error> {
+    serde_json::to_string(&read_project_files(entry_path, root)?).map_err(Error::other)
 }
 
 /// The project's `.fun`/`.funi` files as `(file name, source)`, entry FIRST.
-pub(crate) fn read_project_files(entry_path: &Path) -> Result<Vec<(String, String)>, Error> {
+pub(crate) fn read_project_files(entry_path: &Path, root: &Path) -> Result<Vec<(String, String)>, Error> {
     let mut files = Vec::new();
-    for path in functor_lang::project::project_files(entry_path)? {
+    for path in functor_lang::project::project_files_in(entry_path, Some(root))? {
         let name = path
             .file_name()
             .and_then(|n| n.to_str())
@@ -4027,6 +4091,23 @@ mod tests {
         )
         .unwrap_or_else(|e| panic!("the scratch project loads: {}", e.message));
         (root.to_string_lossy().into_owned(), project)
+    }
+
+    #[test]
+    fn shared_modules_update_the_quest_source_payload_on_edit() {
+        let (root, _) = loaded_project("shared-push", "let init = 0");
+        let root = std::path::PathBuf::from(root);
+        let entry = root.join("game.fun");
+        std::fs::create_dir(root.join("shared")).unwrap();
+        std::fs::write(root.join("functor.json"), r#"{"sources":["shared"]}"#).unwrap();
+        for n in [1, 2] {
+            let source = format!("let x = {n}");
+            std::fs::write(root.join("shared/common.fun"), &source).unwrap();
+            let payload = super::read_project_json(&entry, &root).unwrap();
+            let files: Vec<(String, String)> = serde_json::from_str(&payload).unwrap();
+            assert_eq!(files, [("game.fun".into(), "let init = 0".into()), ("common.fun".into(), source)]);
+        }
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     const MODULE_ROLE_SRC: &str = "let init = { n: 0.0 }\n\

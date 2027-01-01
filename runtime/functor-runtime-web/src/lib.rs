@@ -288,10 +288,16 @@ fn parse_project_files(value: &JsValue) -> Option<Vec<(String, String)>> {
 /// `run_async` to fail loud with.
 async fn create_functor_lang_game(entry: &str) -> Result<FunctorLangEmbeddedGame, String> {
     let sources = load_project_sources(entry).await?;
-    FunctorLangEmbeddedGame::create_for_role(
+    // Only the static exporter opts in. Editor and development pages keep checks.
+    let release = js_sys::Reflect::get(&window(), &JsValue::from_str("__functorRelease"))
+        .ok()
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    FunctorLangEmbeddedGame::create_with_mode(
         sources,
         functor_lang_entry_role(),
         Box::new(WebPlatform::new()),
+        release,
     )
 }
 
@@ -2095,6 +2101,7 @@ async fn run_async() -> Result<(), JsValue> {
                     &view_camera,
                     viewport,
                     &debug_lines,
+                    frame.close_up_at(view_camera.eye).filter(|_| diagnostics.render_mode != functor_runtime_common::DebugRenderMode::Transparent),
                 );
             }
 

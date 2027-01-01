@@ -71,8 +71,7 @@ pub struct Module {
     /// Bodyless value signatures from interface (`.funi`) modules: the
     /// declared type of a HOST-implemented value (`Scene.cube : () =>
     /// SceneNode`). They give the checker types for otherwise-`Unknown`
-    /// externals; they have no body, so evaluation never sees them (the host
-    /// provides the value at runtime — there is no paired `.fun`).
+    /// externals. The host provides the value. A signature can check its result.
     pub signatures: Vec<Signature>,
     /// `expect <expr>` inline tests, in file order. Deliberately OUTSIDE
     /// `defs`: loading a session ([`crate::eval::Session::load`]) never
@@ -94,6 +93,33 @@ pub struct Module {
     /// up by name: a running game evaluates only the values these reach
     /// ([`crate::reuse`]).
     pub roots: Option<Vec<String>>,
+}
+
+impl Module {
+    /// Remove function contracts from freshly checked IR before loading a release
+    /// session. The evaluator sees the plain body and pays no per-call branch.
+    pub fn erase_contracts(&mut self) {
+        fn strip(expr: &mut Expr) {
+            match &mut expr.kind {
+                ExprKind::Contract { body, .. } => {
+                    *expr = std::mem::replace(body.as_mut(), Expr {
+                        id: expr.id, span: expr.span, kind: ExprKind::Bool(false),
+                    });
+                }
+                // Tuple parameters lower to single-arm matches around the contract.
+                ExprKind::Match { arms, .. } if arms.len() == 1 => strip(&mut arms[0].body),
+                _ => {}
+            }
+        }
+        for sig in &mut self.signatures {
+            sig.ensures = None;
+        }
+        for def in &mut self.defs {
+            if let ExprKind::Lambda { body, .. } = &mut def.value.kind {
+                strip(Rc::get_mut(body).expect("erase contracts before loading any closures"));
+            }
+        }
+    }
 }
 
 /// One lowered `unit <suffix> = <name>` declaration: the suffix, and the
@@ -152,10 +178,20 @@ pub struct ForallBinder {
     pub source: Expr,
 }
 
+/// The result binder and predicate of a checked external function.
+#[derive(Debug)]
+pub struct HostCheck {
+    pub result: BindingId,
+    pub predicate: Expr,
+    pub text: String,
+    pub span: Span,
+}
+
 /// One `.funi` value signature: a canonical name (`Scene.cube`) and its
 /// declared type (carried symbolically, like a def annotation).
 #[derive(Debug)]
 pub struct Signature {
+    pub ensures: Option<Rc<HostCheck>>,
     pub name: String,
     pub ty: TypeName,
     /// Its `impure[…]` read classes; empty for a pure built-in.
@@ -375,12 +411,12 @@ pub enum PatternKind {
         name: String,
         args: Vec<Pattern>,
     },
-    /// `(x, _)` — sub-patterns are bindings or `_`; arity must match.
+    /// `(x, _)` — arity must match.
     Tuple(Vec<Pattern>),
     /// `[]` (empty), `[a, b]` (exact length), `[head, ..rest]` (at least
     /// `items.len()`, `rest` binds the remainder as a list). Element and
-    /// tail sub-patterns are variable bindings or `_` only (like tuple/ctor
-    /// patterns). `tail: None` means an exact-length match.
+    /// tail sub-patterns are variable bindings or `_` only.
+    /// `tail: None` means an exact-length match.
     List {
         items: Vec<Pattern>,
         tail: Option<Box<Pattern>>,

@@ -334,6 +334,7 @@ are ignored — declare Frame.withWebPage on the main frame",
             None,
             None,
             None,
+            None,
             false,
             // sRGB attachment — the hardware encodes; the epilogue must not.
             false,
@@ -499,6 +500,7 @@ are ignored — declare Frame.withWebPage on the main frame",
                 lod_view.map(|(_, _, _, viewport_height)| viewport_height),
                 Some(&main_projection),
                 Some(clipped),
+                None,
                 false,
                 shell_encode,
             );
@@ -524,6 +526,12 @@ are ignored — declare Frame.withWebPage on the main frame",
     let real_room = inside.passthrough || inside.surface_grid.is_some() || inside.fused_room.is_some();
     let (before, after) = if real_room { (openings, None) } else { (None, openings) };
     if let Some(openings) = before {
+        // Portal masks write world depth even when the room draws them first.
+        if inside.close_up.as_ref().is_some_and(|close| {
+            crate::close_up::slice_projection(&main_projection, close.near).is_some()
+        }) {
+            unsafe { gl.depth_range_f32(crate::close_up::DEPTH, 1.0) };
+        }
         openings();
     }
 
@@ -560,6 +568,7 @@ are ignored — declare Frame.withWebPage on the main frame",
         lod_view.map(|(_, _, _, viewport_height)| viewport_height),
         Some(&main_projection),
         None,
+        inside.close_up.as_deref(),
         false,
         shell_encode,
     );
@@ -588,6 +597,7 @@ pub fn render_over(
     asset_cache: Arc<AssetCache>,
     scene_context: &SceneContext,
     over: &Frame,
+    close_up: Option<&crate::close_up::CloseUp>,
     camera: &Camera,
     projection: Option<&Matrix4<f32>>,
     frame_time: FrameTime,
@@ -600,6 +610,13 @@ pub fn render_over(
             viewport.width as i32,
             viewport.height as i32,
         );
+    }
+    let sliced = close_up.is_some_and(|close| {
+        let world = projection.copied().unwrap_or_else(|| camera.projection_matrix(viewport.aspect()));
+        crate::close_up::slice_projection(&world, close.near).is_some()
+    });
+    if sliced {
+        unsafe { gl.depth_range_f32(crate::close_up::DEPTH, 1.0) };
     }
     forward_pass(
         gl,
@@ -631,9 +648,13 @@ pub fn render_over(
         None,
         projection,
         None,
+        None,
         false,
         scene_context.output_srgb_encode(),
     );
+    if sliced {
+        unsafe { gl.depth_range_f32(0.0, 1.0) };
+    }
 }
 
 /// What a passthrough camera would see of `frame` on a shell without one:
@@ -694,6 +715,7 @@ pub(crate) fn render_stand_in_view(
         Some(projection.y.y.abs()),
         Some(height as f32),
         Some(projection),
+        None,
         None,
         false,
         true,
@@ -789,6 +811,7 @@ fn render_sprite_layers(
             None,
             // The sprite pass already blends (straight alpha over) — a
             // translucent sprite material must not switch that back off.
+            None,
             true,
             output_srgb_encode,
         );
@@ -957,6 +980,7 @@ pub fn render_composited_frames_with_view(
             None,
             None,
             None,
+            frame.close_up.as_deref(),
             false,
             // Composite inputs render into sRGB attachments — hardware encode.
             false,
@@ -1180,6 +1204,8 @@ fn forward_pass(
     // `projection_matrix` with its near plane on the opening this pass draws
     // through (`crate::portal`): the scene's, but not the sky's.
     clipped_projection: Option<&Matrix4<f32>>,
+    // `Frame::close_up`, for the main view.
+    close_up: Option<&crate::close_up::CloseUp>,
     // True when the CALLER has already enabled GL blending for this pass (the
     // 2D sprite pass). See `RenderContext::pass_blends`.
     caller_blends: bool,
@@ -1209,12 +1235,8 @@ fn forward_pass(
     // else is frame-constant, so build them from one recipe.
     // The normals/tangents views draw terrain unfogged, so culling by fog
     // would cut away visible surface there.
-    let fog_cull_distance = fog_cull_distance.filter(|_| {
-        !matches!(
-            debug_render_mode,
-            DebugRenderMode::Normals | DebugRenderMode::Tangents
-        )
-    });
+    let surfaces_only = matches!(debug_render_mode, DebugRenderMode::Normals | DebugRenderMode::Tangents);
+    let fog_cull_distance = fog_cull_distance.filter(|_| !surfaces_only);
     // A blend pass fogs toward its identity, so a far pane fades to nothing:
     // white for multiply, black for additive.
     let multiply_fog = fog.map(|fog| fog.with_color([1.0; 3]));
@@ -1302,6 +1324,15 @@ fn forward_pass(
 
     let sky_projection = projection_matrix;
     let projection_matrix = clipped_projection.copied().unwrap_or(projection_matrix);
+
+    // Reserve the front of the depth buffer even where the slice only blends.
+    let slice = close_up.filter(|_| !transparent_debug).and_then(|close| {
+        let projection = crate::close_up::slice_projection(&projection_matrix, close.near)?;
+        Some((&close.scene, projection))
+    });
+    if slice.is_some() {
+        unsafe { gl.depth_range_f32(crate::close_up::DEPTH, 1.0) };
+    }
 
     // The skybox draws first, behind everything (it writes no depth); fog
     // does not apply to it — the sky IS the horizon.
@@ -1425,12 +1456,7 @@ fn forward_pass(
         }
         draw_sky();
         // The normals/tangents views show surfaces only.
-        if !pass_blends
-            && !matches!(
-                debug_render_mode,
-                DebugRenderMode::Normals | DebugRenderMode::Tangents
-            )
-        {
+        if !pass_blends && !surfaces_only {
             blend_passes(
                 gl,
                 scene_context,
@@ -1453,10 +1479,52 @@ fn forward_pass(
             );
         }
         // `Scene.text`: one blended batch over everything, depth-tested.
-        if matches!(debug_render_mode, DebugRenderMode::Normals | DebugRenderMode::Tangents) {
+        if surfaces_only {
             scene_context.discard_texts();
         } else {
             scene_context.draw_texts(&render_context, &projection_matrix, &view_matrix);
+        }
+        if let Some((close, projection)) = slice {
+            // The world frustum excludes this slice. Cull its terrain against
+            // the projection actually used by the close-up shaders.
+            let make_context = |blend, opacity, stage| RenderContext {
+                lod_view_projections: [projection * view_matrix; 2],
+                lod_frustum_count: 1,
+                ..make_context(blend, opacity, stage)
+            };
+            let context = make_context(pass_blends, render_context.opacity_stage, None);
+            let mut root_material = BasicMaterial::create();
+            root_material.initialize(&context);
+            let blends = crate::scene3d::BlendQueue::default();
+            unsafe { gl.depth_range_f32(0.0, crate::close_up::DEPTH) };
+            close.render_queueing_blends(
+                &context,
+                scene_context,
+                &world_matrix,
+                &projection,
+                &view_matrix,
+                &root_material,
+                &blends,
+            );
+            if !pass_blends && !surfaces_only {
+                blend_passes(gl, scene_context, &blends, &make_context, &projection, &view_matrix);
+            }
+            transparent_pass(
+                gl,
+                scene_context,
+                close,
+                &make_context,
+                &world_matrix,
+                &projection,
+                &view_matrix,
+                pass_blends,
+            );
+            if surfaces_only {
+                scene_context.discard_texts();
+            } else {
+                scene_context.draw_texts(&context, &projection, &view_matrix);
+            }
+            unsafe { gl.depth_range_f32(0.0, 1.0) };
         }
     }
 }
@@ -1610,6 +1678,7 @@ pub fn render_debug_lines(
     camera: &Camera,
     viewport: Viewport,
     lines: &[crate::physics::DebugLine],
+    close_up: Option<&crate::close_up::CloseUp>,
 ) {
     if lines.is_empty() {
         return;
@@ -1730,7 +1799,16 @@ pub fn render_debug_lines(
         // pixels lose the depth test to the coincident face (z-fighting).
         // LEQUAL lets equal-depth line pixels win; restore LESS after.
         gl.depth_func(glow::LEQUAL);
+        let sliced = close_up.is_some_and(|close| {
+            crate::close_up::slice_projection(&camera.projection_matrix(viewport.aspect()), close.near).is_some()
+        });
+        if sliced {
+            gl.depth_range_f32(crate::close_up::DEPTH, 1.0);
+        }
         gl.draw_arrays(glow::LINES, 0, (vertices.len() / 7) as i32);
+        if sliced {
+            gl.depth_range_f32(0.0, 1.0);
+        }
         gl.depth_func(glow::LESS);
 
         gl.bind_vertex_array(None);

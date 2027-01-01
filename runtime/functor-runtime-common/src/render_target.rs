@@ -151,6 +151,8 @@ fn same_pass(a: &Frame, b: &Frame) -> bool {
         surface_grid,
         fused_room,
         room_occlusion,
+        // Only the main view draws it.
+        close_up: _,
     } = a;
     let same_scene = match (&scene.obj, &b.scene.obj) {
         (SceneObject::Shared(x), SceneObject::Shared(y)) => std::sync::Arc::ptr_eq(x, y),

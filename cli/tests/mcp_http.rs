@@ -739,6 +739,24 @@ fn attach_to_something_else_fails_at_startup() {
     assert!(stderr.contains(&other) && !stderr.contains("listening"), "{stderr}");
 }
 
+#[test]
+fn owned_loopback_requests_bypass_the_environment_proxy() {
+    // A proxy would answer as another runtime, with tts 0.7 and no launch ID.
+    let proxy = fake_debug_runtime();
+    let server = HttpServer::start_env(&[], &[
+        ("HTTP_PROXY", &proxy), ("http_proxy", &proxy), ("NO_PROXY", ""), ("no_proxy", ""),
+    ]);
+    let mut mcp = HttpMcp::connect(&server.url);
+    let counter = concat!(env!("CARGO_MANIFEST_DIR"), "/../examples/counter");
+    let launched: Value = serde_json::from_str(&mcp.call("launch_game", json!({
+        "dir": counter, "mode": "headless", "tts": 2.0,
+    }))).unwrap();
+    let state: Value = serde_json::from_str(&mcp.call("get_state", json!({
+        "session": launched["session"],
+    }))).unwrap();
+    assert_eq!(state["tts"], 2.0);
+}
+
 /// Closing stdin (the child convention) kills launched games but never an
 /// attached runtime. Launches a real HEADLESS game: no GPU needed.
 #[test]
@@ -752,6 +770,11 @@ fn closing_stdin_stops_launched_games_and_spares_attached_ones() {
             .unwrap();
     let game = launched["url"].as_str().unwrap().to_string();
     assert!(answers(&game));
+    let info: Value = serde_json::from_reader(client().get(&game).send().unwrap()).unwrap();
+    let id = info["launch_id"].as_str().unwrap();
+    assert!(answers(&format!("{game}/launch/{id}")));
+    let stale = client().post(format!("{game}/launch/stale/reset")).send().unwrap();
+    assert_eq!(stale.status(), 409);
 
     drop(server.stdin.take());
     let status = wait_exit(&mut server.child, Duration::from_secs(10)).expect("exits on stdin EOF");

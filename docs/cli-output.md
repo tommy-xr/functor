@@ -165,7 +165,7 @@ when absent (`skip_serializing_if`). Every line of `--json` output is one of the
 | `command_started`  | `command` (string), `project` (string?), `env` (string?)     | a command begins |
 | `command_finished` | `ok` (bool), `duration_ms` (number)                          | a command ends |
 | `functor_lang_loaded`       | `entry` (string), `sibling_count` (number)                   | `build` typecheck passes |
-| `diagnostic`       | `severity` (`"error"`\|`"warning"`), `code` (string), `file` (string?), `line` (number?), `col` (number?), `end_line` (number?), `end_col` (number?), `message` (string), `source_line` (string?) | a Functor Lang check / load error |
+| `diagnostic`       | `severity` (`"error"`\|`"warning"`), `code` (string), `file` (string?), `line` (number?), `col` (number?), `end_line` (number?), `end_col` (number?), `message` (string), `source_line` (string?), `related` (array?) | a Functor Lang check, load or test failure |
 | `server_listening` | `url` (string)                                               | the wasm dev server binds |
 | `info`             | `message` (string)                                           | neutral status (e.g. hot-reload hint, a push ack) |
 | `warning`          | `message` (string)                                           | non-fatal issue (e.g. ignored wasm runner args) |
@@ -213,6 +213,13 @@ error: game.fun:4:11: `+` needs Float operands, got String
 
 The caret indent copies the source line's own leading run (tabs kept as tabs), so it stays aligned
 regardless of tab width. `col` is 1-based, counting characters from the start of the line.
+
+### Related places
+
+`related` lists other places that explain a diagnostic, each with `file`, `line`, `col`,
+`end_line`, `end_col` and `message`. An `expect` that hits a run-time error (`expect.error`) is
+reported at the `expect`; its `related` entry is where the error happened, such as the clause of
+a contract that failed. The field is absent when there are none.
 
 ### Actionable error hints (PR-3)
 

@@ -81,6 +81,9 @@
 /// gradients — `Frame.sky_zenith` (`Frame.withSkyGradient`), omitted when
 /// absent. Other frames keep their shape.
 ///
+/// Also: close-ups — `Frame.close_up` (`Frame.withCloseUp`), omitted when
+/// absent, so other frames keep their shape.
+///
 /// Also: room occlusion — `Frame.room_occlusion` (`Frame.withRoomOcclusion`),
 /// omitted when false, so other frames keep their shape.
 ///
@@ -122,6 +125,13 @@
 /// omitted when empty, and `Frame.portals_from` (`Frame.withPortalsFrom`),
 /// omitted when absent, so other frames keep their shape. A portal's `there`
 /// (`Frame.withPortalTo`) is omitted where both sides share coordinates.
+///
+/// v27: HUD backgrounds, minimum widths and optional input placeholders.
+///
+/// v26: `Ui.textSize` adds a TextSize wrapper. Other trees keep their v25 shape.
+///
+/// v25: `Ui.padding` and `Ui.gap` add Padding and Gap wrappers. Trees
+/// without either wrapper keep their v24 shape.
 ///
 /// v24: UI meters and disabled subtrees — the [`crate::ui::View`] variants
 /// `Progress` (`Ui.progress`) and `Disabled` (`Ui.disabled(true, …)`). Trees
@@ -233,7 +243,7 @@
 /// omitted when empty, so v1 frames read back and chainless frames stay v1-
 /// shaped) and the `TextureDescription::FileWhilePending` variant (a v1
 /// reader cannot decode a frame carrying one).
-pub const PROTOCOL_VERSION: u32 = 24;
+pub const PROTOCOL_VERSION: u32 = 27;
 
 /// `POST /rewind {frame}`, numbered as [`GameProducer::state_frame`]: frame
 /// `N` is recorded frame `N - 1`. Frame 0 (before any step) isn't recorded,
@@ -831,6 +841,11 @@ pub trait GameProducer {
     /// placeholders). The default, `Null`, is the honest answer for producers
     /// without a structured model (e.g. the replay producer).
     fn state_json(&self) -> serde_json::Value {
+        serde_json::Value::Null
+    }
+
+    /// Selected top-level record fields, without serializing the other values.
+    fn state_fields(&self, _names: &[String]) -> serde_json::Value {
         serde_json::Value::Null
     }
 
@@ -1546,8 +1561,12 @@ mod tests {
                 color: [1.0, 0.5, 0.0],
             }),
             room_occlusion: true,
+            close_up: Some(Box::new(crate::close_up::CloseUp { near: 0.25, scene: Scene3D::cube() })),
         };
         assert_json_stable(&frame);
+        assert!(serde_json::to_string(&frame)
+            .unwrap()
+            .contains(r#""close_up":{"near":0.25,"scene":{"obj":{"Geometry":"Cube"}"#));
         assert!(serde_json::to_string(&frame)
             .unwrap()
             .contains(r#""stand_in_room":{"obj":{"Geometry":"Cube"}"#));
@@ -1979,6 +1998,7 @@ mod tests {
         assert_eq!(serde_json::to_string(&back).unwrap(), expected);
 
         let text_input = View::TextInput {
+            placeholder: String::new(),
             slot: 2,
             value: "hi".to_string(),
         };

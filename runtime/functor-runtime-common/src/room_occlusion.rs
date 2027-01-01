@@ -31,6 +31,6 @@ pub const OCCLUSION_FRAGMENT_SHADER_SOURCE: &str = r#"
             }
             highp vec4 clip = eyeViewProjection
                 * vec4(eye + dir * (t * (1.0 + PUSH_BACK_RELATIVE) + PUSH_BACK_ABSOLUTE), 1.0);
-            gl_FragDepth = clamp(clip.z / clip.w * 0.5 + 0.5, 0.0, 1.0);
+            gl_FragDepth = gl_DepthRange.near + gl_DepthRange.diff * clamp(clip.z / clip.w * 0.5 + 0.5, 0.0, 1.0);
         }
 "#;

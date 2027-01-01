@@ -12,7 +12,9 @@
 //! - hardware-instanced panes match plain ones;
 //! - a fully fogged pane leaves the background untouched;
 //! - `Scene.text` keeps the colour and facing around it through the blend
-//!   and `Scene.opacity` passes, and none leaks into the next frame.
+//!   and `Scene.opacity` passes, and none leaks into the next frame;
+//! - `Frame.withCloseUp` covers the world with what is nearer than the near
+//!   plane, in its own order, and leaves the depth right for `render_over`.
 //!
 //! Self-skipping like `fog_sky` (needs a GL display; GLFW on the main
 //! thread, so `harness = false`):
@@ -32,7 +34,7 @@ use functor_runtime_common::shadow::ShadowMap;
 use functor_runtime_common::text_layout::TextLayout;
 use functor_runtime_common::texture::{ColorSpace, PixelData, PixelEncoding};
 use functor_runtime_common::{
-    render_frame, Camera, DebugRenderMode, Fog, Frame, FrameTime, InstanceData,
+    render_frame, render_over, Camera, DebugRenderMode, Fog, Frame, FrameTime, InstanceData,
     MaterialDescription, OutputColorspace, Scene3D, SceneContext, SceneObject, TextureDescription, Viewport,
 };
 use glow::HasContext;
@@ -64,6 +66,8 @@ fn main() {
     println!("test nesting_matches_the_stamp ... ok");
     text_keeps_the_state_around_it(&h);
     println!("test text_keeps_the_state_around_it ... ok");
+    a_close_up_draws_before_the_near_plane(&h);
+    println!("test a_close_up_draws_before_the_near_plane ... ok");
 }
 
 const BACKGROUND: [f32; 3] = [0.8, 0.6, 0.4];
@@ -311,6 +315,68 @@ fn text_keeps_the_state_around_it(h: &Harness) {
 
 // ---- Scenes ---------------------------------------------------------------
 
+fn a_close_up_draws_before_the_near_plane(h: &Harness) {
+    let (red, blue) = ([0.9, 0.1, 0.2], [0.1, 0.2, 0.9]);
+    let solid = |c: [f32; 3], z| plain(MaterialDescription::emissive(c[0], c[1], c[2], 1.0), z, 0.0);
+    let group = |items: Vec<Scene3D>| Scene3D { obj: SceneObject::Group(items), xform: Matrix4::from_scale(1.0) };
+    // The world, and what is held: in the frame's scene and again close up.
+    let held = |items: Vec<Scene3D>| {
+        let near = group(items);
+        Frame::with_close_up(frame(vec![wall(-3.0), near.clone()]), 0.01, near)
+    };
+    let bare = h.pixel(&frame(vec![wall(-3.0)]));
+    assert_eq!(h.pixel(&frame(vec![wall(-3.0), solid(red, -0.05)])), bare, "cut off by the near plane");
+    assert_near(h.pixel(&held(vec![solid(red, -0.05)])), linear(red), "close up");
+    assert_near(h.pixel(&held(vec![solid(blue, -0.03), solid(red, -0.05)])), linear(blue), "nearest first");
+    assert_near(h.pixel(&held(vec![solid(red, -0.05), solid(blue, -0.03)])), linear(blue), "nearest last");
+    assert_near(h.pixel(&held(vec![solid(red, -0.05), solid(blue, -0.5)])), linear(red), "over the rest of it");
+    // Even a wall touching the near plane stays behind the slice.
+    let touching = Frame::with_close_up(frame(vec![solid(blue, -0.10001)]), 0.01, solid(red, -0.09));
+    assert_near(h.pixel(&touching), linear(red), "over what all but touches the near plane");
+    assert_eq!(h.pixel(&held(vec![solid(red, -0.005)])), bare, "nearer than its own near plane");
+    // Only the slice is drawn again: what is beyond it stays behind the wall.
+    assert_eq!(h.pixel(&held(vec![solid(red, -5.0)])), bare, "beyond the slice");
+    let sheer = Scene3D { obj: SceneObject::Opacity(0.5, vec![solid(red, -0.05)]), xform: Matrix4::from_scale(1.0) };
+    let mixed = add(mul(linear(red), [0.5; 3]), mul(bare, [0.5; 3]));
+    assert_near(h.pixel(&held(vec![sheer])), mixed, "half see-through");
+
+    let glow = [0.1, 0.2, 0.3];
+    let lit = h.pixel(&held(vec![solid(red, -0.05), plain(additive(glow), -0.03, 0.0)]));
+    assert_near(lit, add(linear(red), linear(glow)), "additive before what is held");
+
+    let against_wall = |item| Frame::with_close_up(frame(vec![solid(blue, -0.1002)]), 0.01, item);
+    let half = Scene3D { obj: SceneObject::Opacity(0.5, vec![solid(red, -0.05)]), xform: Matrix4::from_scale(1.0) };
+    assert_near(h.pixel(&against_wall(half)), mul(add(linear(red), linear(blue)), [0.5; 3]), "opacity before a near wall");
+    assert_near(h.pixel(&against_wall(plain(additive(glow), -0.05, 0.0))), add(linear(blue), linear(glow)), "additive before a near wall");
+    for z in [-0.05, -0.5] {
+        let drawn = held(vec![solid(red, z)]);
+        h.pixel(&drawn);
+        let hit = functor_runtime_common::pick::read_with_close_up(
+            h.gl, &drawn.camera, Viewport::new(1, 1), [0.5, 0.5], drawn.close_up.as_deref(),
+        ).unwrap().unwrap();
+        assert!((hit.position[2] - z).abs() < 1e-4, "pick at {z}: {:?}", hit.position);
+    }
+
+    // A real-room portal draws before the world. Its near-clipped mask
+    // must still be behind a close-up.
+    let opening = functor_runtime_common::portal::Opening::new(vec![
+        [-0.5, -0.5, -0.08], [0.5, -0.5, -0.08], [0.5, 0.5, -0.08], [-0.5, 0.5, -0.08],
+    ]).unwrap();
+    let room = Frame::with_passthrough(held(vec![solid(red, -0.05)]));
+    let portal = Frame::with_portal(room, opening, frame(vec![solid(blue, -1.0)]));
+    assert_near(h.pixel(&portal), linear(red), "close up over a room portal");
+
+    // What a shell adds is still hidden by the wall, and by what is held.
+    let over = |drawn: &Frame, z| {
+        h.pixel(drawn);
+        h.over(drawn, &frame(vec![solid(blue, z)]))
+    };
+    assert_near(over(&held(vec![solid(red, -0.05)]), -0.1002), linear(red), "over: touching near plane");
+    assert_eq!(over(&held(vec![]), -5.0), bare, "over: behind the wall");
+    assert_near(over(&held(vec![]), -2.0), linear(blue), "over: before the wall");
+    assert_near(over(&held(vec![solid(red, -0.05)]), -0.2), linear(red), "over: behind what is held");
+}
+
 fn color(rgb: [f32; 3]) -> MaterialDescription {
     MaterialDescription::Color(vec4(rgb[0], rgb[1], rgb[2], 1.0))
 }
@@ -465,7 +531,7 @@ impl<'a> Harness<'a> {
             gl.tex_storage_2d(glow::TEXTURE_2D, 1, glow::RGBA32F, 1, 1);
             let depth = gl.create_renderbuffer().expect("renderbuffer");
             gl.bind_renderbuffer(glow::RENDERBUFFER, Some(depth));
-            gl.renderbuffer_storage(glow::RENDERBUFFER, glow::DEPTH_COMPONENT24, 1, 1);
+            gl.renderbuffer_storage(glow::RENDERBUFFER, glow::DEPTH24_STENCIL8, 1, 1);
             let fbo = gl.create_framebuffer().expect("fbo");
             gl.bind_framebuffer(glow::FRAMEBUFFER, Some(fbo));
             gl.framebuffer_texture_2d(
@@ -477,7 +543,7 @@ impl<'a> Harness<'a> {
             );
             gl.framebuffer_renderbuffer(
                 glow::FRAMEBUFFER,
-                glow::DEPTH_ATTACHMENT,
+                glow::DEPTH_STENCIL_ATTACHMENT,
                 glow::RENDERBUFFER,
                 Some(depth),
             );
@@ -511,6 +577,28 @@ impl<'a> Harness<'a> {
             Viewport::new(1, 1),
             DebugRenderMode::Default,
         );
+        self.read()
+    }
+
+    /// `over` added to the picture `pixel` just drew.
+    fn over(&self, drawn: &Frame, over: &Frame) -> [f32; 3] {
+        render_over(
+            self.gl,
+            "#version 410",
+            Arc::new(AssetCache::new()),
+            &self.context,
+            over,
+            drawn.close_up.as_deref(),
+            &over.camera,
+            None,
+            FrameTime { tts: 0.0, dts: 0.0 },
+            Viewport::new(1, 1),
+        );
+        self.read()
+    }
+
+    fn read(&self) -> [f32; 3] {
+        let gl = self.gl;
         let mut pixel = [0f32; 4];
         unsafe {
             gl.read_pixels(

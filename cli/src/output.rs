@@ -61,13 +61,7 @@ impl CodedError {
         std::io::Error::other(CodedError {
             code: error.code,
             message: format!("{context}{}", error.render()),
-            at: Some(Place {
-                file: error.path.display().to_string(),
-                line: error.line,
-                col: error.col,
-                end_line: error.end_line,
-                end_col: error.end_col,
-            }),
+            at: Some(Place::of(&error)),
         })
     }
 
@@ -90,6 +84,26 @@ pub struct Place {
     col: usize,
     end_line: usize,
     end_col: usize,
+}
+
+impl Place {
+    fn of(error: &ProjectError) -> Place {
+        Place {
+            file: error.path.display().to_string(),
+            line: error.line,
+            col: error.col,
+            end_line: error.end_line,
+            end_col: error.end_col,
+        }
+    }
+}
+
+/// Another place that explains a diagnostic, and what happened there.
+#[derive(Clone, Debug, Serialize)]
+pub struct Related {
+    #[serde(flatten)]
+    at: Place,
+    message: String,
 }
 
 impl std::fmt::Display for CodedError {
@@ -163,19 +177,13 @@ pub enum Event {
         severity: Severity,
         #[serde(serialize_with = "code_name")]
         code: Code,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        file: Option<String>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        line: Option<usize>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        col: Option<usize>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        end_line: Option<usize>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        end_col: Option<usize>,
+        #[serde(flatten)]
+        at: Option<Place>,
         message: String,
         #[serde(skip_serializing_if = "Option::is_none")]
         source_line: Option<String>,
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        related: Vec<Related>,
     },
     /// The wasm dev server bound and is serving.
     #[cfg(feature = "web")]
@@ -340,14 +348,19 @@ impl Event {
         Event::Diagnostic {
             severity,
             code: error.code,
-            file: Some(error.path.display().to_string()),
-            line: Some(error.line),
-            col: Some(error.col),
-            end_line: Some(error.end_line),
-            end_col: Some(error.end_col),
+            at: Some(Place::of(&error)),
             message: error.message,
             source_line,
+            related: Vec::new(),
         }
+    }
+
+    /// This diagnostic, with `cause`'s place among its related ones.
+    pub fn caused_by(mut self, cause: &ProjectError) -> Event {
+        if let Event::Diagnostic { related, .. } = &mut self {
+            related.push(Related { at: Place::of(cause), message: cause.message.clone() });
+        }
+        self
     }
 
     /// The event for the error that ends a command.
@@ -386,12 +399,27 @@ pub trait Renderer: Send + Sync {
 }
 
 /// ndjson: one compact JSON object per line, flushed. No color, ever.
-pub struct JsonRenderer;
+pub struct JsonRenderer {
+    primary_span: bool,
+}
 
 impl Renderer for JsonRenderer {
     fn render(&self, event: &Event) {
         let mut out = std::io::stdout().lock();
-        if serde_json::to_writer(&mut out, event).is_ok() {
+        // Keep --json byte-compatible. The diagnostic format also groups
+        // the existing flat location under the same shape as a related span.
+        #[derive(Serialize)]
+        struct Located<'a> {
+            #[serde(flatten)]
+            event: &'a Event,
+            primary: &'a Place,
+        }
+        let result = match event {
+            Event::Diagnostic { at: Some(primary), .. } | Event::Error { at: Some(primary), .. }
+                if self.primary_span => serde_json::to_writer(&mut out, &Located { event, primary }),
+            _ => serde_json::to_writer(&mut out, event),
+        };
+        if result.is_ok() {
             let _ = out.write_all(b"\n");
             let _ = out.flush();
         }
@@ -470,9 +498,7 @@ impl PlainRenderer {
             }
             Event::Diagnostic {
                 severity,
-                file,
-                line,
-                col,
+                at,
                 message,
                 source_line,
                 ..
@@ -481,15 +507,12 @@ impl PlainRenderer {
                     Severity::Error => "error".red().bold(),
                     Severity::Warning => "warning".yellow().bold(),
                 };
-                let loc = match (file, line, col) {
-                    (Some(f), Some(l), Some(c)) => format!("{f}:{l}:{c}: "),
-                    (Some(f), _, _) => format!("{f}: "),
-                    _ => String::new(),
-                };
+                let loc = at.as_ref().map_or_else(String::new, |at| {
+                    format!("{}:{}:{}: ", at.file, at.line, at.col)
+                });
                 let mut out = vec![format!("{label}: {}{message}", loc.dimmed())];
-                // rustc-style source line + caret, when we resolved the line.
-                if let (Some(src), Some(l), Some(c)) = (source_line, line, col) {
-                    out.extend(caret_block(src, *l, *c, *severity));
+                if let (Some(src), Some(at)) = (source_line, at) {
+                    out.extend(caret_block(src, at.line, at.col, *severity));
                 }
                 out
             }
@@ -777,7 +800,8 @@ fn log_level(verbose: bool) -> log::LevelFilter {
 /// Select and install the process-wide renderer from the global flags +
 /// environment. Called once at startup, before any command logic runs. See
 /// `docs/cli-output.md` for the selection table.
-pub fn init(json: bool, quiet: bool, no_color: bool, ascii: bool, verbose: bool) {
+pub fn init(json: bool, primary_span: bool, quiet: bool, no_color: bool, ascii: bool, verbose: bool) {
+    let json = json || primary_span;
     // Color only on a real TTY, and never under NO_COLOR / --no-color / CI /
     // --json. Enforced globally so no code path can leak ANSI.
     let color = !json
@@ -796,7 +820,7 @@ pub fn init(json: bool, quiet: bool, no_color: bool, ascii: bool, verbose: bool)
     // output). Every machine-facing path — --json, --quiet, non-TTY, CI,
     // NO_COLOR, --no-color — keeps the plain/json renderer, byte-for-byte.
     let renderer: Box<dyn Renderer> = if json {
-        Box::new(JsonRenderer)
+        Box::new(JsonRenderer { primary_span })
     } else if quiet {
         Box::new(PlainRenderer { quiet })
     } else if color {

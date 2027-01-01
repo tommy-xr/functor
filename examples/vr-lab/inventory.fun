@@ -26,7 +26,7 @@ let play = (m0: Game.Model, script: List<Step>): List<Game.Model> =>
     |> List.fold((acc, x) =>
          match acc with
          | [m, ..rest] =>
-           let xr = { head: Option.Some(Hips.headAt(x.turn, 0.0)), left: x.l, right: x.r } in
+           let xr = { body: Option.None, head: Option.Some(Hips.headAt(x.turn, 0.0)), left: x.l, right: x.r } in
            let (next, _) = Game.step({ m with xr: Option.Some(xr) }, Stations.inventory, Game.noWorld, (p) => p, List.length(acc) * dt, dt) in
            [next, m, ..rest]
          | [] => [],
