@@ -223,6 +223,13 @@ fn plain_test_follows_a_replay_link_and_reports_a_broken_one() {
     assert!(passed && text.contains("linked.json"), "{text}");
 }
 
+fn keep_replay(project: &Path, text: &str, name: &str) {
+    let (_, file) = text.split_once("--replay '").expect(text);
+    let replays = project.join("replays");
+    std::fs::create_dir(&replays).unwrap();
+    std::fs::copy(file.split_once('\'').unwrap().0, replays.join(name)).unwrap();
+}
+
 #[test]
 fn play_and_committed_replays_use_shared_modules() {
     let (dir, project) = project(&GAME.replace("let init = 0.0", "let init = Common.initial"));
@@ -247,4 +254,60 @@ fn play_and_committed_replays_use_shared_modules() {
     std::fs::write(module, "let initial = 0.0").unwrap();
     let (passed, text) = test(dir.path(), &[]);
     assert!(passed && text.contains("start.json"), "{text}");
+}
+
+#[test]
+fn a_missing_save_replays_from_the_project() {
+    let source = r#"
+type Msg = | Loaded(slot: Option.t<float>)
+let init = 0.0
+let tick = (m, dt, tts) =>
+  if m == 0.0 && dt > 0.0 then
+    (1.0, Effect.batch([Persistence.save("score", 7.0), Persistence.load("score", Loaded)]))
+  else m
+let update = (m, msg) => match msg with | Loaded(slot) => Option.defaultValue(-1.0, slot)
+let invariant = (m) => m >= 0.0
+let draw = (m, tts) => Frame.create2D(Camera2D.create(20.0, 12.0), Sprite.circle(Color.rgb(1.0, 0.4, 0.7), 1.0))
+"#;
+    let (dir, project) = project(source);
+    let (passed, text) = test_play(dir.path(), &["--games", "2"]);
+    assert!(!passed && text.contains("Persistence.load #1"), "{text}");
+    keep_replay(&project, &text, "score.json");
+    let (passed, text) = test(dir.path(), &[]);
+    assert!(!passed && text.contains("score.json") && text.contains("Persistence.load #1"), "{text}");
+    // An edit can fail before the load the replay names.
+    std::fs::write(project.join("game.fun"), source.replace("m >= 0.0", "m > 0.0")).unwrap();
+    let (passed, text) = test(dir.path(), &[]);
+    assert!(!passed && text.contains("invariant") && !text.contains("Persistence.load #1"), "{text}");
+    std::fs::write(project.join("game.fun"), source.replace("-1.0", "1.0")).unwrap();
+    let (passed, text) = test(dir.path(), &[]);
+    assert!(passed, "{text}");
+}
+
+#[test]
+fn a_late_preload_replays_from_the_project() {
+    let source = r#"
+type Msg = | Background | Ready
+let init = 0.0
+let tick = (m, dt, tts) =>
+  if dt == 0.0 || m < 0.0 then m
+  else if m == 0.0 then (1.0, Effect.batch([
+    Effect.preload(Asset.model("sky.glb")),
+    Effect.preloadThen(Asset.model("land.glb"), Background),
+    Effect.preloadThen(Asset.model("ship.glb"), Ready)]))
+  else m + 1.0
+let update = (m, msg) => match msg with | Background => m | Ready => -1.0
+let invariant = (m) => m < 4.0
+let draw = (m, tts) => Frame.create2D(Camera2D.create(20.0, 12.0), Sprite.circle(Color.rgb(1.0, 0.4, 0.7), 1.0))
+"#;
+    let (dir, project) = project(source);
+    let (passed, text) = test_play(dir.path(), &["--games", "5"]);
+    let delay = "Effect.preloadThen #2 callback delayed by 3 steps";
+    assert!(!passed && text.contains(delay), "{text}");
+    keep_replay(&project, &text, "ship.json");
+    let (passed, text) = test(dir.path(), &[]);
+    assert!(!passed && text.contains("ship.json") && text.contains(delay), "{text}");
+    std::fs::write(project.join("game.fun"), source.replace("m < 4.0", "m < 5.0")).unwrap();
+    let (passed, text) = test(dir.path(), &[]);
+    assert!(passed, "{text}");
 }

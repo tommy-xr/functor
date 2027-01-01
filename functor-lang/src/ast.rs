@@ -110,13 +110,18 @@ pub struct ExpectDecl {
     pub span: Span,
 }
 
-/// One `x in source` binder of an `expect forall`: `source` is a `List`
-/// (every element) or a `Gen.t` (edge cases, then seeded samples).
+/// One `x in source` or `x: T` binder of an `expect forall`.
 #[derive(Debug)]
 pub struct ForallBinder {
     pub name: String,
-    pub source: Expr,
+    pub source: ForallSource,
     pub span: Span,
+}
+
+#[derive(Debug)]
+pub enum ForallSource {
+    Explicit(Expr),
+    Derived(TypeName),
 }
 
 /// `let name : Type` in a `.funi` — a value signature with no body —
