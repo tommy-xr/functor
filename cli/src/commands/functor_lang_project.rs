@@ -3372,10 +3372,14 @@ mod tests {
         std::fs::remove_dir_all(&root).unwrap();
     }
 
+    // Both loopback tests use the process-wide cache and legacy upload slot.
+    static ASSET_TEST: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     /// An asset over a device link's frame goes in parts the runtime puts
     /// back together; a small one, or one to a pre-v40 runtime, goes whole.
     #[test]
     fn a_large_asset_is_pushed_in_parts() {
+        let _guard = ASSET_TEST.lock().unwrap();
         use functor_runtime_common::debug_protocol::{
             encode_project_asset, DebugRequest, MAX_ASSET_BYTES,
         };
@@ -3420,6 +3424,7 @@ mod tests {
     /// upload that is not the bytes its manifest named is not kept.
     #[test]
     fn a_push_sends_only_what_the_headset_lacks() {
+        let _guard = ASSET_TEST.lock().unwrap();
         use functor_runtime_common::debug_protocol::{encode_project_asset, DebugRequest};
         use functor_runtime_common::push_cache;
         let store = tempfile::tempdir().unwrap();
