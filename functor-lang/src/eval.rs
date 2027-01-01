@@ -527,6 +527,7 @@ pub fn run_with_host(
         call_depth: 0,
         fuel: None,
         cancel: None,
+        host_checks: host_checks(module),
         brand_ops: BrandOps::default(),
         brand_ops_complete: true,
         constants: HashMap::default(),
@@ -554,6 +555,9 @@ pub struct ExpectReport {
     /// For a red `expect forall`: the binder values of the first failing
     /// case, shrunk, rendered `x = 1, s = Modern` in binder order.
     pub counterexample: Option<String>,
+    /// Largest evaluator charge of a completed forall body. Excludes
+    /// generation, case dispatch and shrinking. None when no body completed.
+    pub max_case_steps: Option<u64>,
 }
 
 impl ExpectReport {
@@ -777,6 +781,7 @@ fn eval_expects<T>(
         call_depth: 0,
         fuel: budget.map(Fuel::new),
         cancel: None,
+        host_checks: host_checks(module),
         brand_ops: BrandOps::default(),
         brand_ops_complete: true,
         constants: HashMap::default(),
@@ -797,8 +802,9 @@ fn eval_expects<T>(
         .iter()
         .map(|expect| {
             interp.fuel = budget.map(Fuel::new);
-            let (outcome, counterexample) = interp.eval_expect(expect);
-            let result = ExpectReport { span: expect.span, outcome, counterexample };
+            let mut max_case_steps = None;
+            let (outcome, counterexample) = interp.eval_expect(expect, &mut max_case_steps);
+            let result = ExpectReport { span: expect.span, outcome, counterexample, max_case_steps };
             report(result, interp.views.as_deref_mut().unwrap_or(&mut ExpectViews::default()))
         })
         .collect())
@@ -813,12 +819,23 @@ fn eval_expects<T>(
 /// docs/functor-lang.md C3).
 pub struct Session {
     globals: Rc<HashMap<String, Value>>,
+    host_checks: HostChecks,
     brand_ops: BrandOps,
     /// [`Interp::constants`], kept from one [`Session::call`] to the next.
     constants: RefCell<Constants>,
     /// What [`Session::load_reusing`] learned, for the next reload to reuse;
     /// `None` from the other loaders.
     records: Option<Records>,
+}
+
+// The prelude has very few checked signatures. Avoid hashing every call's name.
+type HostChecks = Option<Rc<Vec<(String, Rc<crate::ir::HostCheck>)>>>;
+
+fn host_checks(module: &Module) -> HostChecks {
+    let checks: Vec<_> = module.signatures.iter().filter_map(|sig| {
+        sig.ensures.as_ref().map(|check| (sig.name.clone(), check.clone()))
+    }).collect();
+    (!checks.is_empty()).then(|| Rc::new(checks))
 }
 
 /// Declared unit operators, resolved to callable VALUES and keyed by the
@@ -926,6 +943,7 @@ impl Session {
             call_depth: 0,
             fuel: None,
             cancel: stop.map(|flag| (flag, 0)),
+            host_checks: host_checks(module),
             brand_ops: BrandOps::default(),
             brand_ops_complete: true,
             constants: HashMap::default(),
@@ -937,6 +955,7 @@ impl Session {
             .and_then(|_| interp.settle_unit_operators(module));
         match loaded {
             Ok(()) => Ok(Session {
+                host_checks: interp.host_checks.clone(),
                 brand_ops: interp.brand_ops.clone(),
                 constants: RefCell::default(),
                 globals: interp.globals,
@@ -997,6 +1016,7 @@ impl Session {
             call_depth: 0,
             fuel: None,
             cancel: stop.map(|flag| (flag, 0)),
+            host_checks: host_checks(module),
             brand_ops: BrandOps::default(),
             brand_ops_complete: true,
             constants: HashMap::default(),
@@ -1024,6 +1044,7 @@ impl Session {
         match loaded {
             Ok(()) => Ok((
                 Session {
+                    host_checks: interp.host_checks.clone(),
                     brand_ops: interp.brand_ops.clone(),
                     constants: RefCell::default(),
                     globals: interp.globals,
@@ -1060,6 +1081,7 @@ impl Session {
             call_depth: 0,
             fuel: None,
             cancel: None,
+            host_checks: host_checks(module),
             brand_ops: BrandOps::default(),
             brand_ops_complete: true,
             constants: HashMap::default(),
@@ -1079,6 +1101,7 @@ impl Session {
         };
         match adopt() {
             Ok(()) => Ok(Session {
+                host_checks: interp.host_checks.clone(),
                 brand_ops: interp.brand_ops.clone(),
                 constants: RefCell::default(),
                 globals: interp.globals,
@@ -1157,6 +1180,7 @@ impl Session {
             call_depth: 0,
             fuel: None,
             cancel: stop.map(|flag| (flag, 0)),
+            host_checks: self.host_checks.clone(),
             brand_ops: self.brand_ops.clone(),
             brand_ops_complete: true,
             constants: HashMap::default(),
@@ -1360,6 +1384,7 @@ struct Interp<'h> {
     /// [`CANCEL_POLL`] calls, with the count since. `None` (every frame path)
     /// costs one branch per call.
     cancel: Option<(&'h AtomicBool, u32)>,
+    host_checks: HostChecks,
     /// Declared unit operators, keyed by an operand's runtime brand tag
     /// (see [`brand_tag`]). Empty for every program that declares none, and
     /// consulted ONLY when an arithmetic operand is not a number — so plain
@@ -1482,7 +1507,7 @@ impl Interp<'_> {
     /// Evaluate one `expect`. A top-level comparison is decomposed — the two
     /// sides evaluate separately — so a failure reports both actual values.
     /// One expect's outcome, plus the failing case of a red `forall`.
-    fn eval_expect(&mut self, expect: &ExpectDef) -> (ExpectOutcome, Option<String>) {
+    fn eval_expect(&mut self, expect: &ExpectDef, max_steps: &mut Option<u64>) -> (ExpectOutcome, Option<String>) {
         if expect.binders.is_empty() {
             let outcome = self.eval_expect_body(&expect.expr, &Env::empty());
             if !matches!(outcome, ExpectOutcome::Pass) {
@@ -1490,7 +1515,7 @@ impl Interp<'_> {
             }
             return (outcome, None);
         }
-        match self.eval_forall(expect) {
+        match self.eval_forall(expect, max_steps) {
             Ok(result) => result,
             Err(e) => (ExpectOutcome::Error(e), None),
         }
@@ -1507,6 +1532,7 @@ impl Interp<'_> {
     fn eval_forall(
         &mut self,
         expect: &ExpectDef,
+        max_steps: &mut Option<u64>,
     ) -> Result<(ExpectOutcome, Option<String>), RunError> {
         // (binder index, elements) and (binder index, edges, sampler); and
         // (binder index, simpler values).
@@ -1605,7 +1631,7 @@ combinations — draw from a Gen.t for the larger domains instead"
                 for ((i, items), pick) in lists.iter().zip(mixed_radix(combo, &list_lens)) {
                     values[*i] = items[pick].clone();
                 }
-                let outcome = self.eval_forall_case(expect, &values)?;
+                let outcome = self.eval_forall_case(expect, &values, Some(max_steps))?;
                 if matches!(outcome, ExpectOutcome::Pass) {
                     continue;
                 }
@@ -1662,7 +1688,7 @@ combinations — draw from a Gen.t for the larger domains instead"
                         }
                         cases += 1;
                         let failing = std::mem::replace(&mut values[*i], value.clone());
-                        let outcome = self.eval_forall_case(expect, &values)?;
+                        let outcome = self.eval_forall_case(expect, &values, None)?;
                         // Not this value's fault, as above.
                         if matches!(&outcome, ExpectOutcome::Error(e) if self.out_of_budget(e)) {
                             return Ok(());
@@ -1696,16 +1722,39 @@ combinations — draw from a Gen.t for the larger domains instead"
         }
     }
 
+    /// Temporarily count fuel in unbounded runs. A caller's existing
+    /// budget keeps every charge, even when evaluation fails.
+    fn measure<T>(&mut self, run: impl FnOnce(&mut Self) -> T) -> (T, u64) {
+        let bounded = self.fuel.is_some();
+        let before = self.fuel.get_or_insert_with(|| Fuel::new(u64::MAX)).remaining;
+        let value = run(self);
+        let after = self.fuel.expect("counter active").remaining;
+        if !bounded {
+            self.fuel = None;
+        }
+        (value, before - after)
+    }
+
     fn eval_forall_case(
         &mut self,
         expect: &ExpectDef,
         values: &[Value],
+        max_steps: Option<&mut Option<u64>>,
     ) -> Result<ExpectOutcome, RunError> {
         self.charge(1, expect.span)?;
         let env = Env::empty().child(
             expect.binders.iter().zip(values).map(|(b, v)| (b.binding, v.clone())).collect(),
         );
-        let outcome = self.eval_expect_body(&expect.expr, &env);
+        let body = |this: &mut Self| this.eval_expect_body(&expect.expr, &env);
+        let outcome = if let Some(max_steps) = max_steps {
+            let (outcome, steps) = self.measure(body);
+            if !matches!(outcome, ExpectOutcome::Error(_)) {
+                *max_steps = (*max_steps).max(Some(steps));
+            }
+            outcome
+        } else {
+            body(self) // Shrinking does not extend the sample.
+        };
         if let (Some(views), [Value::Number(n)], ExpectOutcome::Pass) = (&mut self.views, values, &outcome) {
             // Only drawable samples should influence the sweep direction or limit.
             if let (Some(renderable), Some(view)) = (views.renderable, views.candidate.take()) {
@@ -2949,9 +2998,44 @@ definition (a top-level initializer may only use globals defined above it)",
                 span,
             }),
         };
+        let result = if let (Some(checks), Ok(value)) = (&self.host_checks, &result) {
+            let name = match &callee {
+                Value::HostFn(path) => Some(path.as_ref()),
+                Value::Builtin(b) => Some(builtin_name(*b)),
+                _ => None,
+            };
+            let found = name.and_then(|name| {
+                let (_, check) = checks.iter().find(|(n, _)| n == name)?;
+                Some((name, check.clone()))
+            });
+            match found {
+                Some((name, check)) => self.check_host_result(name, check, value).and(result),
+                None => result,
+            }
+        } else {
+            result
+        };
         self.call_depth -= 1;
         self.trace_exit(&callee, &result);
         result
+    }
+
+    #[inline(never)]
+    fn check_host_result(
+        &mut self,
+        name: &str,
+        check: Rc<crate::ir::HostCheck>,
+        value: &Value,
+    ) -> Result<(), RunError> {
+        let env = Env::empty().bind(check.result, value.clone());
+        if self.eval_predicate("ensures", &check.predicate, &env)?.0 {
+            return Ok(());
+        }
+        Err(RunError {
+            message: format!("contract of `{name}` failed: `ensures {}` — returned {}",
+                check.text, bounded_display(value, CONTRACT_VALUE_BYTES)),
+            span: check.span,
+        })
     }
 
     /// A closure's parameters bound to `args` (counts already match). Out of

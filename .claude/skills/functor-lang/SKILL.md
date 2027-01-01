@@ -701,6 +701,13 @@ expect (                                      // any expression works — a
 
 ### Properties (`expect forall`)
 
+For each property, `test` reports the largest evaluator step count observed
+in a completed case body, including a false result. Generation, case dispatch
+and shrinking are excluded. An empty domain has no measurement. Steps count
+calls, container creation and charged bulk work such as list construction
+and structural equality. The maximum covers the cases run. It gives neither
+a wall-clock time nor a guarantee for unseen inputs.
+
 `expect forall (x in src, …) => <bool-expr>` checks a property over many
 inputs. A source is a `List` (EVERY element runs) or a `Gen.t` (edge cases
 first, then seeded samples, up to 100 cases total across the gen binders, or
@@ -808,6 +815,15 @@ let withdraw = (acct: Account, amt: float): Account
 - A contract takes one more eval level per call, so a recursive function meets
   the depth cap sooner (a bare tail call: 83 deep, not 126).
 
+### Host result checks
+
+A `.funi` function returning float, bool or string may add one result check,
+for example `let length : (t) => float ensures result >= 0.0`. Use
+`result`, literals, comparisons, arithmetic and boolean operators. Combine
+conditions with `&&`. Arguments and other calls are unavailable. A checked
+call validates a successful return and reports violations at the interface
+clause. Erasing contracts removes these checks too.
+
 ### Checking contracts and properties
 
 After adding a check, plant a bug in the body (or pass an invalid argument
@@ -899,6 +915,11 @@ at step 5: `invariant` failed — model: { …, health: -5 }
   second, and so on. Repeated subscriptions to a live key count once.
   The next step delivers `Net.Error` with the client ID or zero for a failed
   bind. Version 6 records the attempt number in `refused_connection`.
+- Game 4 opens the first connection 30 steps late. Game 5 opens it on the
+  next step and drops it 30 steps later. Games 6 and 7 do the same for the
+  second attempt, and so on. A listener gets one simulated peer. Shrinking
+  tries an earlier open and a shorter connection. Version 7 records the
+  attempt and both delays in `connection` (zero lifetime keeps it open).
 - Starting with game 6, the runner also fails one worker job before it runs.
   Game 6 fails the first job, game 7 the second, and so on across `File.load`,
   `Job.run` and `Nav.path`. Cancelled jobs and dropped duplicates don't count.
@@ -915,7 +936,7 @@ at step 5: `invariant` failed — model: { …, health: -5 }
       every other HTTP request: fails
   ```
 - Nothing leaves the run: saves live in memory, HTTP requests are never sent,
-  connections never open, assets report loaded, and sounds finish after half a second.
+  connections use no sockets, assets report loaded, and sounds finish after half a second.
   Terrain is read from the project; a heightmap it can't read stops the run.
   With `--play`, `test` doesn't regenerate `assets.fun`: run `import` after
   changing assets.

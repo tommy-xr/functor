@@ -1051,6 +1051,19 @@ fn check_impl(
     for sig in &module.signatures {
         checker.annot_vars.clear();
         let ty = checker.resolve_type(&sig.ty, true);
+        if let (Some(check), Type::Fn(_, result)) = (&sig.ensures, &ty) {
+            // Checking a generic result against a literal could specialize the signature.
+            if matches!(result.as_ref(), Type::Float | Type::Bool | Type::String) {
+                checker.locals.insert(check.result.0, *result.clone());
+                checker.expect(&check.predicate, &Type::Bool, "`ensures`");
+            } else {
+                checker.diag(
+                    Code::TypeMismatch,
+                    check.span,
+                    "host `ensures` requires a float, bool or string result".into(),
+                );
+            }
+        }
         let scheme = checker.generalize(&ty);
         checker.signatures.insert(sig.name.clone(), scheme);
     }

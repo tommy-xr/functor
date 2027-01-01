@@ -264,6 +264,19 @@ pub struct HostFaults {
     /// One-based across connection and listener attempts.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub refused_connection: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub connection: Option<ConnectionTiming>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ConnectionTiming {
+    /// Count attempts as for `refused_connection`.
+    pub attempt: u64,
+    /// Extra steps before the connection opens.
+    pub late: u32,
+    /// Steps to stay open. Zero keeps the connection up.
+    pub disconnect_after: u32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -277,7 +290,9 @@ pub struct LatePreload {
 
 /// Use the oldest version that can play every fault in this file.
 fn replay_version(faults: &[Fault], host: HostFaults) -> u32 {
-    if host.refused_connection.is_some() {
+    if host.connection.is_some() {
+        7
+    } else if host.refused_connection.is_some() {
         6
     } else if host.failed_job.is_some() {
         5
@@ -339,6 +354,14 @@ impl Replay {
         if replay.host.refused_connection == Some(0) {
             return Err("refused_connection counts from 1".into());
         }
+        if let Some(conn) = replay.host.connection {
+            if conn.attempt == 0 || replay.host.refused_connection == Some(conn.attempt) {
+                return Err("connection needs a positive attempt that isn't refused".into());
+            }
+            if conn.late > STEPS || conn.disconnect_after > STEPS {
+                return Err(format!("connection delays cannot exceed {STEPS} steps"));
+            }
+        }
         if replay.host.failed_job == Some(0) {
             return Err("failed_job counts from 1".into());
         }
@@ -382,6 +405,12 @@ pub fn search(game: &Game, games: u64) -> Result<Option<Found>, String> {
         // After game one, miss load 1, delay preload 1, miss load 2, and so on.
         let host = HostFaults {
             refused_connection: (n > 1).then_some(n - 1),
+            // Try a late open and a dropped peer on each successive endpoint.
+            connection: (n >= 4).then(|| ConnectionTiming {
+                attempt: n / 2 - 1,
+                late: if n % 2 == 0 { 30 } else { 0 },
+                disconnect_after: if n % 2 == 0 { 0 } else { 30 },
+            }),
             // Exercise the first two saves and preloads before adding worker failures.
             failed_job: (n > 5).then(|| n - 5),
             missing_load: (n % 2 == 0).then_some(n / 2),
@@ -502,7 +531,7 @@ struct Progress {
     host: HostFaults,
     preloads: u64,
     connection_attempts: u64,
-    clients: i32,
+    last_connection_id: i32,
 }
 
 /// Play `acts` and `faults` for up to `steps` steps on a fresh thread, whose
@@ -568,6 +597,8 @@ enum Completion {
     Preload(u64),
     Http(u64, Answer),
     Refused(String, i32),
+    Connected(String, Option<i32>, ConnectionTiming),
+    Disconnected(String, i32),
 }
 
 struct Player<'a> {
@@ -777,6 +808,24 @@ impl<'a> Player<'a> {
                     let message = if id == 0 { "simulated bind failure" } else { "simulated connection refusal" };
                     self.game.net_push_conn_error(key, id, message.into());
                 }
+                Completion::Connected(key, client, timing) => {
+                    let mut progress = progress.lock().expect("this thread's own");
+                    // A listener assigns an ID only when the peer arrives.
+                    let id = client.unwrap_or_else(|| {
+                        progress.last_connection_id += 1;
+                        progress.last_connection_id
+                    });
+                    progress.host.connection = Some(ConnectionTiming { disconnect_after: 0, ..timing });
+                    drop(progress);
+                    if timing.disconnect_after > 0 {
+                        self.due.push((step + timing.disconnect_after, Completion::Disconnected(key.clone(), id)));
+                    }
+                    self.game.net_push_connected(key, id);
+                }
+                Completion::Disconnected(key, id) => {
+                    progress.lock().expect("this thread's own").host.connection = self.host.connection;
+                    self.game.net_push_disconnected(key, id);
+                }
                 Completion::Http(token, answer) => {
                     let token = token as i32;
                     match answer {
@@ -808,22 +857,32 @@ impl<'a> Player<'a> {
                 }
                 (step + 1 + delay.map_or(0, |d| d.late), c)
             }
-            Completion::Http(..) | Completion::Refused(..) => unreachable!("networking is collected separately"),
+            _ => unreachable!("networking is collected separately"),
         }));
         // As on native, each client attempt gets an ID. A failed bind uses zero.
         for command in connections {
-            let (key, id) = match command {
+            let (key, client) = match command {
                 ConnCommand::Connect { key, .. } => {
-                    progress.clients += 1;
-                    (key, progress.clients)
+                    progress.last_connection_id += 1;
+                    (key, Some(progress.last_connection_id))
                 }
-                ConnCommand::Listen { key, .. } => (key, 0),
-                _ => continue,
+                ConnCommand::Listen { key, .. } => (key, None),
+                ConnCommand::CloseKey { key } => {
+                    // A later subscription can reuse this key. Discard stale events.
+                    self.due.retain(|(_, event)| !matches!(event,
+                        Completion::Connected(k, ..) | Completion::Disconnected(k, _) |
+                        Completion::Refused(k, _) if k == &key));
+                    continue;
+                }
+                // The game producer closes subscriptions by key. No peer handles sends.
+                ConnCommand::CloseConn { .. } | ConnCommand::Send { .. } => continue,
             };
             progress.connection_attempts += 1;
             if self.host.refused_connection == Some(progress.connection_attempts) {
                 progress.host.refused_connection = self.host.refused_connection;
-                self.due.push((step + 1, Completion::Refused(key, id)));
+                self.due.push((step + 1, Completion::Refused(key, client.unwrap_or(0))));
+            } else if let Some(timing) = self.host.connection.filter(|c| c.attempt == progress.connection_attempts) {
+                self.due.push((step + 1 + timing.late, Completion::Connected(key, client, timing)));
             }
         }
         let requests = &mut progress.requests;
@@ -915,6 +974,25 @@ pub fn shrink(game: &Game, mut found: Found) -> Found {
     // so each index is checked again.
     loop {
         let before = (found.acts.clone(), found.faults.clone(), found.failure.host);
+        if found.failure.host.connection.is_some() {
+            let mut candidate = found.clone();
+            candidate.failure.host.connection = None;
+            attempt(&mut found, candidate);
+        }
+        // Try keeping the peer up, then shorter lifetimes and earlier opens.
+        for lifetime in [true, false] {
+            let Some(conn) = found.failure.host.connection else { break };
+            let mut less = if lifetime { conn.disconnect_after } else { conn.late };
+            while less > 0 {
+                let Some(mut conn) = found.failure.host.connection else { break };
+                let delay = if lifetime { &mut conn.disconnect_after } else { &mut conn.late };
+                *delay = delay.saturating_sub(less);
+                let mut candidate = found.clone();
+                candidate.failure.host.connection = Some(conn);
+                attempt(&mut found, candidate);
+                less /= 2;
+            }
+        }
         if found.failure.host.refused_connection.is_some() {
             let mut candidate = found.clone();
             candidate.failure.host.refused_connection = None;
