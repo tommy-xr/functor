@@ -825,24 +825,23 @@ value `config` doesn't use"
             }
         }
 
-        if run.total() == 0 {
+        let (total, passed, failed) = (run.total(), run.passed(), run.failed());
+        if let Some(dir) = media {
+            self.write_views(directory, dir, run.cases)?;
+        }
+        if total == 0 {
             emit(Event::Info {
                 message: "no `expect` tests found".to_string(),
             });
             return Ok(());
         }
-        let (passed, failed) = (run.passed(), run.failed());
         if failed > 0 {
-            if let Some(dir) = media {
-                self.write_views(directory, dir, run.cases)?;
-            }
             return Err(Error::other(format!(
-                "{} expect(s): {passed} passed, {failed} failed",
-                passed + failed
+                "{total} expect(s): {passed} passed, {failed} failed"
             )));
         }
         emit(Event::Info {
-            message: format!("{} expect(s): {passed} passed", run.total()),
+            message: format!("{total} expect(s): {passed} passed"),
         });
         Ok(())
     }
@@ -855,13 +854,16 @@ value `config` doesn't use"
     ) -> Result<(), Error> {
         use functor_runtime_common::{play_test::Picture, FrameTime};
         let cwd = std::env::current_dir()?;
+        // Keep prior evidence separate, even when every test now passes.
         let output = cwd.join(output);
+        std::fs::create_dir_all(&output)?;
+        let run = tempfile::Builder::new().prefix("run-").tempdir_in(output)?;
         for (index, case) in cases.into_iter().enumerate() {
             let Some(failure) = case.failure else { continue };
             if case.frames.is_empty() {
                 continue;
             }
-            let path = output.join(format!("expect-{}", index + 1));
+            let path = run.path().join(format!("expect-{}", index + 1));
             let picture = Picture {
                 step: case.frames.len() as u32 - 1,
                 heading: format!("EXPECT FAILED AT LINE {}", case.line),
@@ -871,21 +873,14 @@ value `config` doesn't use"
                     (frame, FrameTime { tts: i as f32 / 20.0, dts: 0.05 })
                 }).collect(),
             };
-            // Only publish files from this run, even if an older pair exists.
-            std::fs::create_dir_all(&output)?;
-            let temp = tempfile::tempdir_in(&output)?;
-            let staged = temp.path().join("picture");
             std::env::set_current_dir(directory)?;
-            functor_runtime_desktop::write_failure(&self.entry, picture, staged.clone());
+            functor_runtime_desktop::write_failure(&self.entry, picture, path.clone());
             std::env::set_current_dir(&cwd)?;
-            if !staged.with_extension("png").is_file() || !staged.with_extension("gif").is_file() {
+            if !path.with_extension("png").is_file() || !path.with_extension("gif").is_file() {
                 return Err(Error::other(format!("could not draw {}", path.display())));
             }
-            for ext in ["png", "gif"] {
-                std::fs::rename(staged.with_extension(ext), path.with_extension(ext))?;
-            }
-            emit(Event::Info { message: format!("{}.png and {}.gif", path.display(), path.display()) });
         }
+        emit(Event::Info { message: format!("Test media in {}", run.keep().display()) });
         Ok(())
     }
 
