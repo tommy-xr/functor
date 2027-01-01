@@ -147,7 +147,10 @@ impl Found<'_> {
                 ..control(*slot, TEXT_INPUT)
             }),
             View::Column(items) | View::Row(items) => items.iter().for_each(|item| self.view(item)),
-            View::Panel { child, .. } | View::Disabled(child) => self.view(child),
+            View::Panel { child, .. }
+            | View::Padding { child, .. }
+            | View::Gap { child, .. }
+            | View::Disabled(child) => self.view(child),
             View::Empty | View::Text { .. } | View::Progress { .. } => {}
         }
     }

@@ -1720,6 +1720,12 @@ they are driven headlessly through the debug server —
 `Attr.onClick`/`onInput` via `{"type":"webview_event","slot":0,…}` numbered
 across the whole webview tree. All of them require an `update` hook, and — like
 `Sub.every`'s message — the msg↔`update` type link is a runtime check.
+`Ui.column(items) |> Ui.gap(6.0) |> Ui.padding(12.0) |> Ui.panel(Ui.topLeft())`
+sets row and column spacing inside the panel and insets all four edges.
+Both clamp to 0–127 points. Padding rounds to whole points. Nested gaps
+override outer ones. Each panel starts a fresh layout. Spacing stays fixed
+on narrow and wide screens, so long labels can extend offscreen.
+
 `view |> Ui.disabled(cond)` greys out a subtree's widgets and REFUSES their
 events (clicks, injected `ui_event`s, replays) against the last rendered view —
 keep the matching guard in `update`, since two clicks before the next frame both

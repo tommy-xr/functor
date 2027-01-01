@@ -5479,6 +5479,19 @@ fn register_ui_widgets(reg: &mut crate::host_registry::Registry) {
     reg.fn1("Ui.row", "Ui.row([view, …])", |views: Vec<FunctorLangView>| {
         FunctorLangView(View::Row(views.into_iter().map(|v| v.0).collect()))
     });
+    // egui margins store whole points in an i8.
+    reg.fn2("Ui.padding", "Ui.padding(points, view)", |points: f64, view: FunctorLangView| {
+        FunctorLangView(View::Padding {
+            points: points.round().clamp(0.0, 127.0) as i8,
+            child: Box::new(view.0),
+        })
+    });
+    reg.fn2("Ui.gap", "Ui.gap(points, view)", |points: f64, view: FunctorLangView| {
+        FunctorLangView(View::Gap {
+            points: points.clamp(0.0, 127.0) as f32,
+            child: Box::new(view.0),
+        })
+    });
     // View LAST (subject-last), so it pipes:
     // `Ui.column([…]) |> Ui.panel(Ui.topLeft())`.
     reg.fn2(
@@ -17047,6 +17060,22 @@ the game dir"
         assert!(matches!(&handlers[0], UiHandler::Disabled));
         assert!(matches!(&handlers[1], UiHandler::Msg(m) if m.to_string() == "Sell"));
         assert!(matches!(&handlers[2], UiHandler::Disabled));
+    }
+
+    #[test]
+    fn ui_spacing_keeps_disabled_handlers_and_round_trips() {
+        let _ = take_ui_handlers();
+        let value = eval(
+            "type Msg = | Buy\n\
+             let main = () => Ui.row([Ui.button(\"Buy\", Buy)])\n\
+               |> Ui.gap(-1.0) |> Ui.padding(200.0) |> Ui.disabled(true)",
+        );
+        let view = view_value(&value).unwrap();
+        let json = serde_json::to_string(view).unwrap();
+        assert_eq!(json, r#"{"Disabled":{"Padding":{"points":127,"child":{"Gap":{"points":0.0,"child":{"Row":[{"Button":{"slot":0,"label":"Buy"}}]}}}}}}"#);
+        assert_eq!(&serde_json::from_str::<View>(&json).unwrap(), view);
+        assert!(view.has_widgets());
+        assert!(matches!(&take_ui_handlers()[..], [UiHandler::Disabled]));
     }
 
     // Ui.progress clamps to [0, 1] at construction; a non-finite fraction
