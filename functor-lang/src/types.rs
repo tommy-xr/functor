@@ -293,7 +293,7 @@ fn pattern_var_bindings(pattern: &Pattern, f: &mut impl FnMut(u32)) {
 }
 
 /// Is `pattern` (a tuple/ctor sub-pattern) irrefutable — matching any value of
-/// the right type? Names and `_` are; a literal sub-pattern is not. Used by
+/// the right type? Only names and `_` count here. Used by
 /// exhaustiveness: a tuple/ctor arm only counts as a catch-all / as covering
 /// its constructor when every sub-pattern is irrefutable.
 fn sub_pattern_irrefutable(pattern: &Pattern) -> bool {
@@ -813,6 +813,7 @@ pub fn builtin_signature(b: Builtin) -> Type {
         // Subject-LAST. Debug.log : (String, 'a) => 'a — label first, subject
         // last; logs `label: subject` and returns the subject unchanged (Var(0)
         // is generic, so it's transparent in a pipe).
+        Builtin::DebugView => func(vec![Var(0)], Var(0)),
         Builtin::DebugLog => func(vec![String, Var(0)], Var(0)),
         // Bits.* — u32 values as floats; shift/test/extract are subject-LAST.
         Builtin::BitsComplement | Builtin::BitsPopcount => func(vec![Float], Float),
@@ -3391,7 +3392,7 @@ value is {scrutinee} — it can never match",
                         );
                     }
                     for (arg, elem) in args.iter().zip(elems.iter()) {
-                        self.check_pattern(arg, elem);
+                        self.check_pattern_constraining(arg, elem, constrain);
                     }
                 }
                 Type::Unknown => {
@@ -3464,7 +3465,7 @@ is {other}"
                     }
                     // Lowering fixed the pattern's arity to the declaration.
                     for (sub, field_ty) in args.iter().zip(&field_tys) {
-                        self.check_pattern(sub, field_ty);
+                        self.check_pattern_constraining(sub, field_ty, constrain);
                     }
                 }
                 // Unreachable (lowering rejects unknown constructors) —

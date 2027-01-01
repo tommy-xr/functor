@@ -511,6 +511,31 @@ fn no_clauses_leave_no_trace() {
 }
 
 #[test]
+fn a_contract_points_to_the_first_false_conjunct() {
+    let def = "let f = (x: float) requires x > 0.0 && (x < 5.0 && x < 4.0) => x";
+    let (msg, at) = call(def, "f(5.0)").unwrap_err();
+    assert_eq!(at, "x < 5.0");
+    assert!(msg.contains("(5 < 5)"), "{msg}");
+    assert_eq!(call(def, "f(0.0)").unwrap_err().1, "x > 0.0");
+    assert_eq!(call(def, "f(3.0)").unwrap(), "3");
+
+    let def = "let f = (x: float) ensures true && result > 0.0 && result < 4.0 => x";
+    let (msg, at) = call(def, "f(6.0)").unwrap_err();
+    assert_eq!(at, "result < 4.0");
+    assert!(msg.contains("(6 < 4)") && msg.ends_with("returned 6"), "{msg}");
+}
+
+#[test]
+fn a_contract_keeps_disjunctions_intact_and_skips_later_operands() {
+    let def = "let bad = () requires false => true
+let f = (x: float) requires (x < 0.0 || x > 2.0) && bad() => x";
+    let (msg, at) = call(def, "f(1.0)").unwrap_err();
+    assert!(at.contains("x < 0.0 || x > 2.0") && !at.contains("bad"), "{at}");
+    assert!(msg.contains("contract of `f`"), "{msg}");
+    assert!(message(call(def, "f(3.0)")).contains("contract of `bad`"));
+}
+
+#[test]
 fn release_erasure_removes_clauses_inside_tuple_parameters() {
     for (param, arg) in [("x", "1.0"), ("(x, _)", "(1.0, true)")] {
         for clause in ["requires x < 0.0", "ensures result < 0.0"] {

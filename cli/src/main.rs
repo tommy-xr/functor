@@ -49,6 +49,11 @@ struct Args {
     #[arg(long, global = true)]
     json: bool,
 
+    /// Emit JSON events with a primary span for located diagnostics and errors
+    /// on check, test and build. Related spans identify the underlying cause.
+    #[arg(long, global = true, value_parser = ["json"])]
+    diagnostic_format: Option<String>,
+
     /// Print only errors and the final status.
     #[arg(long, global = true)]
     quiet: bool,
@@ -151,8 +156,8 @@ enum Command {
     /// against the selected entry. Any failure exits non-zero.
     Test {
         /// Then play the game headlessly with random input (the keys and
-        /// mouse it reads) and HTTP requests that fail, answer nonsense or
-        /// answer late, until its `invariant` fails or an entry point
+        /// mouse it reads), missing saves and HTTP requests that fail,
+        /// answer nonsense or answer late, until its `invariant` fails or an entry point
         /// raises an error. A failure prints the shortest input found that
         /// causes it, and writes a GIF of the steps up to it. The same games are played every time.
         #[arg(long)]
@@ -572,6 +577,7 @@ async fn run_command(args: Args, started: Instant) -> tokio::io::Result<()> {
 
     output::init(
         args.json,
+        args.diagnostic_format.is_some(),
         args.quiet,
         args.no_color,
         args.ascii,
@@ -637,6 +643,11 @@ async fn run_command(args: Args, started: Instant) -> tokio::io::Result<()> {
 }
 
 fn validate_args(args: &Args) -> Result<(), &'static str> {
+    if args.diagnostic_format.is_some()
+        && !matches!(args.command, Command::Check | Command::Test { .. } | Command::Build { .. })
+    {
+        return Err("`--diagnostic-format` is available on check, test and build");
+    }
     if args.json && matches!(&args.command, Command::Docs { .. }) {
         Err(
             "`--json` selects the CLI event stream and is not valid for `docs`; \
