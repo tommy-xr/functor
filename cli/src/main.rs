@@ -156,10 +156,10 @@ enum Command {
     /// against the selected entry. Any failure exits non-zero.
     Test {
         /// Then play the game headlessly with random input (the keys and
-        /// mouse it reads), missing saves, delayed preloads, failed worker jobs
-        /// and faulty HTTP responses, until its `invariant` fails or an entry point
-        /// raises an error. A failure prints the shortest input found that
-        /// causes it, and writes a GIF of the steps up to it. The same games are played every time.
+        /// mouse it reads), missing saves, delayed preloads, worker failures,
+        /// connection refusals and faulty HTTP responses. Stop when an invariant
+        /// fails or an entry point raises an error. Print the shortest input found that
+        /// causes the failure and write a GIF of the steps up to it. The same games are played every time.
         #[arg(long)]
         play: bool,
         /// Games to play, of 30 seconds each.

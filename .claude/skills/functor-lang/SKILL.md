@@ -875,6 +875,10 @@ at step 5: `invariant` failed — model: { …, health: -5 }
   game 5 the second, and so on. Plain `Effect.preload` has no callback and
   doesn't count. Shrinking tries shorter delays. Version 4 replays store
   the callback number and extra steps in `late_preload`.
+- Game 2 fails the first `Sub.connect` or `Sub.listen` attempt, game 3 the
+  second, and so on. Repeated subscriptions to a live key count once.
+  The next step delivers `Net.Error` with the client ID or zero for a failed
+  bind. Version 6 records the attempt number in `refused_connection`.
 - Starting with game 6, the runner also fails one worker job before it runs.
   Game 6 fails the first job, game 7 the second, and so on across `File.load`,
   `Job.run` and `Nav.path`. Cancelled jobs and dropped duplicates don't count.
