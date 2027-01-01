@@ -161,7 +161,7 @@ impl LoadStatus {
         let changed = if facts.transfer.is_some() {
             facts.transfer != seen.transfer
         } else {
-            (!switched && (facts.files, facts.bytes) != (seen.files, seen.bytes)) || announced
+            (facts.files, facts.bytes) != (seen.files, seen.bytes) || announced
         };
         if changed && !dozed {
             let burst = self.burst.get_or_insert(Burst {
@@ -475,11 +475,16 @@ mod tests {
             transfer: Some(Transfer { sequence, files: 0, bytes, total }),
             ..Facts::default()
         };
-        let frames = [(0, frame(1, 2 << 20)), (20, frame(2, 0)), (30, Facts { bytes: 2 << 20, ..Facts::default() })];
+        let frames = [(0, frame(1, 2 << 20)), (20, frame(2, 0)), (30, Facts::default())];
         let shown = run(&mut LoadStatus::default(), Instant::now(), &frames);
         assert_eq!(lines(shown[0].as_ref().unwrap())[1].text, "2.0 of 4.0 MB (50%), 0 of 1 file");
         assert_eq!(shown[1], Some(Step::Receiving { files: 0, bytes: 0, of: Some(total) }));
         assert_eq!(shown[2], Some(Step::Waiting));
+
+        let legacy = Facts { bytes: 128, ..Facts::default() };
+        let frames = [(0, frame(1, 42)), (50, legacy)];
+        let shown = run(&mut LoadStatus::default(), Instant::now(), &frames);
+        assert_eq!(shown[1], Some(Step::Receiving { files: 0, bytes: 128, of: None }));
     }
 
     #[test]

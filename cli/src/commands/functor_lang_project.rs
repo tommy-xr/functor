@@ -3533,7 +3533,21 @@ mod tests {
             let slice = if offset == 0 { &legacy[..14] } else { &legacy[offset..] };
             super::post_asset(&addr, slice, true, &query).unwrap().0
         };
+        // A wrong final part consumes the envelope. A new partial may
+        // subsequently stall while a legacy sender takes over from boot.
+        let partial = |offset, bytes: &[u8]| {
+            let query = format!("stage=10&upload=3&total=17&offset={offset}");
+            super::post_asset(&addr, bytes, true, &query).unwrap().0
+        };
+        super::post_push_manifest(&addr, &[&a[0]], &[push_cache::sha256_hex(b"other")], "?stage=10").unwrap();
+        let envelope = encode_project_asset("loop.wav", b"wrong").unwrap();
+        assert_eq!(partial(0, &envelope[..14]), 200);
+        assert_eq!(cache.progress().unwrap().bytes, 14);
+        assert_eq!(partial(14, &envelope[14..]), 409);
+        assert!(cache.progress().is_none());
+        assert_eq!(partial(0, &envelope[..14]), 200);
         assert_eq!(legacy_part(0), 200);
+        assert!(cache.progress().is_none(), "legacy upload hidden by stale progress");
         cache.set_running(Some(13));
         let removed = super::sync_project_assets(&addr, &a[..1], Some(&a), true, true, Some(13)).unwrap();
         assert_eq!(removed.bytes, 0);

@@ -968,10 +968,21 @@ fn handle_launch(mut stream: TcpStream, tx: &mpsc::Sender<DebugRequest>, launch:
                 respond_text(&mut stream, cors_origin, 409, "Conflict", "stale legacy upload");
                 return Some(());
             }
+            let part_bytes = body.len() as u64;
+            let upload = match upload_part(query, body, max, &admission) {
+                Ok(upload) => upload,
+                Err((status, reason, message)) => {
+                    respond_text(&mut stream, cors_origin, status, reason, &message);
+                    return Some(());
+                }
+            };
             // Staged uploads have their own counters. Even a rejected
             // late part would otherwise wake the legacy progress card.
             if stage.is_none() {
-                ASSET_BYTES.fetch_add(body.len() as u64, std::sync::atomic::Ordering::Relaxed);
+                if let Some(cache) = &legacy {
+                    cache.legacy_activity();
+                }
+                ASSET_BYTES.fetch_add(part_bytes, std::sync::atomic::Ordering::Relaxed);
             }
             if let (None, Ok(Some(files)), Ok(Some(bytes))) =
                 (stage, query_number::<u64>(query, "push_files"), query_number::<u64>(query, "push_bytes"))
@@ -982,20 +993,17 @@ fn handle_launch(mut stream: TcpStream, tx: &mpsc::Sender<DebugRequest>, launch:
                     *push = Some(Push { files, bytes, held_bytes: 0, from_manifest: false });
                 }
             }
-            let body = match upload_part(query, body, max, &admission) {
-                Ok(Some(whole)) => whole,
-                Ok(None) => {
-                    respond_text(&mut stream, cors_origin, 200, "OK", "part received");
-                    return Some(());
-                }
-                Err((status, reason, message)) => {
-                    respond_text(&mut stream, cors_origin, status, reason, &message);
-                    return Some(());
-                }
+            let Some(body) = upload else {
+                respond_text(&mut stream, cors_origin, 200, "OK", "part received");
+                return Some(());
             };
+            let staged = crate::push_cache::installed().filter(|_| stage.is_some());
             let asset = match debug_protocol::decode_project_asset(body) {
                 Ok(asset) => asset,
                 Err(error) => {
+                    if let Some(cache) = &staged {
+                        cache.rejected_upload(&admission);
+                    }
                     respond_text(
                         &mut stream,
                         cors_origin,
@@ -1007,13 +1015,18 @@ fn handle_launch(mut stream: TcpStream, tx: &mpsc::Sender<DebugRequest>, launch:
                 }
             };
             if stage.is_some() {
-                let result = crate::push_cache::installed().ok_or_else(|| "no push cache".to_string())
-                    .and_then(|cache| cache.upload(admission, &asset.path, asset.bytes));
+                let result = staged.as_ref().ok_or_else(|| "no push cache".to_string())
+                    .and_then(|cache| cache.upload(admission.clone(), &asset.path, asset.bytes));
                 match result {
                     Ok(()) => {
                         respond_text(&mut stream, cors_origin, 200, "OK", "staged");
                     }
-                    Err(error) => respond_text(&mut stream, cors_origin, 409, "Conflict", &error),
+                    Err(error) => {
+                        if let Some(cache) = &staged {
+                            cache.rejected_upload(&admission);
+                        }
+                        respond_text(&mut stream, cors_origin, 409, "Conflict", &error)
+                    }
                 }
                 return Some(());
             }
@@ -1199,6 +1212,9 @@ fn handle_launch(mut stream: TcpStream, tx: &mpsc::Sender<DebugRequest>, launch:
                 let message = "the runtime did not install a cached file";
                 respond_text(&mut stream, cors_origin, 503, "Service Unavailable", message);
                 return Some(());
+            }
+            if let Some(cache) = &cache {
+                cache.legacy_activity();
             }
             let lacks = |file: &&crate::push_cache::ManifestFile| answer.missing.contains(&file.hash);
             let (sending, have): (Vec<_>, Vec<_>) = manifest.files.iter().partition(lacks);

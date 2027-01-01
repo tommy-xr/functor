@@ -159,6 +159,22 @@ impl PushCache {
         *self.progress.lock().unwrap()
     }
 
+    pub(crate) fn legacy_activity(&self) {
+        *self.progress.lock().unwrap() = None;
+    }
+
+    // A rejected envelope has already consumed the buffered parts.
+    // Leave any more recent transfer on screen.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn rejected_upload(&self, transfer: &Weak<()>) {
+        let pushes = self.staged.lock().unwrap();
+        let mut shown = self.progress.lock().unwrap();
+        if pushes.iter().any(|s| s.owns(transfer) && s.partial.is_none()
+            && shown.is_some_and(|p| p.sequence == s.progress.sequence)) {
+            *shown = None;
+        }
+    }
+
     // Finishing one upload is not activity on a stalled sibling.
     fn retire_progress(&self, pushes: &[Stage]) {
         let mut shown = self.progress.lock().unwrap();
