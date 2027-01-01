@@ -49,6 +49,11 @@ struct Args {
     #[arg(long, global = true)]
     json: bool,
 
+    /// Emit JSON events with a primary span for located diagnostics and errors
+    /// on check, test and build. Related spans identify the underlying cause.
+    #[arg(long, global = true, value_parser = ["json"])]
+    diagnostic_format: Option<String>,
+
     /// Print only errors and the final status.
     #[arg(long, global = true)]
     quiet: bool,
@@ -572,6 +577,7 @@ async fn run_command(args: Args, started: Instant) -> tokio::io::Result<()> {
 
     output::init(
         args.json,
+        args.diagnostic_format.is_some(),
         args.quiet,
         args.no_color,
         args.ascii,
@@ -637,6 +643,11 @@ async fn run_command(args: Args, started: Instant) -> tokio::io::Result<()> {
 }
 
 fn validate_args(args: &Args) -> Result<(), &'static str> {
+    if args.diagnostic_format.is_some()
+        && !matches!(args.command, Command::Check | Command::Test { .. } | Command::Build { .. })
+    {
+        return Err("`--diagnostic-format` is available on check, test and build");
+    }
     if args.json && matches!(&args.command, Command::Docs { .. }) {
         Err(
             "`--json` selects the CLI event stream and is not valid for `docs`; \

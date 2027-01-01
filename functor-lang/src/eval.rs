@@ -522,6 +522,7 @@ pub fn run_with_host(
         trace: Vec::new(),
         tracing,
         recorder: None,
+        views: None,
         depth: 0,
         call_depth: 0,
         fuel: None,
@@ -708,12 +709,38 @@ pub fn run_expects_budgeted(
     host: &mut dyn Host,
     budget: Option<u64>,
 ) -> Result<Vec<ExpectReport>, RunFailure> {
+    eval_expects(module, host, budget, None, |report, _| report)
+}
+
+/// Like [`run_expects`], retaining the last `Debug.view` value of each
+/// failing body. Passing cases and rejected shrink attempts leave no view.
+pub fn run_expects_with_views(
+    module: &Module,
+    host: &mut dyn Host,
+) -> Result<Vec<(ExpectReport, Option<Value>)>, RunFailure> {
+    eval_expects(module, host, None, Some(&mut ExpectViews::default()), |report, view| (report, view))
+}
+
+#[derive(Default)]
+struct ExpectViews {
+    candidate: Option<Value>,
+    accepted: Option<Value>,
+}
+
+fn eval_expects<T>(
+    module: &Module,
+    host: &mut dyn Host,
+    budget: Option<u64>,
+    views: Option<&mut ExpectViews>,
+    report: impl Fn(ExpectReport, Option<Value>) -> T,
+) -> Result<Vec<T>, RunFailure> {
     let mut interp = Interp {
         globals: Rc::default(),
         mut_slots: HashMap::new(),
         trace: Vec::new(),
         tracing: Tracing::Off,
         recorder: None,
+        views,
         depth: 0,
         call_depth: 0,
         fuel: budget.map(Fuel::new),
@@ -739,11 +766,8 @@ pub fn run_expects_budgeted(
         .map(|expect| {
             interp.fuel = budget.map(Fuel::new);
             let (outcome, counterexample) = interp.eval_expect(expect);
-            ExpectReport {
-                span: expect.span,
-                outcome,
-                counterexample,
-            }
+            let view = interp.views.as_mut().and_then(|views| views.accepted.take());
+            report(ExpectReport { span: expect.span, outcome, counterexample }, view)
         })
         .collect())
 }
@@ -865,6 +889,7 @@ impl Session {
             trace: Vec::new(),
             tracing: Tracing::Off,
             recorder: None,
+            views: None,
             depth: 0,
             call_depth: 0,
             fuel: None,
@@ -935,6 +960,7 @@ impl Session {
             trace: Vec::new(),
             tracing: Tracing::Off,
             recorder: None,
+            views: None,
             depth: 0,
             call_depth: 0,
             fuel: None,
@@ -997,6 +1023,7 @@ impl Session {
             trace: Vec::new(),
             tracing: Tracing::for_host(host),
             recorder: None,
+            views: None,
             depth: 0,
             call_depth: 0,
             fuel: None,
@@ -1093,6 +1120,7 @@ impl Session {
             trace: Vec::new(),
             tracing: Tracing::for_host(host),
             recorder: None,
+            views: None,
             depth: 0,
             call_depth: 0,
             fuel: None,
@@ -1289,6 +1317,7 @@ struct Interp<'h> {
     /// The binding-site recorder, armed only by [`Session::call_recorded`];
     /// `None` (the norm) means zero recording cost on the hot path.
     recorder: Option<Recorder>,
+    views: Option<&'h mut ExpectViews>,
     depth: usize,
     call_depth: usize,
     /// The step budget, set only by [`run_expects_budgeted`]; `None` (the
@@ -1423,7 +1452,11 @@ impl Interp<'_> {
     /// One expect's outcome, plus the failing case of a red `forall`.
     fn eval_expect(&mut self, expect: &ExpectDef) -> (ExpectOutcome, Option<String>) {
         if expect.binders.is_empty() {
-            return (self.eval_expect_body(&expect.expr, &Env::empty()), None);
+            let outcome = self.eval_expect_body(&expect.expr, &Env::empty());
+            if !matches!(outcome, ExpectOutcome::Pass) {
+                self.accept_view();
+            }
+            return (outcome, None);
         }
         match self.eval_forall(expect) {
             Ok(result) => result,
@@ -1549,6 +1582,7 @@ combinations — draw from a Gen.t for the larger domains instead"
                     return Ok((outcome, None));
                 }
                 let mut red = (outcome, self.render_case(expect, &values)?);
+                self.accept_view();
                 match self.shrink(expect, &shrinkers, values, &mut red) {
                     // The failure found still stands; a bug in `shrink` is said too.
                     Err(e) if !self.out_of_budget(&e) => {
@@ -1603,6 +1637,7 @@ combinations — draw from a Gen.t for the larger domains instead"
                         }
                         if fails_alike(&outcome, &red.0) {
                             *red = (outcome, self.render_case(expect, &values)?);
+                            self.accept_view();
                             shrunk = true;
                             continue 'simpler;
                         }
@@ -1615,6 +1650,13 @@ combinations — draw from a Gen.t for the larger domains instead"
             if !shrunk {
                 return Ok(());
             }
+        }
+    }
+
+    // Commit a view only when the counterexample itself is accepted.
+    fn accept_view(&mut self) {
+        if let Some(views) = &mut self.views {
+            views.accepted = views.candidate.take();
         }
     }
 
@@ -1652,6 +1694,9 @@ combinations — draw from a Gen.t for the larger domains instead"
     /// Evaluate an expect's bool body in `env`, decomposing a top-level
     /// comparison so a failure reports both sides.
     fn eval_expect_body(&mut self, body: &Expr, env: &Env) -> ExpectOutcome {
+        if let Some(views) = &mut self.views {
+            views.candidate = None;
+        }
         match self.eval_predicate("expect", body, env) {
             Ok((true, _)) => ExpectOutcome::Pass,
             Ok((false, sides)) => ExpectOutcome::Fail(sides.map(|(lhs, op, rhs)| FailedCompare {
@@ -4616,6 +4661,15 @@ got edge0 {edge0} and edge1 {edge1}"
                 }
                 _ => err("Random.range(lo, hi, seed) expects three finite numbers".to_string()),
             },
+            Builtin::DebugView => {
+                let [subject] = args.as_slice() else {
+                    return err("Debug.view expects one value".to_string());
+                };
+                if let Some(views) = &mut self.views {
+                    views.candidate = Some(subject.clone());
+                }
+                Ok(subject.clone())
+            }
             // Elm-style trace (`Debug.log : String -> a -> a`): log
             // `label: <subject>` through the process-wide trace sink and return
             // the SUBJECT unchanged — an impure observability escape hatch that
@@ -5289,6 +5343,7 @@ pub fn builtin_arity(b: Builtin) -> usize {
         | Builtin::MapFromList
         | Builtin::MapKeys
         | Builtin::MapSize
+        | Builtin::DebugView
         | Builtin::MathLog10 => 1,
         // `Math.pi` resolves straight to a number in `eval` (it's a constant,
         // never a callable value), so this arity is never consulted.
@@ -5385,6 +5440,7 @@ pub enum Builtin {
     RandomRange,
     RandomFork,
     DebugLog,
+    DebugView,
     BitsAnd,
     BitsOr,
     BitsXor,
@@ -5545,7 +5601,7 @@ const TEXT_REPEAT_MAX_BYTES: usize = 4_000_000;
 /// [`builtin`] so the members the CHECKER knows about (for its
 /// unknown-member diagnostic and its suggestions) and the ones the
 /// interpreter DISPATCHES come from one place.
-pub const ALL_BUILTINS: [Builtin; 103] = [
+pub const ALL_BUILTINS: [Builtin; 104] = [
     Builtin::ListMap,
     Builtin::ListFilter,
     Builtin::ListFold,
@@ -5629,6 +5685,7 @@ pub const ALL_BUILTINS: [Builtin; 103] = [
     Builtin::RandomRange,
     Builtin::RandomFork,
     Builtin::DebugLog,
+    Builtin::DebugView,
     Builtin::BitsAnd,
     Builtin::BitsOr,
     Builtin::BitsXor,
@@ -5760,6 +5817,7 @@ pub fn builtin(path: &[String]) -> Option<Builtin> {
         "Random.range" => Builtin::RandomRange,
         "Random.fork" => Builtin::RandomFork,
         "Debug.log" => Builtin::DebugLog,
+        "Debug.view" => Builtin::DebugView,
         "Bits.and" => Builtin::BitsAnd,
         "Bits.or" => Builtin::BitsOr,
         "Bits.xor" => Builtin::BitsXor,
@@ -5870,6 +5928,7 @@ pub fn builtin_name(b: Builtin) -> &'static str {
         Builtin::RandomRange => "Random.range",
         Builtin::RandomFork => "Random.fork",
         Builtin::DebugLog => "Debug.log",
+        Builtin::DebugView => "Debug.view",
         Builtin::BitsAnd => "Bits.and",
         Builtin::BitsOr => "Bits.or",
         Builtin::BitsXor => "Bits.xor",
@@ -6103,6 +6162,7 @@ mod builtin_registry_tests {
                 | Builtin::RandomRange
                 | Builtin::RandomFork
                 | Builtin::DebugLog
+                | Builtin::DebugView
                 | Builtin::BitsAnd
                 | Builtin::BitsOr
                 | Builtin::BitsXor
@@ -6127,7 +6187,7 @@ mod builtin_registry_tests {
         }
         assert_eq!(
             ALL_BUILTINS.len(),
-            103,
+            104,
             "ALL_BUILTINS must list every Builtin"
         );
 

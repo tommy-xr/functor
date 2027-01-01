@@ -426,6 +426,26 @@ fn unsupported_generators_point_to_an_explicit_source() {
 }
 
 #[test]
+fn debug_view_keeps_only_the_final_failure() {
+    let project = project(
+        "expect forall (n in Gen.int(0.0, 1000.0)) => Debug.view(n) < 123.0\n\
+         expect forall (n in [1.0, 2.0]) => Debug.view(n) > 0.0\n\
+         expect forall (n in [1.0, 2.0]) => if n == 1.0 then Debug.view(true) else false\n\
+         expect Debug.view(4.0) == 5.0\n\
+         expect false\n",
+    );
+    assert!(project.check().is_empty());
+    let out = functor_lang::eval::run_expects_with_views(&project.module, &mut NoHost)
+        .unwrap_or_else(|failure| panic!("{}", failure.error.message));
+    assert_eq!(out[0].0.counterexample.as_deref(), Some("n = 123"));
+    assert_eq!(out[0].1.as_ref().unwrap().to_string(), "123");
+    assert!(out[1].1.is_none());
+    assert!(out[2].1.is_none());
+    assert_eq!(out[3].1.as_ref().unwrap().to_string(), "4");
+    assert!(out[4].1.is_none());
+}
+
+#[test]
 fn derived_lists_and_options_compose_and_shrink() {
     assert_eq!(case("expect forall (xs: List<float>) => not(List.isEmpty(xs))"), "xs = []");
     let opt = "expect forall (x: Option.t<bool>) => Option.isNone(x)";

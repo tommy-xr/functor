@@ -534,3 +534,18 @@ let f = (x: float) requires (x < 0.0 || x > 2.0) && bad() => x";
     assert!(msg.contains("contract of `f`"), "{msg}");
     assert!(message(call(def, "f(3.0)")).contains("contract of `bad`"));
 }
+
+#[test]
+fn release_erasure_removes_clauses_inside_tuple_parameters() {
+    for (param, arg) in [("x", "1.0"), ("(x, _)", "(1.0, true)")] {
+        for clause in ["requires x < 0.0", "ensures result < 0.0"] {
+            let src = format!("let f = ({param}) {clause} => x + 1.0\nlet main = () => f({arg})");
+            assert!(run(&src).is_err());
+            let mut release = module(&src);
+            assert!(check(&release).is_empty());
+            release.erase_contracts();
+            let record = functor_lang::run(&release, Tracing::Off).unwrap_or_else(|f| panic!("{}", f.error.message));
+            assert!(matches!(record.outcome, RunOutcome::Main(Value::Number(2.0))));
+        }
+    }
+}

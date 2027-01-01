@@ -357,7 +357,9 @@ pub const DEBUG_PROTOCOL_SERVICE: &str = "functor debug runtime";
 /// 75 adds top-level record projection via `GET /state?fields=score,lives`.
 ///
 /// 76 adds optional solver point, normal and impulse to `GET /physics` contacts.
-pub const DEBUG_PROTOCOL_VERSION: u32 = 76;
+///
+/// 77 adds bounded contact transitions to `GET /physics`.
+pub const DEBUG_PROTOCOL_VERSION: u32 = 77;
 
 /// A launcher supplies a fresh id for its child. Public, not a credential.
 pub const LAUNCH_ID_ENV: &str = "FUNCTOR_DEBUG_LAUNCH_ID";

@@ -874,6 +874,10 @@ at step 5: `invariant` failed — model: { …, health: -5 }
   `Persistence.load` return `Option.None`, game 4 the second, and so on
   across all slots. The next load can still read the saved value. Replays
   that need this fault use version 3 and record the call in `missing_load`.
+- Game 3 delays the first `Effect.preloadThen` callback by 30 extra steps,
+  game 5 the second, and so on. Plain `Effect.preload` has no callback and
+  doesn't count. Shrinking tries shorter delays. Version 4 replays store
+  the callback number and extra steps in `late_preload`.
 - Each of the first 1,800 HTTP requests gets a random fault (later ones fail on
   the next step): a `Net.Failure`, or a `Net.Response` with an error status (HTML
   body), a 200 with an empty body, or a 200 with a garbled one, on the next step
@@ -1176,7 +1180,7 @@ of truth for names, argument order, and per-function behavior:
 | `Math` | numeric functions and `Math.pi`; `Math.mod` / `Math.pow` stand in for `%` / `^` |
 | `Bits` | unsigned 32-bit bit ops on whole floats (`and`, `shr`, `popcount`, `extract`, …) for binary formats |
 | `Random` | pure seeded PRNG threaded through the model — no hidden global generator |
-| `Debug` | `Debug.log` — the one impure observability hatch, returns its value unchanged |
+| `Debug` | `Debug.log` prints a value. `Debug.view(x)` offers the final failing case to test runners that collect views. Both return the value unchanged. |
 | `Option` | `Option.Some` / `Option.None`, plus helpers — what every partial accessor answers with |
 | `Result` | `Result.Ok` / `Result.Error`, plus helpers |
 | `Key` / `Mouse` | the variant sets the `input` / `mouseButton` hooks receive (`Key.W`, `Key.Num0`, `Mouse.Left`) |
