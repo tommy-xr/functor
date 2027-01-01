@@ -71,8 +71,7 @@ pub struct Module {
     /// Bodyless value signatures from interface (`.funi`) modules: the
     /// declared type of a HOST-implemented value (`Scene.cube : () =>
     /// SceneNode`). They give the checker types for otherwise-`Unknown`
-    /// externals; they have no body, so evaluation never sees them (the host
-    /// provides the value at runtime — there is no paired `.fun`).
+    /// externals. The host provides the value. A signature can check its result.
     pub signatures: Vec<Signature>,
     /// `expect <expr>` inline tests, in file order. Deliberately OUTSIDE
     /// `defs`: loading a session ([`crate::eval::Session::load`]) never
@@ -111,6 +110,9 @@ impl Module {
                 ExprKind::Match { arms, .. } if arms.len() == 1 => strip(&mut arms[0].body),
                 _ => {}
             }
+        }
+        for sig in &mut self.signatures {
+            sig.ensures = None;
         }
         for def in &mut self.defs {
             if let ExprKind::Lambda { body, .. } = &mut def.value.kind {
@@ -176,10 +178,20 @@ pub struct ForallBinder {
     pub source: Expr,
 }
 
+/// The result binder and predicate of a checked external function.
+#[derive(Debug)]
+pub struct HostCheck {
+    pub result: BindingId,
+    pub predicate: Expr,
+    pub text: String,
+    pub span: Span,
+}
+
 /// One `.funi` value signature: a canonical name (`Scene.cube`) and its
 /// declared type (carried symbolically, like a def annotation).
 #[derive(Debug)]
 pub struct Signature {
+    pub ensures: Option<Rc<HostCheck>>,
     pub name: String,
     pub ty: TypeName,
     /// Its `impure[…]` read classes; empty for a pure built-in.
