@@ -7,4 +7,4 @@ edition = "2021"
 # interfaces plus reusable `.fun` implementations. It depends only on the
 # dependency-free language crate for the shared bundled-module descriptor.
 [dependencies]
-functor-lang = { path = "../functor-lang" }
+functor-lang = { path = "../functor-lang", features = ["manifest"] }

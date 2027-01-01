@@ -31,12 +31,12 @@ pub fn execute(
 ) -> Result<(), Error> {
     let replay = replay.map(read_replay).transpose()?;
     let game = load_game(project, loaded)?;
-    if let (Some(gif), Some(Replay { game: seed, acts, faults, fingerprint, step, failure, .. })) = (gif, &replay) {
-        let picture = play_test::picture(&game, *seed, acts, faults).map_err(Error::other)?;
+    if let (Some(gif), Some(r)) = (gif, &replay) {
+        let picture = play_test::picture(&game, r.game, &r.acts, &r.faults, r.missing_load).map_err(Error::other)?;
         // Not the game that failed if its code was edited since, or a data
         // file that changes the failure. (An edited image isn't noticed.)
         let picture = picture
-            .filter(|picture| (game.fingerprint, picture.step, &picture.message) == (*fingerprint, *step, failure))
+            .filter(|picture| (game.fingerprint, picture.step, &picture.message) == (r.fingerprint, r.step, &r.failure))
             .ok_or_else(|| Error::other("the game changed after it failed"))?;
         let gif = std::env::current_dir()?.join(gif);
         // Assets resolve from the project, as in `run native`.
@@ -91,12 +91,9 @@ fn read_replay(path: &Path) -> Result<Replay, Error> {
 }
 
 fn load_game(project: &FunctorLangProject, loaded: &functor_lang::project::Project) -> Result<Game, Error> {
-    // Use the exact sources checked and tested. Bundled modules live outside
-    // the entry folder and the embedded player supplies them itself.
-    let files = loaded.sources.files();
-    let folder = files[0].path.parent();
+    // Reuse the checked snapshot, including shared directories. The player adds its own bundles.
     let mut sources = Vec::new();
-    for file in files.iter().filter(|file| file.path.parent() == folder) {
+    for file in loaded.sources.project_files() {
         let name = file.path.file_name().and_then(|name| name.to_str())
             .ok_or_else(|| Error::other(format!("invalid project filename: {}", file.path.display())))?;
         sources.push((name.to_string(), file.src.clone()));
@@ -125,8 +122,13 @@ fn run(game: &Game, replay: Option<Replay>, games: u64, flags: &[(&str, String)]
     log::set_max_level(log::LevelFilter::Off);
     let found = match &replay {
         // To the end: an edit may only have put the failure off.
-        Some(Replay { game: seed, acts, faults, .. }) => play_test::play(game, *seed, acts, faults, STEPS)
-            .map(|failure| Some(Found { game: *seed, failure: failure?, acts: acts.clone(), faults: faults.clone() })),
+        Some(r) => play_test::play(game, r.game, &r.acts, &r.faults, r.missing_load, STEPS)
+            .map(|failure| failure.map(|failure| Found {
+                game: r.game,
+                failure,
+                acts: r.acts.clone(),
+                faults: r.faults.clone(),
+            })),
         None => play_test::search(game, games).map(|found| {
             let found = found?;
             // Replaying a late failure many times can take a minute.
@@ -151,8 +153,13 @@ fn run(game: &Game, replay: Option<Replay>, games: u64, flags: &[(&str, String)]
     };
     let mut message = format!("at step {}: {}\n  input:{input}", found.failure.step, found.failure.message);
     let requests = &found.failure.requests;
-    if !requests.is_empty() {
+    if found.failure.missing_load.is_some() || !requests.is_empty() {
         message += "\n  faults:";
+    }
+    if let Some(load) = found.failure.missing_load {
+        message += &format!("\n    Persistence.load #{load}: simulate a missing save");
+    }
+    if !requests.is_empty() {
         // An edited game may send fewer than its replay has faults for.
         let sent: Vec<_> = found.faults.iter().filter(|f| f.request as usize <= requests.len()).collect();
         for fault in &sent {

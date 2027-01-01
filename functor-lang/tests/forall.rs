@@ -403,3 +403,24 @@ fn a_bad_case_count_is_refused() {
     assert!(errors.iter().any(|m| m.contains("takes no case count")), "{errors:?}");
     assert!(check_errors("expect forall 5 (s in [1.0], x in Gen.float(0.0, 1.0)) => x * s >= 0.0\n").is_empty());
 }
+
+#[test]
+fn primitive_types_derive_seeded_generators() {
+    assert_eq!(case("expect forall 1 (n: float) => n != -1.0"), "n = -1");
+    assert_eq!(case("expect forall (b: bool) => not(b)"), "b = true");
+    assert_eq!(case("expect forall (s: string) => Text.length(s) > 0.0"), "s = \"\"");
+    let property = "expect forall 30 (s: string, n in [1.0]) => Text.length(s) <= n || Text.length(s) == 12.0";
+    let sample = case(property);
+    assert_eq!(sample, case(property));
+    assert!(sample.contains("n = 1"), "{sample}");
+    assert!(!check_errors("expect forall (b: bool) => b + 1.0 == 2.0").is_empty());
+}
+
+#[test]
+fn unsupported_generators_point_to_an_explicit_source() {
+    for ty in ["unknown", "bool<float>", "int"] {
+        let src = format!("expect forall (n: {ty}) => true");
+        let err = load_sources_with_prelude(vec![(PathBuf::from("game.fun"), src)], &[]).err().unwrap();
+        assert!(err.message.contains("x in source"), "{}", err.message);
+    }
+}

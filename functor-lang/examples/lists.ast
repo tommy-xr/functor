@@ -9,6 +9,7 @@ Program {
                         params: [
                             Param {
                                 name: "xs",
+                                pattern: None,
                                 ty: Some(
                                     TypeName {
                                         name: "List",
@@ -139,6 +140,7 @@ Program {
                         params: [
                             Param {
                                 name: "xs",
+                                pattern: None,
                                 ty: Some(
                                     TypeName {
                                         name: "List",
@@ -156,6 +158,7 @@ Program {
                             },
                             Param {
                                 name: "fallback",
+                                pattern: None,
                                 ty: Some(
                                     TypeName {
                                         name: "float",
@@ -253,6 +256,7 @@ Program {
                         params: [
                             Param {
                                 name: "xs",
+                                pattern: None,
                                 ty: Some(
                                     TypeName {
                                         name: "List",

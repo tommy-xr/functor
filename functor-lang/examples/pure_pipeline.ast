@@ -22,6 +22,7 @@ Program {
                         params: [
                             Param {
                                 name: "score",
+                                pattern: None,
                                 ty: Some(
                                     TypeName {
                                         name: "float",
@@ -76,6 +77,7 @@ Program {
                         params: [
                             Param {
                                 name: "score",
+                                pattern: None,
                                 ty: None,
                                 span: 199..204,
                             },
@@ -142,6 +144,7 @@ Program {
                         params: [
                             Param {
                                 name: "score",
+                                pattern: None,
                                 ty: None,
                                 span: 339..344,
                             },
@@ -198,6 +201,7 @@ Program {
                         params: [
                             Param {
                                 name: "scores",
+                                pattern: None,
                                 ty: None,
                                 span: 394..400,
                             },
