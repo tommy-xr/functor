@@ -23,6 +23,7 @@ use serde::{Deserialize, Serialize};
 use super::{Blast, Body, BodyKind, CharacterSettings, Falloff, ForceVolume, PhysicsScene, Shape};
 use super::room::{self, RoomMeshes};
 use crate::fused_mesh::ChunkKey;
+use crate::physics_summary::{ContactHistory, RecentContact};
 use crate::timetravel::fnv1a;
 
 /// The fixed simulation timestep. `step_frame` accumulates real dt and steps
@@ -315,6 +316,9 @@ pub struct World {
     /// per-frame data, consumed before any snapshot point.
     #[serde(skip, default)]
     events: Vec<PhysicsEvent>,
+    /// Diagnostic only. In-memory snapshots share it, serialized restores start empty.
+    #[serde(skip)]
+    pub(crate) history: ContactHistory,
     /// Command problems (unknown tag, overflow) for the driver to report —
     /// commands are applied asynchronously, so there is no call site to error
     /// at. Drain with [`World::take_command_warnings`].
@@ -360,6 +364,7 @@ impl Clone for World {
             wake_boxes: self.wake_boxes.clone(),
             forced: self.forced.clone(),
             events: self.events.clone(),
+            history: self.history.clone(),
             command_warnings: self.command_warnings.clone(),
             reconcile_stats: self.reconcile_stats,
             stale: self.stale,
@@ -427,6 +432,7 @@ impl World {
             wake_boxes: Vec::new(),
             forced: Vec::new(),
             events: Vec::new(),
+            history: ContactHistory::default(),
             command_warnings: Vec::new(),
             reconcile_stats: ReconcileStats::default(),
             stale: false,
@@ -866,6 +872,7 @@ impl World {
         // touches and stops when the last lets go, so a chunk re-meshed under
         // a resting ball (or a ball across two chunks) says nothing. Net
         // starts per room pair, keyed by sorted tags and sensor flag.
+        let first_event = self.events.len();
         let mut room_pairs: BTreeMap<(String, String, bool), i32> = BTreeMap::new();
         for event in sink.0.into_inner().unwrap() {
             let (h1, h2, started, flags) = match event {
@@ -919,6 +926,15 @@ impl World {
         self.diff_fused_contacts(&sensors);
         self.retired.clear();
         self.frame += 1;
+
+        // Keep only this substep's transitions, before the driver drains the frame.
+        let events = &self.events[first_event..];
+        let skip = events.len().saturating_sub(ContactHistory::LIMIT);
+        self.history.evicted |= skip > 0;
+        for event in &events[skip..] {
+            let item = RecentContact::new(self, event);
+            self.history.push(item);
+        }
     }
 
     /// This frame's contact transitions (drained; see `step_frame`).
@@ -1690,6 +1706,54 @@ impl World {
     pub fn is_sleeping(&self, tag: &str) -> bool {
         let body = self.tags.get(tag).and_then(|&rb| self.bodies.get(rb));
         body.is_some_and(|body| body.is_dynamic() && body.is_sleeping())
+    }
+
+    /// Strongest normal impulse at a single solver point, oriented from a to b.
+    /// A fused part or a handoff may have a tag pair but no individual solver pair.
+    pub(crate) fn contact_sample(&self, a: &str, b: &str) -> Option<([f32; 3], [f32; 3], f32)> {
+        // At most one side is a fused static. Keep it second for part selection.
+        let swapped = !self.tags.contains_key(a);
+        let (a, b) = if swapped { (b, a) } else { (a, b) };
+        let body = &self.bodies[*self.tags.get(a)?];
+        let fused;
+        let (others, part) = if let Some(&rb) = self.tags.get(b) {
+            (self.bodies[rb].colliders(), None)
+        } else {
+            let (collider, i) = self.fused_part(b)?;
+            let group = self.fused_of(collider)?;
+            let bounds = group.parts.aabbs()[i].loosened(self.integration_parameters.prediction_distance());
+            fused = [collider];
+            (&fused[..], Some((group.merged[i], bounds)))
+        };
+        let mut best = None;
+        for &c in body.colliders() {
+            for &other in others {
+                let Some(pair) = self.narrow_phase.contact_pair(c, other) else { continue };
+                let first = pair.collider1 == c;
+                for manifold in &pair.manifolds {
+                    let n = manifold.data.normal;
+                    let normal = if first != swapped { n } else { -n };
+                    for contact in &manifold.data.solver_contacts {
+                        if let Some((sub, bounds)) = &part {
+                            // As in diff_fused_contacts, project the midpoint onto the static.
+                            let surface = contact.point + n * (contact.dist * if first { 0.5 } else { -0.5 });
+                            let id = if first { manifold.subshape2 } else { manifold.subshape1 };
+                            if id != *sub || !patch_meets(&[surface], bounds) {
+                                continue;
+                            }
+                        }
+                        let impulse = manifold.points[contact.contact_id[0] as usize].data.impulse;
+                        let p = contact.point;
+                        // Break equal-impulse ties by geometry, independent of solver order.
+                        let sample = (impulse, [p.x, p.y, p.z], [normal.x, normal.y, normal.z]);
+                        if best.is_none_or(|previous| sample > previous) {
+                            best = Some(sample);
+                        }
+                    }
+                }
+            }
+        }
+        best.map(|(impulse, point, normal)| (point, normal, impulse))
     }
 
     /// Every pair of bodies the last step found in contact, or overlapping a
