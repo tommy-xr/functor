@@ -148,6 +148,7 @@ impl Found<'_> {
             }),
             View::Column(items) | View::Row(items) => items.iter().for_each(|item| self.view(item)),
             View::Panel { child, .. }
+            | View::TextSize { child, .. }
             | View::Padding { child, .. }
             | View::Gap { child, .. }
             | View::Disabled(child) => self.view(child),

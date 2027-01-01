@@ -126,6 +126,8 @@
 /// omitted when absent, so other frames keep their shape. A portal's `there`
 /// (`Frame.withPortalTo`) is omitted where both sides share coordinates.
 ///
+/// v26: `Ui.textSize` adds a TextSize wrapper. Other trees keep their v25 shape.
+///
 /// v25: `Ui.padding` and `Ui.gap` add Padding and Gap wrappers. Trees
 /// without either wrapper keep their v24 shape.
 ///
@@ -239,7 +241,7 @@
 /// omitted when empty, so v1 frames read back and chainless frames stay v1-
 /// shaped) and the `TextureDescription::FileWhilePending` variant (a v1
 /// reader cannot decode a frame carrying one).
-pub const PROTOCOL_VERSION: u32 = 25;
+pub const PROTOCOL_VERSION: u32 = 26;
 
 /// `POST /rewind {frame}`, numbered as [`GameProducer::state_frame`]: frame
 /// `N` is recorded frame `N - 1`. Frame 0 (before any step) isn't recorded,

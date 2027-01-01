@@ -81,6 +81,8 @@ pub enum View {
     Column(Vec<View>),
     /// Children laid out left-to-right.
     Row(Vec<View>),
+    /// Monospace label size inherited by text descendants.
+    TextSize { points: f32, child: Box<View> },
     /// Space around a subtree, in whole egui points.
     Padding { points: i8, child: Box<View> },
     /// Item spacing inherited by rows and columns in this subtree.
@@ -144,6 +146,7 @@ impl View {
                 items.iter().for_each(|item| item.for_each_slot(f))
             }
             View::Panel { child, .. }
+            | View::TextSize { child, .. }
             | View::Padding { child, .. }
             | View::Gap { child, .. }
             | View::Disabled(child) => child.for_each_slot(f),
@@ -305,6 +308,7 @@ struct UiFrameState<'a> {
     /// `Panel` opens a fresh `Area`, which does not inherit the parent `Ui`'s
     /// disabled state.
     disabled: bool,
+    text_size: f32,
 }
 
 /// Render a declarative [`View`] into `ui` using egui's own layout (vertical /
@@ -323,7 +327,7 @@ fn render_view(ui: &mut egui::Ui, view: &View, state: &mut UiFrameState) {
             ui.add(
                 egui::Label::new(
                     egui::RichText::new(text)
-                        .font(egui::FontId::monospace(UI_FONT_SIZE))
+                        .font(egui::FontId::monospace(state.text_size))
                         .color(egui::Color32::from_rgb(r, g, b)),
                 )
                 .wrap_mode(egui::TextWrapMode::Extend),
@@ -342,6 +346,11 @@ fn render_view(ui: &mut egui::Ui, view: &View, state: &mut UiFrameState) {
                     render_view(ui, item, state);
                 }
             });
+        }
+        View::TextSize { points, child } => {
+            let outer = std::mem::replace(&mut state.text_size, *points);
+            render_view(ui, child, state);
+            state.text_size = outer;
         }
         View::Padding { points, child } => {
             egui::Frame::NONE.inner_margin(*points).show(ui, |ui| render_view(ui, child, state));
@@ -684,6 +693,7 @@ impl TextOverlay {
                 seen_texts: &mut seen_texts,
                 salt: egui::Id::new("functor_overlay"),
                 disabled: false,
+                text_size: UI_FONT_SIZE,
             };
             render_root(ui, view, &mut state, true);
         });
@@ -1006,6 +1016,7 @@ in this frame; only the first declaration is rendered"
                     seen_texts: &mut seen_texts,
                     salt: egui::Id::new(("functor_ui_target", &pass.target.id)),
                     disabled: false,
+                    text_size: UI_FONT_SIZE,
                 };
                 render_root(ui, &pass.view, &mut state, false);
             },
@@ -1762,6 +1773,7 @@ mod tests {
                 seen_texts: &mut seen_texts,
                 salt: egui::Id::new("test"),
                 disabled: false,
+                text_size: UI_FONT_SIZE,
             };
             render_view(ui, view, &mut state);
         });

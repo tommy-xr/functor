@@ -1777,6 +1777,10 @@ they are driven headlessly through the debug server —
 `Attr.onClick`/`onInput` via `{"type":"webview_event","slot":0,…}` numbered
 across the whole webview tree. All of them require an `update` hook, and — like
 `Sub.every`'s message — the msg↔`update` type link is a runtime check.
+`Ui.text("Shop") |> Ui.textSize(24.0)` sizes labels in points (1–128,
+default 14). It also works around groups of `Ui.text` and `Ui.textColor`.
+Inner sizes win. Input and button fonts stay fixed.
+
 `Ui.column(items) |> Ui.gap(6.0) |> Ui.padding(12.0) |> Ui.panel(Ui.topLeft())`
 sets row and column spacing inside the panel and insets all four edges.
 Both clamp to 0–127 points. Padding rounds to whole points. Nested gaps
