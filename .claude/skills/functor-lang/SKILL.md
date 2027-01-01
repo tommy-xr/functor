@@ -1749,6 +1749,12 @@ across the whole webview tree. All of them require an `update` hook, and — lik
 default 14). It also works around groups of `Ui.text` and `Ui.textColor`.
 Inner sizes win. Input and button fonts stay fixed.
 
+`Ui.textInputWithPlaceholder("Name", model.name, SetName)` shows the hint only
+when empty. Use `Ui.column(items) |> Ui.minWidth(180.0) |> Ui.padding(12.0)
+|> Ui.background(Color.rgb(0.1, 0.2, 0.3), 0.8) |> Ui.panel(Ui.topLeft())`
+to fill the padded area. Minimum width reserves space even on narrow screens.
+Wider content expands the area.
+
 `Ui.column(items) |> Ui.gap(6.0) |> Ui.padding(12.0) |> Ui.panel(Ui.topLeft())`
 sets row and column spacing inside the panel and insets all four edges.
 Both clamp to 0–127 points. Padding rounds to whole points. Nested gaps

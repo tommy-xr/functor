@@ -83,6 +83,10 @@ pub enum View {
     Row(Vec<View>),
     /// Monospace label size inherited by text descendants.
     TextSize { points: f32, child: Box<View> },
+    /// Reserve horizontal space without clipping wider content.
+    MinWidth { points: f32, child: Box<View> },
+    /// Fill the bounds of a subtree, including any inner padding.
+    Background { rgba: [u8; 4], child: Box<View> },
     /// Space around a subtree, in whole egui points.
     Padding { points: i8, child: Box<View> },
     /// Item spacing inherited by rows and columns in this subtree.
@@ -111,7 +115,12 @@ pub enum View {
     /// `UiEvent { slot, TextChanged(s) }` per change. The overlay keeps the
     /// live editing buffer (see `TextBuffer`) — egui owns cursor/selection
     /// state, the model owns the canonical text.
-    TextInput { slot: u32, value: String },
+    TextInput {
+        slot: u32,
+        value: String,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        placeholder: String,
+    },
     /// A subtree whose widgets render greyed out and take no input
     /// (`Ui.disabled(true, view)`). Rendering is only half of it: the
     /// constructor also marks the subtree's handler slots disabled, so an
@@ -147,6 +156,8 @@ impl View {
             }
             View::Panel { child, .. }
             | View::TextSize { child, .. }
+            | View::MinWidth { child, .. }
+            | View::Background { child, .. }
             | View::Padding { child, .. }
             | View::Gap { child, .. }
             | View::Disabled(child) => child.for_each_slot(f),
@@ -352,6 +363,18 @@ fn render_view(ui: &mut egui::Ui, view: &View, state: &mut UiFrameState) {
             render_view(ui, child, state);
             state.text_size = outer;
         }
+        View::MinWidth { points, child } => {
+            ui.scope(|ui| {
+                ui.set_min_width(*points);
+                render_view(ui, child, state);
+            });
+        }
+        View::Background { rgba, child } => {
+            let [r, g, b, a] = *rgba;
+            egui::Frame::NONE
+                .fill(egui::Color32::from_rgba_unmultiplied(r, g, b, a))
+                .show(ui, |ui| render_view(ui, child, state));
+        }
         View::Padding { points, child } => {
             egui::Frame::NONE.inner_margin(*points).show(ui, |ui| render_view(ui, child, state));
         }
@@ -434,7 +457,7 @@ fn render_view(ui: &mut egui::Ui, view: &View, state: &mut UiFrameState) {
                 });
             }
         }
-        View::TextInput { slot, value } => {
+        View::TextInput { slot, value, placeholder } => {
             state.seen_texts.insert(*slot);
             let buf = state.texts.entry(*slot).or_insert_with(|| TextBuffer {
                 live: value.clone(),
@@ -448,6 +471,7 @@ fn render_view(ui: &mut egui::Ui, view: &View, state: &mut UiFrameState) {
             let changed = ui
                 .add(
                     egui::TextEdit::singleline(&mut buf.live)
+                        .hint_text(placeholder.as_str())
                         .font(egui::FontId::monospace(UI_FONT_SIZE)),
                 )
                 .changed();
@@ -1789,6 +1813,7 @@ mod tests {
         let ctx = egui::Context::default();
         let mut texts = std::collections::HashMap::new();
         let view = |value: &str| View::TextInput {
+            placeholder: String::new(),
             slot: 0,
             value: value.to_string(),
         };
@@ -1929,6 +1954,7 @@ mod tests {
         let ctx = egui::Context::default();
         let mut texts = std::collections::HashMap::new();
         let view = View::TextInput {
+            placeholder: String::new(),
             slot: 0,
             value: "ab".to_string(),
         };

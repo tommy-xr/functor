@@ -142,13 +142,16 @@ impl Found<'_> {
                 slider: Some(SliderState { value, min, max }),
                 ..control(slot, SLIDER)
             }),
-            View::TextInput { slot, value } => self.add(TEXT_INPUT, || UiControl {
+            View::TextInput { slot, value, placeholder } => self.add(TEXT_INPUT, || UiControl {
+                label: (!placeholder.is_empty()).then(|| bounded_text(placeholder)),
                 text: Some(bounded_text(value)),
                 ..control(*slot, TEXT_INPUT)
             }),
             View::Column(items) | View::Row(items) => items.iter().for_each(|item| self.view(item)),
             View::Panel { child, .. }
             | View::TextSize { child, .. }
+            | View::MinWidth { child, .. }
+            | View::Background { child, .. }
             | View::Padding { child, .. }
             | View::Gap { child, .. }
             | View::Disabled(child) => self.view(child),
@@ -267,7 +270,7 @@ mod tests {
                 View::Text { text: "Shop".into(), color: [0; 3], font: None },
                 View::Disabled(Box::new(View::Row(vec![button(0, "Buy")]))),
                 View::Slider { slot: 1, min: 0.0, max: 10.0, value: 2.5 },
-                View::TextInput { slot: 2, value: "kit".into() },
+                View::TextInput { slot: 2, value: "kit".into(), placeholder: "Name".into() },
             ])),
         };
         let page = el("div", &[], [None; 2], vec![
@@ -300,7 +303,7 @@ mod tests {
         assert_eq!(json(&trees, ""), serde_json::json!({ "total": 13, "truncated": false, "items": [
             { "event": "ui_event", "slot": 0, "kind": "button", "label": "Buy", "enabled": false },
             { "event": "ui_event", "slot": 1, "kind": "slider", "enabled": true, "slider": { "value": 2.5, "min": 0.0, "max": 10.0 } },
-            { "event": "ui_event", "slot": 2, "kind": "text_input", "enabled": true, "text": "kit" },
+            { "event": "ui_event", "slot": 2, "kind": "text_input", "enabled": true, "label": "Name", "text": "kit" },
             { "event": "webview_event", "slot": 1, "kind": "button", "label": "Play again now", "enabled": true },
             { "event": "webview_event", "slot": 0, "kind": "button", "label": "Close", "enabled": false },
             { "event": "webview_event", "slot": 2, "kind": "text_input", "label": "name", "enabled": true, "text": "a" },

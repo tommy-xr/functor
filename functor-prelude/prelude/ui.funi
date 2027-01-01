@@ -31,6 +31,12 @@ let padding : (float, view) => view
 /// Set item spacing in rows and columns in this subtree (0–127 points).
 /// An inner gap overrides it. A panel starts a separate layout.
 let gap : (float, view) => view
+/// Reserve a minimum width (0–16384 points). Wider content still expands.
+/// A minimum wider than the viewport can extend offscreen.
+let minWidth : (float, view) => view
+/// Fill a subtree with the given color and opacity (0–1).
+/// Apply after padding and before panel to include the inset in the fill.
+let background : (Color.t, float, view) => view
 /// Pin a view to an anchor; the view is last for piping.
 let panel : (anchor, view) => view
 /// Anchor a panel to the top-left corner.
@@ -64,6 +70,9 @@ let slider : (float, float, float, 'tagger) => view
 /// resets the caret to the end.
 impure[ui]
 let textInput : (string, 'tagger) => view
+/// Like textInput, with a hint shown while empty. The tagger only receives edits.
+impure[ui]
+let textInputWithPlaceholder : (string, string, 'tagger) => view
 /// Disable a view's widgets when the flag is true; the view is last for piping.
 ///
 /// `Ui.button("Buy", Buy) |> Ui.disabled(model.gold < price)` greys the
