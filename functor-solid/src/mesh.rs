@@ -67,15 +67,30 @@ impl Mesh {
 
     /// Signed volume (divergence theorem); positive when facing outward.
     pub fn volume(&self) -> f64 {
-        // A closed surface has the same signed volume around any origin.
-        // Use local edges so a large translation cannot swamp the face area.
-        let Some(first) = self.triangles.first() else {
-            return 0.0;
-        };
-        let origin = Vector3::from(self.vertices[first[0] as usize]);
+        // Each closed shell needs a nearby origin. A distant shell's origin
+        // can round two distinct faces onto the same plane.
+        fn root(parent: &mut [u32], mut i: u32) -> u32 {
+            while parent[i as usize] != i {
+                let next = parent[i as usize];
+                parent[i as usize] = parent[next as usize];
+                i = parent[i as usize];
+            }
+            i
+        }
+
+        // Join shared indices so even interleaved faces use one origin per shell.
+        let mut parent: Vec<_> = (0..self.vertices.len() as u32).collect();
+        for &[a, b, c] in &self.triangles {
+            let [a, b, c] = [a, b, c].map(|i| root(&mut parent, i));
+            let first = a.min(b).min(c);
+            for i in [a, b, c] {
+                parent[i as usize] = first;
+            }
+        }
         self.triangles
             .iter()
             .map(|&[a, b, c]| {
+                let origin = Vector3::from(self.vertices[root(&mut parent, a) as usize]);
                 let [a, b, c] = [a, b, c].map(|i| Vector3::from(self.vertices[i as usize]));
                 (a - origin).dot((b - a).cross(c - a))
             })
