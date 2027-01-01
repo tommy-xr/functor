@@ -176,12 +176,21 @@ pub fn run_with_media(project: &functor_lang::project::Project, media: bool) -> 
                 source_line: nth_line(&file.src, line),
                 failure,
                 cause,
-                frames: views.iter().map(view_frame).collect::<Option<_>>().unwrap_or_default(),
+                frames: view_frames(views),
             }
         })
         .collect();
 
     Ok(ExpectRun { cases })
+}
+
+// A passing sample can omit geometry. Never substitute it for the failure.
+fn view_frames(views: &[functor_lang::Value]) -> Vec<crate::Frame> {
+    let Some((last, samples)) = views.split_last() else { return Vec::new() };
+    let Some(failure) = view_frame(last) else { return Vec::new() };
+    let mut frames: Vec<_> = samples.iter().filter_map(view_frame).collect();
+    frames.push(failure);
+    frames
 }
 
 // A frame supplies its own camera. Bare scenes use a fixed oblique view
@@ -226,6 +235,10 @@ expect forall (n in [0.0, 1.0]) => let shown = Debug.view(Scene.cube()) in n == 
 expect let shown = Debug.view(Scene.cube()) in true
 expect let shown = Debug.view(Frame.create(camera, Scene.sphere())) in false
 expect false
+expect forall (n in [0.0, 1.0, 2.0]) =>
+  if n == 1.0 then Debug.view(true) else let shown = Debug.view(Scene.cube()) in n < 2.0
+expect forall (n in [0.0, 1.0]) =>
+  if n == 1.0 then Debug.view(false) else let shown = Debug.view(Scene.cube()) in true
 "#)]);
         let loaded = functor_lang::project::load_with_bundled_modules(
             &entry, &HashMap::new(), &functor_prelude::bundled_modules(),
@@ -233,8 +246,8 @@ expect false
         let plain = run_expects_in(&loaded).unwrap();
         assert!(plain.cases.iter().all(|case| case.frames.is_empty()));
         let run = run_with_media(&loaded, true).unwrap();
-        assert_eq!(run.failed(), 3);
-        assert_eq!(run.cases.iter().map(|case| case.frames.len()).collect::<Vec<_>>(), [2, 0, 1, 0]);
+        assert_eq!(run.failed(), 5);
+        assert_eq!(run.cases.iter().map(|case| case.frames.len()).collect::<Vec<_>>(), [2, 0, 1, 0, 2, 0]);
         assert_eq!(run.cases[2].frames[0].camera.eye, [1.0, 2.0, -3.0]);
     }
 
