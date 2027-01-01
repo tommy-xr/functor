@@ -139,7 +139,19 @@ export type ContactSummary = { a: string, b: string,
 /**
  * One is a sensor: they overlap, and neither is pushed.
  */
-sensor: boolean, };
+sensor: boolean, 
+/**
+ * World point with the largest normal impulse, when a solver pair is available.
+ */
+point?: [number, number, number], 
+/**
+ * World normal at that point, directed from a to b.
+ */
+normal?: [number, number, number], 
+/**
+ * Normal impulse at that point, in N·s.
+ */
+impulse?: number, };
 
 /**
  * One frame's frustum culling, summed over every pass (shadow, render

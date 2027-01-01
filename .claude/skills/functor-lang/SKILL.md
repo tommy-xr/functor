@@ -715,6 +715,10 @@ expect forall (scale in [0.5, 1.0, 2.0], x in Gen.float(0.0, 40.0)) =>
 expect forall 20 (mm in Gen.float(0.0, 40.0)) => clamp(mm) >= 0.0  // 20 cases
 ```
 
+- A typed binder derives its generator. `expect forall (n: float, b: bool, s: string) => …`
+  uses `Gen.number()` (−100 to 100, including 0 and ±1), `Gen.bool` and
+  `Gen.string()` (up to 12 characters including whitespace and Unicode).
+  Mix with `in` freely. Use `Gen.int(lo, hi)` for whole numbers.
 - Generators: `Gen.float(a, b)` and `Gen.int(a, b)` (whole floats; bounds in
   either order, and an `int` range must contain a whole number) and `Gen.bool`.
   Edges are both bounds, plus `0.0` inside the range.
@@ -767,8 +771,8 @@ let withdraw = (acct: Account, amt: float): Account
   false clause wins:
   ``contract of `withdraw` failed: `requires amt <= acct.balance` (50 <= 20) —
   called with acct = { balance: 20 }, amt = 50`` (plus `— returned …` for an
-  `ensures`). Only a clause that IS one comparison shows its sides, so prefer
-  two clauses to an `&&`. The error does not say where the call was.
+  `ensures`). For a chain of `&&`, the error points to the first false operand
+  and shows its sides if it is a comparison. An `||` stays one operand.
 - **A clause ends** at the next `requires`/`ensures` or at the function's `=>`.
   It is a full expression, but a lambda in one must sit inside brackets:
   `requires xs |> List.all((x) => x > 0.0)`. So `requires (a > 0.0) => body`
@@ -863,6 +867,10 @@ at step 5: `invariant` failed — model: { …, health: -5 }
   gamepad, touch or XR input, or click `ui`/`webview` widgets.
 - `draw`, `ui`, `webview` and `soundScape` run every 10th step, so an error in
   one is found only if it lasts that long.
+- Even-numbered games simulate one missing save. Game 2 makes the first
+  `Persistence.load` return `Option.None`, game 4 the second, and so on
+  across all slots. The next load can still read the saved value. Replays
+  that need this fault use version 3 and record the call in `missing_load`.
 - Each of the first 1,800 HTTP requests gets a random fault (later ones fail on
   the next step): a `Net.Failure`, or a `Net.Response` with an error status (HTML
   body), a 200 with an empty body, or a 200 with a garbled one, on the next step

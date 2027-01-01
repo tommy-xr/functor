@@ -2497,12 +2497,24 @@ implementation",
         let ExprKind::Contract { function, params, clauses, .. } = &contract.kind else {
             unreachable!("called with a contract");
         };
-        for clause in clauses.iter().filter(|clause| clause.kind == kind) {
+        'clauses: for clause in clauses.iter().filter(|clause| clause.kind == kind) {
             let word = kind.word();
-            let (held, sides) = self.eval_predicate(word, &clause.expr, env)?;
-            if held {
-                continue;
-            }
+            // Walk only &&, left to right. Keep the failing comparison's
+            // values without re-running it or recursing down long chains.
+            let mut pending = Vec::new();
+            let mut expr = &clause.expr;
+            let sides = loop {
+                while let ExprKind::Logical { op: crate::ast::LogicalOp::And, lhs, rhs } = &expr.kind {
+                    pending.push(rhs.as_ref());
+                    expr = lhs;
+                }
+                let (held, sides) = self.eval_predicate(word, expr, env)?;
+                if !held {
+                    break sides;
+                }
+                let Some(next) = pending.pop() else { continue 'clauses };
+                expr = next;
+            };
             let show = |value: &Value| bounded_display(value, CONTRACT_VALUE_BYTES);
             let mut message = format!("contract of `{function}` failed: `{word} {}`", clause.text);
             if let Some((lhs, op, rhs)) = sides {
@@ -2520,7 +2532,7 @@ implementation",
             }
             return Err(RunError {
                 message,
-                span: clause.span,
+                span: if expr.span == clause.expr.span { clause.span } else { expr.span },
             });
         }
         Ok(())
