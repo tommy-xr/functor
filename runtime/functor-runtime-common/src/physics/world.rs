@@ -1692,6 +1692,54 @@ impl World {
         body.is_some_and(|body| body.is_dynamic() && body.is_sleeping())
     }
 
+    /// Strongest normal impulse at a single solver point, oriented from a to b.
+    /// A fused part or a handoff may have a tag pair but no individual solver pair.
+    pub(crate) fn contact_sample(&self, a: &str, b: &str) -> Option<([f32; 3], [f32; 3], f32)> {
+        // At most one side is a fused static. Keep it second for part selection.
+        let swapped = !self.tags.contains_key(a);
+        let (a, b) = if swapped { (b, a) } else { (a, b) };
+        let body = &self.bodies[*self.tags.get(a)?];
+        let fused;
+        let (others, part) = if let Some(&rb) = self.tags.get(b) {
+            (self.bodies[rb].colliders(), None)
+        } else {
+            let (collider, i) = self.fused_part(b)?;
+            let group = self.fused_of(collider)?;
+            let bounds = group.parts.aabbs()[i].loosened(self.integration_parameters.prediction_distance());
+            fused = [collider];
+            (&fused[..], Some((group.merged[i], bounds)))
+        };
+        let mut best = None;
+        for &c in body.colliders() {
+            for &other in others {
+                let Some(pair) = self.narrow_phase.contact_pair(c, other) else { continue };
+                let first = pair.collider1 == c;
+                for manifold in &pair.manifolds {
+                    let n = manifold.data.normal;
+                    let normal = if first != swapped { n } else { -n };
+                    for contact in &manifold.data.solver_contacts {
+                        if let Some((sub, bounds)) = &part {
+                            // As in diff_fused_contacts, project the midpoint onto the static.
+                            let surface = contact.point + n * (contact.dist * if first { 0.5 } else { -0.5 });
+                            let id = if first { manifold.subshape2 } else { manifold.subshape1 };
+                            if id != *sub || !patch_meets(&[surface], bounds) {
+                                continue;
+                            }
+                        }
+                        let impulse = manifold.points[contact.contact_id[0] as usize].data.impulse;
+                        let p = contact.point;
+                        // Break equal-impulse ties by geometry, independent of solver order.
+                        let sample = (impulse, [p.x, p.y, p.z], [normal.x, normal.y, normal.z]);
+                        if best.is_none_or(|previous| sample > previous) {
+                            best = Some(sample);
+                        }
+                    }
+                }
+            }
+        }
+        best.map(|(impulse, point, normal)| (point, normal, impulse))
+    }
+
     /// Every pair of bodies the last step found in contact, or overlapping a
     /// sensor, `(a, b, sensor)` with `a < b`, that has a body `asked` for. The
     /// solver pairs bodies only when one of them is dynamic.
