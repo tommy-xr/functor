@@ -1016,6 +1016,7 @@ impl DebugLoopState {
     /// A `/load-project` ended: which program runs now, or why it failed.
     fn loaded(&mut self, result: &Result<String, String>, name: Option<String>, audio: &mut audio::Audio, sim: &mut SimDriver, files: &DeviceFiles, scene: &SceneContext) {
         if std::mem::take(&mut self.loading_staged) && result.is_ok() {
+            audio.player.retry_reads();
             for path in self.candidate.take().expect("staged load").commit(files) {
                 scene.evict_asset(&path);
             }
@@ -1661,15 +1662,22 @@ desktop runtime's --headless/--debug-port path"
                     "synced live assets".to_string()
                 })
             } else {
-                debug.candidate = Some(Candidate::new(assets));
-                Ok("staged project assets".to_string())
+                Candidate::new(assets, device_files).map(|candidate| {
+                    debug.candidate = Some(candidate);
+                    "staged project assets".to_string()
+                })
             };
             let _ = response.send(result);
         }
         DebugRequest::ProjectFileRequests(session, response) => {
             let reader = debug.candidate.as_ref().filter(|c| Some(c.session()) == session)
                 .map_or(device_files, |c| c.reader.as_ref());
-            let _ = response.send(Ok(reader.requests()));
+            let result = if session.is_some_and(|id| reader.session().is_none_or(|s| s.id != id)) {
+                Err("unknown project session".to_string())
+            } else {
+                Ok(reader.requests())
+            };
+            let _ = response.send(result);
         }
         DebugRequest::ProjectFileReply(reply, response) => {
             if let Some(candidate) = debug.candidate.as_ref().filter(|c| c.session() == reply.session) {

@@ -996,7 +996,13 @@ fn handle_launch(mut stream: TcpStream, tx: &mpsc::Sender<DebugRequest>, launch:
         }
         ("GET", "/project-files") => {
             let (resp_tx, resp_rx) = mpsc::channel();
-            let session = query_number::<u64>(query, "session").ok().flatten();
+            let session = match query_number::<u64>(query, "session") {
+                Ok(id) => id,
+                Err(error) => {
+                    respond_text(&mut stream, cors_origin, 400, "Bad Request", &error);
+                    return Some(());
+                }
+            };
             if tx.send(DebugRequest::ProjectFileRequests(session, resp_tx)).is_err() {
                 return runtime_gone(&mut stream, cors_origin);
             }
@@ -1164,7 +1170,7 @@ fn handle_launch(mut stream: TcpStream, tx: &mpsc::Sender<DebugRequest>, launch:
             respond_text(&mut stream, cors_origin, 200, "OK", &message)
         }
         ("POST", "/sync-assets") => {
-            *UPLOAD.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
+            UPLOADS.lock().unwrap().retain(|u| u.session != stage);
             *PUSH.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
             if let Some(cache) = crate::push_cache::installed() {
                 cache.end();
@@ -1353,15 +1359,14 @@ pub fn asset_bytes_received() -> u64 {
 
 /// An asset envelope arriving in parts (`POST /reload-asset?upload=…`).
 struct Upload {
+    session: Option<u64>,
     id: u64,
     total: usize,
     bytes: Vec<u8>,
 }
 
-/// One at a time per process, shared by its listeners (a headset has two):
-/// a part at offset 0 replaces an unfinished upload, and a finished sync
-/// (`POST /sync-assets`) drops one.
-static UPLOAD: std::sync::Mutex<Option<Upload>> = std::sync::Mutex::new(None);
+/// Shared by both listeners. Each session assembles one file at a time.
+static UPLOADS: std::sync::Mutex<Vec<Upload>> = std::sync::Mutex::new(Vec::new());
 
 /// The whole envelope `part` belongs to: `part` itself when `query` names no
 /// upload, the finished upload once this part completes it, `None` before
@@ -1382,26 +1387,27 @@ fn upload_part(
         let message = format!("the parts exceed their total or the limit ({max} bytes)");
         return Err((413, "Payload Too Large", message));
     }
-    let mut slot = UPLOAD.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let session = query_number::<u64>(query, "stage").map_err(bad)?;
+    let mut uploads = UPLOADS.lock().unwrap();
     if offset == 0 {
-        *slot = Some(Upload {
-            id,
-            total,
-            bytes: Vec::new(),
-        });
+        uploads.retain(|u| u.session != session);
+        if uploads.len() == crate::push_cache::MAX_PUSHES {
+            uploads.remove(0);
+        }
+        uploads.push(Upload { session, id, total, bytes: Vec::new() });
     }
-    let Some(upload) = slot
-        .as_mut()
-        .filter(|u| u.id == id && u.total == total && u.bytes.len() == offset)
-    else {
+    let Some(index) = uploads.iter().position(|u| {
+        u.session == session && u.id == id && u.total == total && u.bytes.len() == offset
+    }) else {
         let message = "part out of order: send the upload again from offset 0".to_string();
         return Err((409, "Conflict", message));
     };
+    let upload = &mut uploads[index];
     upload.bytes.extend_from_slice(&part);
     if upload.bytes.len() < total {
         return Ok(None);
     }
-    Ok(slot.take().map(|upload| upload.bytes))
+    Ok(Some(uploads.remove(index).bytes))
 }
 
 /// Answer `POST /capture`, waiting for the picture of game `frame` or later

@@ -1430,6 +1430,9 @@ link the headset's loopback ports stay its own"
                 Ok((200, body)) => {
                     version = serde_json::from_str::<serde_json::Value>(&body).ok()
                         .and_then(|v| v["protocol_version"].as_u64());
+                    if version.is_none() {
+                        return Err(Error::other("missing debug protocol version"));
+                    }
                     ready = true;
                     break;
                 }
@@ -2199,7 +2202,7 @@ impl AssetSyncReport {
         );
         match self.held {
             0 => sent,
-            held => format!("{sent}; it already had {held}"),
+            held => format!("{sent}; reused {held}"),
         }
     }
 }
@@ -2576,7 +2579,7 @@ fn post_asset(
     if !parts || envelope.len() <= ASSET_PART_BYTES {
         return post(&format!("/reload-asset?{announce}"), envelope);
     }
-    // Unique enough: one upload at a time per runtime, and a stale one is
+    // Unique enough: one upload at a time per session, and a stale one is
     // replaced by the next part at offset 0.
     let id = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -3482,7 +3485,7 @@ mod tests {
         let again = super::sync_project_assets(&addr, &files, None, true, true, None).unwrap();
         assert_eq!(announced(), None, "a finished push announces nothing");
         assert_eq!((again.files, again.bytes, again.held), (0, 0, 2));
-        assert_eq!(again.synced("project"), "synced 0 project file(s) (0.0 MB) to the headset; it already had 2");
+        assert_eq!(again.synced("project"), "synced 0 project file(s) (0.0 MB) to the headset; reused 2");
         assert_eq!(installs(), ["fish.glb", "game.fun"]);
 
         // One file edited: one file sent.
@@ -3525,6 +3528,30 @@ mod tests {
         let batch = batches.try_recv().unwrap();
         assert!(batch.live && batch.changed.is_empty());
         assert_eq!(batch.paths.len(), 1);
+
+        // Both hosts use the same upload ID, path and size. Finishing one
+        // must leave the other host's partial envelope intact.
+        let part = |id, data: &[u8], offset| {
+            let suffix = format!("?stage={id}");
+            if offset == 0 {
+                let hash = push_cache::sha256_hex(data);
+                super::post_push_manifest(&addr, &[&a[0]], &[hash], &suffix).unwrap();
+            }
+            let body = encode_project_asset("loop.wav", data).unwrap();
+            let query = format!("stage={id}&upload=7&total={}&offset={offset}", body.len());
+            let slice = if offset == 0 { &body[..14] } else { &body[offset..] };
+            assert_eq!(super::post_asset(&addr, slice, true, &query).unwrap().0, 200);
+            if offset != 0 {
+                assert_eq!(super::post_asset_manifest(&addr, &["loop.wav"], &suffix).unwrap().0, 200);
+                let batch = batches.try_recv().unwrap();
+                assert_eq!(batch.session, id);
+                assert_eq!(&*batch.changed["loop.wav"], data);
+            }
+        };
+        part(14, b"alpha", 0);
+        part(15, b"bravo", 0);
+        part(14, b"alpha", 14);
+        part(15, b"bravo", 14);
 
         // Hashes are remembered by path, size and modified time.
         let mut known = super::PushHashes::load(super::push_hashes_path());

@@ -52,6 +52,10 @@ fn is_hash(name: &str) -> bool {
     name.len() == 64 && name.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
+/// Allow a running watcher and an incoming project to upload concurrently.
+/// Bound abandoned pushes when hosts disconnect without finishing.
+pub(crate) const MAX_PUSHES: usize = 2;
+
 /// One in-flight manifest. A path is private to the push, while identical
 /// bytes can be shared by any path in any project.
 struct Stage {
@@ -92,7 +96,12 @@ impl PushCache {
                 missing.push(file.hash);
             }
         }
-        *self.staged.lock().unwrap() = Some(stage);
+        let mut pushes = self.staged.lock().unwrap();
+        pushes.retain(|s| s.session != session);
+        if pushes.len() == MAX_PUSHES {
+            pushes.remove(0);
+        }
+        pushes.push(stage);
         Ok(ManifestAnswer { missing })
     }
 
@@ -101,7 +110,7 @@ impl PushCache {
         // persistent cache can see bytes changed since the manifest.
         let hash = sha256_hex(&bytes);
         let mut guard = self.staged.lock().unwrap();
-        let stage = guard.as_mut().filter(|s| s.session == session).ok_or("stale upload")?;
+        let stage = guard.iter_mut().find(|s| s.session == session).ok_or("stale upload")?;
         if !matches!(stage.files.get(path), Some((expected, size)) if expected == &hash && *size == bytes.len() as u64) {
             return Err(format!("unexpected asset or content changed during push: {path}"));
         }
@@ -119,7 +128,7 @@ impl PushCache {
 
     pub fn finish(&self, session: u64, live: bool, paths: Vec<String>) -> Result<StagedAssets, String> {
         let mut guard = self.staged.lock().unwrap();
-        let stage = guard.as_ref().filter(|s| s.session == session).ok_or("stale manifest")?;
+        let stage = guard.iter().find(|s| s.session == session).ok_or("stale manifest")?;
         let paths: HashSet<_> = paths.into_iter().collect();
         if (!live && paths.len() != stage.files.len()) || !stage.files.keys().all(|p| paths.contains(p)) {
             return Err("asset manifest changed during push".into());
@@ -129,7 +138,7 @@ impl PushCache {
             let bytes = stage.blobs.get(hash).ok_or_else(|| format!("missing upload for {path}"))?;
             changed.insert(path.clone(), bytes.clone());
         }
-        *guard = None;
+        guard.retain(|s| s.session != session);
         Ok(StagedAssets { session, live, paths, changed })
     }
 }
@@ -137,8 +146,8 @@ impl PushCache {
 pub struct PushCache {
     dir: PathBuf,
     cap: u64,
-    /// Path → hash for the push in flight: what an upload must hash to.
-    staged: Mutex<Option<Stage>>,
+    staged: Mutex<Vec<Stage>>,
+    /// Path → hash for a legacy push.
     expected: Mutex<HashMap<String, String>>,
     writer: Mutex<Option<std::sync::mpsc::Sender<Box<dyn FnOnce() + Send>>>>,
     /// Bytes held, once counted.
@@ -147,7 +156,7 @@ pub struct PushCache {
 
 impl PushCache {
     pub fn new(dir: PathBuf, cap: u64) -> PushCache {
-        PushCache { dir, cap, staged: Mutex::new(None), expected: Mutex::new(HashMap::new()), writer: Mutex::new(None), held: Mutex::new(None) }
+        PushCache { dir, cap, staged: Mutex::new(Vec::new()), expected: Mutex::new(HashMap::new()), writer: Mutex::new(None), held: Mutex::new(None) }
     }
 
     fn entry(&self, hash: &str) -> Option<PathBuf> {

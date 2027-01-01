@@ -93,12 +93,17 @@ pub struct Candidate {
 }
 
 impl Candidate {
-    pub fn new(assets: StagedAssets) -> Self {
+    pub fn new(assets: StagedAssets, active: &DeviceFiles) -> Result<Self, String> {
+        // One file proxy serves one session. A replacement must not intercept
+        // the running project's requests, even if the replacement fails.
+        if active.session().is_some_and(|s| s.id == assets.session) {
+            return Err("a replacement needs a fresh session".into());
+        }
         let pushed = Arc::new(AssetCache::new());
         for (path, bytes) in &assets.changed {
             pushed.replace_shared_upload(path, bytes.clone());
         }
-        Self { assets, reader: Arc::new(DeviceFiles::new(pushed, None, 0)) }
+        Ok(Self { assets, reader: Arc::new(DeviceFiles::new(pushed, None, 0)) })
     }
 
     pub fn session(&self) -> u64 {
@@ -452,7 +457,6 @@ impl ProjectReader for DeviceFiles {
         let entry_dir = state.session.as_ref().map_or("", |s| &s.entry_dir);
         let pushed = format!("{entry_dir}{path}");
         if self.pushed.exists(&pushed) {
-            drop(state);
             return self.pushed.read(&pushed);
         }
         if let Some(bytes) = state.ready.get(path) {
@@ -574,22 +578,32 @@ mod tests {
         assert!(cache.finish(1, false, paths()).is_err());
         assert!(cache.upload(1, "loop.wav", b"changed".to_vec()).is_err());
         cache.upload(1, "loop.wav", b"a".to_vec()).unwrap();
-        let first = Candidate::new(cache.finish(1, false, paths()).unwrap());
+        let first = Candidate::new(cache.finish(1, false, paths()).unwrap(), &active).unwrap();
         first.start(session(1, "")).unwrap();
         assert!(Arc::ptr_eq(&first.assets.changed["loop.wav"], &first.assets.changed["copy.wav"]));
         first.commit(&active);
+
+        assert!(read(&active, "pending").is_err());
+        cache.stage(1, a()).unwrap();
+        assert!(Candidate::new(cache.finish(1, false, paths()).unwrap(), &active).is_err());
+        assert_eq!(active.requests().requests[0].path, "pending");
 
         // B has a different loop but reuses A's content under a third name.
         let b = Manifest { files: vec![file("loop.wav", b"b"), file("shared.wav", b"a")] };
         assert_eq!(cache.stage(2, b).unwrap().missing, [sha256_hex(b"b")]);
         assert!(cache.upload(1, "loop.wav", b"a".to_vec()).is_err());
+        // A watcher starts a deletion while B is still uploading.
+        cache.stage(1, Manifest::default()).unwrap();
         cache.upload(2, "loop.wav", b"b".to_vec()).unwrap();
-        let next = Candidate::new(cache.finish(2, false, vec!["loop.wav".into(), "shared.wav".into()]).unwrap());
+        active.apply_edit(cache.finish(1, true, paths()).unwrap()).unwrap();
+        let next = Candidate::new(cache.finish(2, false, vec!["loop.wav".into(), "shared.wav".into()]).unwrap(), &active).unwrap();
         let loading = next.start(session(2, "")).unwrap();
         assert_eq!(read(&loading, "loop.wav").unwrap(), b"b");
         assert!(read(&loading, "needed").is_err());
         assert_eq!(read(&active, "loop.wav").unwrap(), b"a");
-        assert!(active.requests().requests.is_empty());
+        assert_eq!(active.requests().requests[0].path, "pending");
+        active.accept(reply(1, "pending", bytes("v1", b"answer"))).unwrap();
+        assert_eq!(read(&active, "pending").unwrap(), b"answer");
         assert_eq!(loading.requests().requests.len(), 1);
         assert!(next.start(session(3, "")).is_err());
         next.commit(&active);
@@ -599,12 +613,13 @@ mod tests {
 
         // Returning to A transfers zero bytes. A late edit from B is rejected.
         assert!(cache.stage(3, a()).unwrap().missing.is_empty());
-        let again = Candidate::new(cache.finish(3, false, paths()).unwrap());
+        let again = Candidate::new(cache.finish(3, false, paths()).unwrap(), &active).unwrap();
         again.start(session(3, "")).unwrap();
         again.commit(&active);
         cache.stage(2, Manifest::default()).unwrap();
         assert!(active.apply_edit(cache.finish(2, true, vec![]).unwrap()).is_err());
         assert_eq!(read(&active, "loop.wav").unwrap(), b"a");
+        assert_eq!(read(&active, "copy.wav").unwrap(), b"a");
     }
 
     #[test]
