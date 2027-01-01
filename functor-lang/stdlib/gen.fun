@@ -182,10 +182,35 @@ let pair = (a: t<'a>, b: t<'b>): t<('a, 'b)> =>
           let (x, y) = value in
           List.append(List.map((v) => (v, y), shrinkA(x)), List.map((v) => (x, v), shrinkB(y))))
 
-/// Convert generated values through a reversible mapping, preserving shrinking.
-let convert = (source: t<'a>, pack: ('a) => 'b, unpack: ('b) => 'a): t<'b> =>
+/// Always return one value. Useful for a constructor without fields.
+let constant = (value: 'a): t<'a> => Sampled([value], (seed) => (value, seed), (_) => [])
+
+/// Convert one constructor's payload. Unpacking a different constructor returns None.
+let branch = (source: t<'a>, pack: ('a) => 'b, unpack: ('b) => Option.t<'a>): t<'b> =>
   match source with
   | Sampled(edges, draw, shrink) =>
     Sampled(List.map(pack, edges),
       (seed) => let (value, next) = draw(seed) in (pack(value), next),
-      (value) => List.map(pack, shrink(unpack(value))))
+      (value) => Option.toList(unpack(value)) |> List.concatMap(shrink) |> List.map(pack))
+
+/// Convert generated values through a reversible mapping, preserving shrinking.
+let convert = (source: t<'a>, pack: ('a) => 'b, unpack: ('b) => 'a): t<'b> =>
+  branch(source, pack, (value) => Option.Some(unpack(value)))
+
+/// Draw uniformly from alternatives. Try each alternative's edges, then shrink
+/// toward the first edge and through the matching branch. Use disjoint branches
+/// whose shrinkers return an empty list for values of other branches.
+let oneOf = (first: t<'a>, others: List<t<'a>>): t<'a> =>
+  let sources = List.cons(first, others) in
+  let edges = List.concatMap((g) => match g with | Sampled(xs, _, _) => xs, sources) in
+  Sampled(edges,
+    (seed) =>
+      let (i, next) = Random.range(0.0, List.length(sources), seed) in
+      match List.nth(Math.floor(i), sources) |> Option.defaultValue(first) with
+      | Sampled(_, draw, _) => draw(next),
+    (value) =>
+      // The first edge must stay terminal even when another branch accepts it.
+      let simple = List.take(1.0, edges) in
+      if List.any((x) => x == value, simple) then [] else
+      let smaller = List.concatMap((g) => match g with | Sampled(_, _, shrink) => shrink(value), sources) in
+      simple |> List.append(smaller))

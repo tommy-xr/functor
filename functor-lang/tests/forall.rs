@@ -524,3 +524,35 @@ fn recursive_records_require_an_explicit_generator() {
     let err = load_sources_with_prelude(vec![(PathBuf::from("game.fun"), src.into())], &[]).err().unwrap();
     assert!(err.message.contains("x in source"), "{}", err.message);
 }
+
+#[test]
+fn derived_variants_cover_constructors_and_shrink_payloads() {
+    let property = |budget: &str, body: &str| case(&format!(
+        "type Move<'a> = | Idle | Go(n: 'a, fast: bool) | Stop
+         expect forall {budget} (m: Move<float>) => {body}"
+    ));
+    assert_eq!(property("1", "false"), "m = Idle");
+    assert_eq!(property("1", "m != Stop"), "m = Stop");
+    assert_eq!(property("", "match m with | Go(n, _) => n < 10.0 | _ => true"), "m = Go(10, false)");
+    let module = "module Shapes { type Color = | Blue | Red }
+                  expect forall (c: Shapes.Color) => c != Shapes.Red";
+    assert_eq!(case(module), "c = Shapes.Red");
+}
+
+#[test]
+fn recursive_variants_require_an_explicit_generator() {
+    let src = "type Tree = | Leaf | Fork(a: Tree, b: Tree)
+               expect forall (x: Tree) => true";
+    let err = load_sources_with_prelude(vec![(PathBuf::from("game.fun"), src.into())], &[]).err().unwrap();
+    assert!(err.message.contains("x in source"), "{}", err.message);
+}
+
+#[test]
+fn overlapping_choices_cannot_shrink_away_from_the_first_edge() {
+    let src = "let mixed = Gen.oneOf(Gen.constant(10.0), [Gen.int(0.0, 10.0)])
+               expect match mixed with | Gen.Sampled(_, _, shrink) => List.isEmpty(shrink(10.0))
+               expect match mixed with | Gen.Sampled(_, _, shrink) => List.head(shrink(8.0)) == Option.Some(10.0)";
+    for result in reports(src) {
+        assert!(matches!(result.outcome, ExpectOutcome::Pass), "{:?}", result.outcome);
+    }
+}
