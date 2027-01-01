@@ -1031,7 +1031,7 @@ impl DebugLoopState {
                 link::set_project(name);
                 self.running_session = files.session();
                 if let Some(cache) = functor_runtime_common::push_cache::installed() {
-                    cache.set_running(self.running_session.as_ref().map(|s| s.id));
+                    cache.set_running(self.running_session.as_ref().filter(|_| staged).map(|s| s.id));
                 }
                 // A full load replaces the model and its completion tokens,
                 // even when the same host retries. Hot reload keeps both.
@@ -1574,7 +1574,7 @@ desktop runtime's --headless/--debug-port path"
             });
         }
         DebugRequest::LoadProject(files, role, host, response) => {
-            let candidate = if host.staged {
+            let candidate = if host.staged && !files.is_empty() {
                 let reader = debug.candidate.as_ref().ok_or_else(|| "no staged assets".to_string())
                     .and_then(|c| c.start(host.session.clone().expect("validated staged session")));
                 match reader {
@@ -1615,7 +1615,7 @@ desktop runtime's --headless/--debug-port path"
                     audio.player.retry_reads();
                     debug.audio_session_changed = true;
                 }
-                device_files.begin(host.session);
+                device_files.begin(if debug.loading_game { host.session } else { None });
             } else if debug.audio_session_changed {
                 debug.resume_project(audio, device_files);
             }

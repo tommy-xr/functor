@@ -243,13 +243,20 @@ fn handle_launch(mut stream: TcpStream, tx: &mpsc::Sender<DebugRequest>, launch:
         }
     };
     let live = query.split('&').any(|p| p == "live=1");
-    if stage.is_some() && live && method == "POST"
-        && matches!(path, "/push-manifest" | "/reload-asset" | "/sync-assets")
-        && crate::push_cache::installed().and_then(|cache| cache.running()) != stage
-    {
-        let _ = read_body(&mut reader, content_length, MAX_UPLOAD_BODY_BYTES);
-        respond_text(&mut stream, cors_origin, 409, "Conflict", "stale asset edit");
-        return Some(());
+    if method == "POST" && matches!(path, "/push-manifest" | "/reload-asset" | "/sync-assets") {
+        let owner = crate::push_cache::installed().and_then(|cache| cache.running());
+        let error = if stage.is_none() && owner.is_some() {
+            Some("unload the staged project before using an older sender")
+        } else if live && (stage.is_none() || stage != owner) {
+            Some("stale asset edit")
+        } else {
+            None
+        };
+        if let Some(message) = error {
+            let _ = read_body(&mut reader, content_length, MAX_UPLOAD_BODY_BYTES);
+            respond_text(&mut stream, cors_origin, 409, "Conflict", message);
+            return Some(());
+        }
     }
     match (method, path) {
         ("OPTIONS", path) if is_protocol_path(path) => respond_bytes(
@@ -1179,8 +1186,8 @@ fn handle_launch(mut stream: TcpStream, tx: &mpsc::Sender<DebugRequest>, launch:
             respond_text(&mut stream, cors_origin, 200, "OK", &message)
         }
         ("POST", "/sync-assets") => {
-            UPLOADS.lock().unwrap().retain(|u| u.session != stage);
             if stage.is_none() {
+                *UPLOAD.lock().unwrap() = None;
                 *PUSH.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
                 if let Some(cache) = crate::push_cache::installed() {
                     cache.end();
@@ -1368,15 +1375,14 @@ pub fn asset_bytes_received() -> u64 {
 }
 
 /// An asset envelope arriving in parts (`POST /reload-asset?upload=…`).
-struct Upload {
-    session: Option<u64>,
+pub(crate) struct Upload {
     id: u64,
     total: usize,
     bytes: Vec<u8>,
 }
 
-/// Shared by both listeners. Each session assembles one file at a time.
-static UPLOADS: std::sync::Mutex<Vec<Upload>> = std::sync::Mutex::new(Vec::new());
+/// Only legacy senders lack a manifest that owns their partial envelope.
+static UPLOAD: std::sync::Mutex<Option<Upload>> = std::sync::Mutex::new(None);
 
 /// The whole envelope `part` belongs to: `part` itself when `query` names no
 /// upload, the finished upload once this part completes it, `None` before
@@ -1398,26 +1404,26 @@ fn upload_part(
         return Err((413, "Payload Too Large", message));
     }
     let session = query_number::<u64>(query, "stage").map_err(bad)?;
-    let mut uploads = UPLOADS.lock().unwrap();
-    if offset == 0 {
-        // Keep the legacy, running and replacement envelopes independent.
-        let running = crate::push_cache::installed().and_then(|cache| cache.running());
-        uploads.retain(|u| u.session != session && (session.is_none() || u.session.is_none()
-            || session == running || u.session == running));
-        uploads.push(Upload { session, id, total, bytes: Vec::new() });
-    }
-    let Some(index) = uploads.iter().position(|u| {
-        u.session == session && u.id == id && u.total == total && u.bytes.len() == offset
-    }) else {
-        let message = "part out of order: send the upload again from offset 0".to_string();
-        return Err((409, "Conflict", message));
+    let append = |slot: &mut Option<Upload>| {
+        if offset == 0 {
+            *slot = Some(Upload { id, total, bytes: Vec::new() });
+        }
+        let Some(upload) = slot.as_mut().filter(|u| u.id == id && u.total == total && u.bytes.len() == offset) else {
+            let message = "part out of order: send the upload again from offset 0".to_string();
+            return Err((409, "Conflict", message));
+        };
+        upload.bytes.extend_from_slice(&part);
+        if upload.bytes.len() < total {
+            return Ok(None);
+        }
+        Ok(slot.take().map(|upload| upload.bytes))
     };
-    let upload = &mut uploads[index];
-    upload.bytes.extend_from_slice(&part);
-    if upload.bytes.len() < total {
-        return Ok(None);
+    match session {
+        None => append(&mut UPLOAD.lock().unwrap()),
+        Some(session) => crate::push_cache::installed()
+            .and_then(|cache| cache.with_partial(session, append))
+            .ok_or_else(|| (409, "Conflict", "stale upload".to_string()))?,
     }
-    Ok(Some(uploads.remove(index).bytes))
 }
 
 /// Answer `POST /capture`, waiting for the picture of game `frame` or later

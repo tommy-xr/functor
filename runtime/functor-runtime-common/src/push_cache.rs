@@ -58,6 +58,9 @@ struct Stage {
     session: u64,
     files: HashMap<String, (String, u64)>,
     blobs: HashMap<String, Arc<[u8]>>,
+    // A superseded manifest takes its partial envelope with it.
+    #[cfg(not(target_arch = "wasm32"))]
+    partial: Option<crate::debug_http::Upload>,
 }
 
 /// All changed files plus the complete set of paths to keep.
@@ -71,17 +74,32 @@ pub struct StagedAssets {
 
 impl PushCache {
     pub fn set_running(&self, session: Option<u64>) {
+        let mut pushes = self.staged.lock().unwrap();
         *self.running.lock().unwrap() = session;
+        if session.is_none() {
+            pushes.clear();
+        }
     }
 
     pub fn running(&self) -> Option<u64> {
         *self.running.lock().unwrap()
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn with_partial<T>(&self, session: u64, append: impl FnOnce(&mut Option<crate::debug_http::Upload>) -> T) -> Option<T> {
+        let mut pushes = self.staged.lock().unwrap();
+        let stage = pushes.iter_mut().find(|s| s.session == session)?;
+        Some(append(&mut stage.partial))
+    }
+
     pub fn stage(&self, session: u64, manifest: Manifest) -> Result<ManifestAnswer, String> {
         // A rapid project switch can reuse uploads still queued for disk.
         self.settle();
-        let mut stage = Stage { session, files: HashMap::new(), blobs: HashMap::new() };
+        let mut stage = Stage {
+            session, files: HashMap::new(), blobs: HashMap::new(),
+            #[cfg(not(target_arch = "wasm32"))]
+            partial: None,
+        };
         let mut missing = Vec::new();
         let mut sizes = HashMap::new();
         for file in manifest.files {

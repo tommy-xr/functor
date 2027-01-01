@@ -3552,9 +3552,19 @@ mod tests {
         part(14, b"alpha", 0);
         part(16, b"abort", 0); // replacement disconnects mid-file
         part(15, b"bravo", 0);
+        // A delayed first part cannot evict the winning replacement.
+        let stale = encode_project_asset("loop.wav", b"abort").unwrap();
+        let query = format!("stage=16&upload=7&total={}&offset=0", stale.len());
+        assert_eq!(super::post_asset(&addr, &stale[..14], true, &query).unwrap().0, 409);
         part(14, b"alpha", 14);
         part(15, b"bravo", 14);
+        part(17, b"abort", 0);
+        assert_eq!(super::post_asset(&addr, &stale, true, "").unwrap().0, 409);
+        assert_eq!(super::post_asset_manifest(&addr, &[], "").unwrap().0, 409);
         cache.set_running(None);
+        let query = format!("stage=17&upload=7&total={}&offset=14", stale.len());
+        assert_eq!(super::post_asset(&addr, &stale[14..], true, &query).unwrap().0, 409);
+        assert_eq!(super::post_asset(&addr, &stale, true, "").unwrap().0, 200);
 
         // Hashes are remembered by path, size and modified time.
         let mut known = super::PushHashes::load(super::push_hashes_path());
