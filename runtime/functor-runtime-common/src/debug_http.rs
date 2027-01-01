@@ -242,11 +242,17 @@ fn handle_launch(mut stream: TcpStream, tx: &mpsc::Sender<DebugRequest>, launch:
             return Some(());
         }
     };
-    let admission = stage.and_then(|id| crate::push_cache::installed().map(|cache| {
-        if path == "/push-manifest" { cache.lifetime() } else { cache.transfer(id) }
-    })).unwrap_or_default();
+    let asset_request = method == "POST" && matches!(path, "/push-manifest" | "/reload-asset" | "/sync-assets");
+    let admission = if asset_request {
+        crate::push_cache::installed().map(|cache| match stage {
+            Some(id) if path != "/push-manifest" => cache.transfer(id),
+            _ => cache.lifetime(),
+        }).unwrap_or_default()
+    } else {
+        Default::default()
+    };
     let live = query.split('&').any(|p| p == "live=1");
-    if method == "POST" && matches!(path, "/push-manifest" | "/reload-asset" | "/sync-assets") {
+    if asset_request {
         let owner = crate::push_cache::installed().and_then(|cache| cache.running());
         let error = if stage.is_none() && owner.is_some() {
             Some("unload the staged project before using an older sender")
@@ -956,7 +962,7 @@ fn handle_launch(mut stream: TcpStream, tx: &mpsc::Sender<DebugRequest>, launch:
                 }
             };
             let legacy = crate::push_cache::installed().filter(|_| stage.is_none());
-            let legacy_admission = legacy.as_ref().map(|cache| cache.legacy_guard());
+            let legacy_admission = legacy.as_ref().map(|cache| cache.legacy_guard(&admission));
             if matches!(legacy_admission, Some(None)) {
                 respond_text(&mut stream, cors_origin, 409, "Conflict", "stale legacy upload");
                 return Some(());
@@ -982,7 +988,6 @@ fn handle_launch(mut stream: TcpStream, tx: &mpsc::Sender<DebugRequest>, launch:
                     return Some(());
                 }
             };
-            drop(legacy_admission);
             let asset = match debug_protocol::decode_project_asset(body) {
                 Ok(asset) => asset,
                 Err(error) => {
@@ -1015,7 +1020,8 @@ fn handle_launch(mut stream: TcpStream, tx: &mpsc::Sender<DebugRequest>, launch:
             }
             ASSET_FILES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             let (resp_tx, resp_rx) = mpsc::channel();
-            if tx.send(DebugRequest::ReloadAsset(asset, resp_tx)).is_err() {
+            drop(legacy_admission);
+            if tx.send(DebugRequest::ReloadAsset(asset, admission, resp_tx)).is_err() {
                 return runtime_gone(&mut stream, cors_origin);
             }
             respond_result(&mut stream, cors_origin, recv(resp_rx), "asset reload")
@@ -1141,7 +1147,7 @@ fn handle_launch(mut stream: TcpStream, tx: &mpsc::Sender<DebugRequest>, launch:
             }
             let (held, mut answer) = match &cache {
                 Some(cache) => {
-                    let Some(_guard) = cache.legacy_guard() else {
+                    let Some(_guard) = cache.legacy_guard(&admission) else {
                         respond_text(&mut stream, cors_origin, 409, "Conflict", "stale legacy manifest");
                         return Some(());
                     };
@@ -1168,7 +1174,7 @@ fn handle_launch(mut stream: TcpStream, tx: &mpsc::Sender<DebugRequest>, launch:
                 pending += bytes.len();
                 let (resp_tx, resp_rx) = mpsc::channel();
                 let asset = debug_protocol::ProjectAsset { path: file.path.clone(), bytes };
-                if tx.send(DebugRequest::ReloadAsset(asset, resp_tx)).is_err() {
+                if tx.send(DebugRequest::ReloadAsset(asset, admission.clone(), resp_tx)).is_err() {
                     return runtime_gone(&mut stream, cors_origin);
                 }
                 installing.push(resp_rx);
@@ -1178,6 +1184,11 @@ fn handle_launch(mut stream: TcpStream, tx: &mpsc::Sender<DebugRequest>, launch:
                 }
             }
             installed &= installing.into_iter().all(|answer| matches!(recv(answer), Ok(Ok(_))));
+            let publication = cache.as_ref().map(|cache| cache.legacy_guard(&admission));
+            if matches!(publication, Some(None)) {
+                respond_text(&mut stream, cors_origin, 409, "Conflict", "stale legacy manifest");
+                return Some(());
+            }
             if !installed {
                 // The sender falls back to sending everything.
                 *PUSH.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
@@ -1202,12 +1213,6 @@ fn handle_launch(mut stream: TcpStream, tx: &mpsc::Sender<DebugRequest>, launch:
             respond_text(&mut stream, cors_origin, 200, "OK", &message)
         }
         ("POST", "/sync-assets") => {
-            if stage.is_none() {
-                clear_legacy_push();
-                if let Some(cache) = crate::push_cache::installed() {
-                    cache.end();
-                }
-            }
             let paths = match parse_json_capped::<ProjectAssetPaths>(
                 &mut reader,
                 content_length,
@@ -1250,7 +1255,17 @@ fn handle_launch(mut stream: TcpStream, tx: &mpsc::Sender<DebugRequest>, launch:
                     }
                 }
             } else {
-                DebugRequest::SyncAssets(paths, resp_tx)
+                if let Some(cache) = crate::push_cache::installed() {
+                    let Some(_guard) = cache.legacy_guard(&admission) else {
+                        respond_text(&mut stream, cors_origin, 409, "Conflict", "stale legacy sync");
+                        return Some(());
+                    };
+                    clear_legacy_push();
+                    cache.end();
+                } else {
+                    clear_legacy_push();
+                }
+                DebugRequest::SyncAssets(paths, admission, resp_tx)
             };
             if tx.send(request).is_err() {
                 return runtime_gone(&mut stream, cors_origin);
@@ -2799,7 +2814,7 @@ Content-Length: {}\r\n\r\n{body}",
         let server = std::thread::spawn(move || handle(listener.accept().unwrap().0, &tx));
 
         match rx.recv().unwrap() {
-            DebugRequest::SyncAssets(actual, response) => {
+            DebugRequest::SyncAssets(actual, _, response) => {
                 assert_eq!(actual, paths);
                 response.send(Ok("synced assets".into())).unwrap();
             }
@@ -2834,7 +2849,7 @@ Content-Length: {}\r\n\r\n{body}",
         let server = std::thread::spawn(move || handle(listener.accept().unwrap().0, &tx));
 
         match rx.recv().unwrap() {
-            DebugRequest::ReloadAsset(asset, response) => {
+            DebugRequest::ReloadAsset(asset, _, response) => {
                 assert_eq!(asset.path, "textures/grid.png");
                 assert_eq!(asset.bytes, vec![0, 1, 255]);
                 response.send(Ok("reloaded asset".into())).unwrap();
@@ -2899,7 +2914,7 @@ Content-Length: {}\r\n\r\n{body}",
             &body[16..16 + rest],
         );
         match rx.recv().unwrap() {
-            DebugRequest::ReloadAsset(asset, response) => {
+            DebugRequest::ReloadAsset(asset, _, response) => {
                 assert_eq!(asset.path, "models/big.glb");
                 assert_eq!(asset.bytes, vec![7; 10]);
                 response.send(Ok("reloaded asset".into())).unwrap();

@@ -2162,9 +2162,9 @@ pub enum DebugRequest {
     ProjectFileRequests(Option<u64>, Sender<Result<ProjectFileRequests, String>>),
     /// `Err` (409) for a stale session or an unrequested path.
     ProjectFileReply(ProjectFileReply, Sender<Result<String, String>>),
-    ReloadAsset(ProjectAsset, Sender<Result<String, String>>),
+    ReloadAsset(ProjectAsset, std::sync::Weak<()>, Sender<Result<String, String>>),
     StageAssets(crate::push_cache::StagedAssets, Sender<Result<String, String>>),
-    SyncAssets(ProjectAssetPaths, Sender<Result<String, String>>),
+    SyncAssets(ProjectAssetPaths, std::sync::Weak<()>, Sender<Result<String, String>>),
     Rewind(u64, Sender<Result<String, String>>),
     /// `POST /seek`: show this recorded state frame, paused, keeping the future.
     Seek(u64, Sender<Result<String, String>>),

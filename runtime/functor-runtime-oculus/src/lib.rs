@@ -1252,10 +1252,11 @@ fn service_debug_request(
     };
     // An untagged sender cannot prove it owns this game's files. An empty
     // load explicitly unloads it and restores legacy push support.
-    if debug.running_staged {
+    {
         let reject = match &request {
-            DebugRequest::ReloadAsset(_, response) | DebugRequest::SyncAssets(_, response) => Some(response),
-            DebugRequest::LoadProject(files, _, host, response) if !host.staged && !files.is_empty() => Some(response),
+            DebugRequest::ReloadAsset(_, ticket, response) | DebugRequest::SyncAssets(_, ticket, response)
+                if debug.running_staged || (ticket.strong_count() == 0 && functor_runtime_common::push_cache::installed().is_some()) => Some(response),
+            DebugRequest::LoadProject(files, _, host, response) if debug.running_staged && !host.staged && !files.is_empty() => Some(response),
             _ => None,
         };
         if let Some(reply) = reject {
@@ -1663,7 +1664,7 @@ desktop runtime's --headless/--debug-port path"
             let result = launch(result, Start::Reset, session, sim, clock, debug, asset_cache, scene_context, passthrough, environment_depth);
             let _ = response.send(result);
         }
-        DebugRequest::ReloadAsset(asset, response) => {
+        DebugRequest::ReloadAsset(asset, _, response) => {
             let changed = asset_cache.replace_uploaded(&asset.path, asset.bytes);
             if changed {
                 evict_upload(&asset.path);
@@ -1736,7 +1737,7 @@ desktop runtime's --headless/--debug-port path"
             }
             let _ = response.send(result);
         }
-        DebugRequest::SyncAssets(paths, response) => {
+        DebugRequest::SyncAssets(paths, _, response) => {
             let current: HashSet<String> = paths.into_iter().collect();
             let removed = asset_cache.retain_uploaded(&current);
             for path in &removed {

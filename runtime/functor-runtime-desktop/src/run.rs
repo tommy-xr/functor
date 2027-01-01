@@ -1751,7 +1751,7 @@ fn service_debug_request(
             }
             let _ = resp.send(result);
         }
-        debug_server::DebugRequest::ReloadAsset(asset, resp) => {
+        debug_server::DebugRequest::ReloadAsset(asset, _, resp) => {
             let changed = asset_cache.replace_uploaded(&asset.path, asset.bytes);
             if changed {
                 scene_context.evict_asset(&asset.path);
@@ -1765,7 +1765,7 @@ fn service_debug_request(
         debug_server::DebugRequest::StageAssets(_, resp) => {
             let _ = resp.send(Err("staging requires the Quest runtime".into()));
         }
-        debug_server::DebugRequest::SyncAssets(paths, resp) => {
+        debug_server::DebugRequest::SyncAssets(paths, _, resp) => {
             let current: HashSet<String> = paths.into_iter().collect();
             let removed = asset_cache.retain_uploaded(&current);
             for path in &removed {

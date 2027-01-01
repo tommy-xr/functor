@@ -56,6 +56,7 @@ fn is_hash(name: &str) -> bool {
 /// bytes can be shared by any path in any project.
 struct Stage {
     identity: Arc<()>,
+    live: bool,
     session: u64,
     files: HashMap<String, (String, u64)>,
     blobs: HashMap<String, Arc<[u8]>>,
@@ -87,7 +88,7 @@ impl PushCache {
         let mut running = self.running.lock().unwrap();
         // Discard a retired watcher's partial data, keeping any distinct
         // replacement. An explicit unload ends every transfer.
-        pushes.retain(|s| session.is_some() && Some(s.session) != *running);
+        pushes.retain(|s| session.is_some() && Some(s.session) != *running && Some(s.session) != session);
         *running = session;
         if session.is_none() {
             *self.lifetime.lock().unwrap() = Arc::new(());
@@ -99,9 +100,9 @@ impl PushCache {
 
     // Keep legacy admission and mutation together. Never wait for a
     // frame-thread response while holding this guard.
-    pub(crate) fn legacy_guard(&self) -> Option<std::sync::MutexGuard<'_, Option<u64>>> {
+    pub(crate) fn legacy_guard(&self, ticket: &Weak<()>) -> Option<std::sync::MutexGuard<'_, Option<u64>>> {
         let guard = self.running.lock().unwrap();
-        guard.is_none().then_some(guard)
+        (guard.is_none() && ticket.ptr_eq(&self.lifetime())).then_some(guard)
     }
 
     pub fn running(&self) -> Option<u64> {
@@ -130,7 +131,7 @@ impl PushCache {
         // A rapid project switch can reuse uploads still queued for disk.
         self.settle();
         let mut stage = Stage {
-            identity: Arc::new(()), session, files: HashMap::new(), blobs: HashMap::new(),
+            identity: Arc::new(()), live, session, files: HashMap::new(), blobs: HashMap::new(),
             #[cfg(not(target_arch = "wasm32"))]
             partial: None,
         };
@@ -193,7 +194,7 @@ impl PushCache {
         let mut guard = self.staged.lock().unwrap();
         let stage = guard.iter().find(|s| s.owns(&transfer)).ok_or("stale manifest")?;
         let session = stage.session;
-        if live != (self.running() == Some(session)) {
+        if stage.live != live || live != (self.running() == Some(session)) {
             return Err("stale asset manifest".into());
         }
         let paths: HashSet<_> = paths.into_iter().collect();

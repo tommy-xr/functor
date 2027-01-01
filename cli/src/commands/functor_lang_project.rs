@@ -3384,7 +3384,7 @@ mod tests {
         std::thread::spawn(move || {
             for request in rx {
                 match request {
-                    DebugRequest::ReloadAsset(asset, response) => {
+                    DebugRequest::ReloadAsset(asset, _, response) => {
                         let _ = got.send(asset);
                         let _ = response.send(Ok("reloaded".into()));
                     }
@@ -3430,7 +3430,7 @@ mod tests {
         std::thread::spawn(move || {
             for request in rx {
                 match request {
-                    DebugRequest::ReloadAsset(asset, response) => {
+                    DebugRequest::ReloadAsset(asset, _, response) => {
                         let _ = got.send(asset.path);
                         let _ = response.send(Ok("reloaded".into()));
                     }
@@ -3438,7 +3438,7 @@ mod tests {
                         staged.send(assets).unwrap();
                         let _ = response.send(Ok("staged".into()));
                     }
-                    DebugRequest::SyncAssets(_, response) => {
+                    DebugRequest::SyncAssets(_, _, response) => {
                         let _ = response.send(Ok("synced".into()));
                     }
                     _ => panic!("unexpected request"),
@@ -3605,6 +3605,8 @@ mod tests {
         late.write_all(&stale[..1]).unwrap();
         wait_for_body(&cache.transfer(14));
         cache.set_running(Some(14));
+        // A second replacement transfer cannot turn into a watcher edit.
+        assert_eq!(super::post_asset_manifest(&addr, &[], "?stage=14&live=1").unwrap().0, 409);
         part(14, b"alpha", 0);
         late.write_all(&stale[1..14]).unwrap();
         let mut response = String::new();
@@ -3639,13 +3641,16 @@ mod tests {
 
         // Legacy requests sent just before the new game took ownership.
         for (route, body) in [
+            ("sync-assets", b"[]".as_slice()),
             ("push-manifest", br#"{"files":[]}"#.as_slice()),
             ("reload-asset?upload=17&total=100&offset=0", b"abcd".as_slice()),
         ] {
             let mut pending = std::net::TcpStream::connect(other).unwrap();
             write!(pending, "POST /{route} HTTP/1.1\r\nHost: localhost\r\nContent-Length: {}\r\n\r\n", body.len()).unwrap();
             pending.write_all(&body[..1]).unwrap();
+            wait_for_body(&cache.lifetime());
             cache.set_running(Some(19));
+            cache.set_running(None);
             pending.write_all(&body[1..]).unwrap();
             let mut response = String::new();
             pending.read_to_string(&mut response).unwrap();
