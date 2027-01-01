@@ -788,6 +788,15 @@ let withdraw = (acct: Account, amt: float): Account
 - A contract takes one more eval level per call, so a recursive function meets
   the depth cap sooner (a bare tail call: 83 deep, not 126).
 
+### Host result checks
+
+A `.funi` function returning float, bool or string may add one result check,
+for example `let length : (t) => float ensures result >= 0.0`. Use
+`result`, literals, comparisons, arithmetic and boolean operators. Combine
+conditions with `&&`. Arguments and other calls are unavailable. A checked
+call validates a successful return and reports violations at the interface
+clause. Erasing contracts removes these checks too.
+
 ### Checking contracts and properties
 
 After adding a check, plant a bug in the body (or pass an invalid argument
