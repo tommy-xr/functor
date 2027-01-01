@@ -780,7 +780,18 @@ For one numeric binder the GIF approaches the shrunk failure from one side
 using up to 16 passing inputs actually tried. Other failures with a view get
 a still. Passing tests and failures without a renderable view write nothing.
 
-### Function contracts (`requires` / `ensures`)
+### Function contracts (`requires` / `ensures` / `within`)
+
+`let make = (n) within 501 steps => List.range(n)` checks the cost of
+each completed body when contracts are enabled. Write the limit in decimal
+digits from 0 to 9007199254740991. Meeting the limit exactly passes. The function's own call,
+preconditions and postconditions are outside that count. Calls inside the
+body count, including their checked contracts. A property case can cost
+more than the function it calls.
+
+This is a cost postcondition. An overrun points at the bound after the body
+returns. A runtime error, depth limit or editor fuel limit can stop the
+body first. A passing sample gives no termination guarantee for other inputs.
 
 Static `build wasm` exports erase function contracts and skip the model
 `invariant` hook at runtime. Build validation, dev sessions, inline tests and

@@ -2569,11 +2569,28 @@ implementation",
     /// Out of line, so [`Self::eval_inner`]'s recursive frame stays small.
     #[inline(never)]
     fn eval_contract(&mut self, contract: &Expr, env: &Env) -> Result<Value, RunError> {
-        let ExprKind::Contract { clauses, result, body, .. } = &contract.kind else {
+        let ExprKind::Contract { function, clauses, result, body, .. } = &contract.kind else {
             unreachable!("called with a contract");
         };
         self.check_clauses(contract, ClauseKind::Requires, env, None)?;
-        let value = self.eval(body, env)?;
+        // Measure completed work. Keep the editor's independent limit and
+        // propagate a body failure before checking the cost postcondition.
+        let value = if let Some(bound) = clauses.iter().find(|c| c.kind == ClauseKind::Within) {
+            let ExprKind::Number(limit) = bound.expr.kind else {
+                unreachable!("the parser requires a literal step count");
+            };
+            let (value, steps) = self.measure(|this| this.eval(body, env));
+            let value = value?;
+            if steps > limit as u64 {
+                return Err(RunError {
+                    message: format!("contract of `{function}` failed: `within {}` (observed {steps} steps)", bound.text),
+                    span: bound.span,
+                });
+            }
+            value
+        } else {
+            self.eval(body, env)?
+        };
         if clauses.iter().any(|clause| clause.kind == ClauseKind::Ensures) {
             let env = env.bind(*result, value.clone());
             self.check_clauses(contract, ClauseKind::Ensures, &env, Some(&value))?;

@@ -2467,7 +2467,8 @@ if this position is deliberately untyped"
         };
         self.locals.insert(binding.0, result.clone());
         for clause in clauses {
-            self.expect(&clause.expr, &Type::Bool, &format!("`{}`", clause.kind.word()));
+            let ty = if clause.kind == crate::ast::ClauseKind::Within { Type::Float } else { Type::Bool };
+            self.expect(&clause.expr, &ty, &format!("`{}`", clause.kind.word()));
         }
         self.expr_types.insert(contract.id.raw(), result);
     }

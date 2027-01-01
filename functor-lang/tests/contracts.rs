@@ -549,3 +549,51 @@ fn release_erasure_removes_clauses_inside_tuple_parameters() {
         }
     }
 }
+
+#[test]
+fn within_counts_the_saturated_body_only() {
+    let def = "let id = (x) => x\nlet sum = (x: float, y: float) requires id(x) > 0.0 within 2 steps ensures id(result) > 0.0 => id(id(x + y))";
+    assert_eq!(call(def, "sum(1.0)(2.0)").unwrap(), "3");
+    let tight = def.replace("within 2", "within 1");
+    let (msg, span) = call(&tight, "sum(1.0, 2.0)").unwrap_err();
+    assert_eq!(span, "within 1 steps");
+    assert!(msg.contains("observed 2 steps"), "{msg}");
+    assert!(message(call(&tight, "sum(0.0, 2.0)")).contains("requires"));
+    assert_eq!(call("let id = (x) within 0 steps => x", "id(3.0)").unwrap(), "3");
+}
+
+#[test]
+fn within_counts_nested_calls_and_survives_property_testing() {
+    let def = "let id = (x) within 0 steps => x\nlet f = (x) within 0 steps => id(x)";
+    let src = format!("{def}\nexpect forall (x in [3.0]) => f(x) == x\n");
+    let m = module(&src);
+    let reports = functor_lang::run_expects(&m, &mut NoHost).unwrap_or_else(|_| panic!("load"));
+    let ExpectOutcome::Error(error) = &reports[0].outcome else { panic!("expected a bound failure") };
+    assert!(error.message.contains("contract of `f` failed"), "{}", error.message);
+    assert_eq!(reports[0].counterexample.as_deref(), Some("x = 3"));
+}
+
+#[test]
+fn within_rejects_ambiguous_or_non_literal_limits() {
+    for bound in [
+        "within 2.5 steps", "within 1.00000000000000001 steps", "within 9007199254740992 steps",
+        "within -1 steps", "within x steps", "within 2", "within 2 steps within 3 steps",
+    ] {
+        parse_err(&format!("let id = (x) {bound} => x"));
+    }
+    assert_eq!(call("let within = (steps) => steps", "within(4.0)").unwrap(), "4");
+}
+
+#[test]
+fn within_is_erased_and_respects_the_outer_budget() {
+    let src = "let f = (n) within 2 steps => List.range(n)\nexpect f(1000.0) == []";
+    let mut m = module(src);
+    let out = functor_lang::run_expects_budgeted(&m, &mut NoHost, Some(100))
+        .unwrap_or_else(|f| panic!("{}", f.error.message));
+    assert!(matches!(&out[0].outcome, ExpectOutcome::Error(e) if e.message.contains("step budget")));
+    let eval = |m: &Module| functor_lang::run_expects(m, &mut NoHost)
+        .unwrap_or_else(|f| panic!("{}", f.error.message)).remove(0).outcome;
+    assert!(matches!(eval(&m), ExpectOutcome::Error(e) if e.message.contains("within 2 steps")));
+    m.erase_contracts();
+    assert!(matches!(eval(&m), ExpectOutcome::Fail(_)));
+}

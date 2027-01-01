@@ -39,7 +39,7 @@
 //!            | "{" expr "with" (ident ":" expr),+ "}"
 //! list      := "[" (expr ("," expr)* ("," ".." expr)?)? "]"   (cons if ..)
 //! lambda    := "(" ((ident | tuplePat) (":" type)?),* ")" (":" type)? clause* "=>" expr
-//! clause    := ("requires" | "ensures") expr      (top-level `let` functions)
+//! clause    := ("requires" | "ensures") expr | "within" NUMBER "steps"
 //! ```
 //!
 //! Comma lists allow a trailing comma. `(` is disambiguated between lambda
@@ -1973,6 +1973,37 @@ function a contract, name it with a top-level `let`",
             }
             let kw = self.bump();
             let from = self.pos;
+            if kind == ClauseKind::Within {
+                if clauses.iter().any(|c: &Clause| c.kind == kind) {
+                    return Err(ParseError {
+                        code: Code::ParseForm,
+                        message: "a function takes only one `within N steps` bound".into(),
+                        span: kw.span,
+                    });
+                }
+                let TokenKind::Number(n) = *self.peek_kind() else {
+                    return self.error("a whole number of steps after `within`");
+                };
+                // Check the spelling too. A fractional literal can round to an integer.
+                let token = self.peek().span;
+                let digits = &self.src[token.start - self.base..token.end - self.base];
+                if !digits.bytes().all(|b| b.is_ascii_digit()) || n > 9_007_199_254_740_991.0 {
+                    return Err(ParseError {
+                        code: Code::ParseForm,
+                        message: format!("write a step count in decimal digits from 0 to 9007199254740991, got `{digits}`"),
+                        span: token,
+                    });
+                }
+                let span = self.bump().span;
+                let end = self.expect(TokenKind::Ident("steps".into()), "`steps` after the bound")?;
+                clauses.push(Clause {
+                    kind,
+                    expr: Expr { kind: ExprKind::Number(n), span },
+                    text: self.one_line(from..self.pos),
+                    span: kw.span.to(end.span),
+                });
+                continue;
+            }
             self.clause_brackets = Some(self.brackets);
             let expr = self.expr()?;
             self.clause_brackets = None;
