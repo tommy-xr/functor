@@ -554,6 +554,9 @@ pub struct ExpectReport {
     /// For a red `expect forall`: the binder values of the first failing
     /// case, shrunk, rendered `x = 1, s = Modern` in binder order.
     pub counterexample: Option<String>,
+    /// Largest evaluator charge of a completed forall body. Excludes
+    /// generation, case dispatch and shrinking. None when no body completed.
+    pub max_case_steps: Option<u64>,
 }
 
 impl ExpectReport {
@@ -765,9 +768,10 @@ fn eval_expects<T>(
         .iter()
         .map(|expect| {
             interp.fuel = budget.map(Fuel::new);
-            let (outcome, counterexample) = interp.eval_expect(expect);
+            let mut max_case_steps = None;
+            let (outcome, counterexample) = interp.eval_expect(expect, &mut max_case_steps);
             let view = interp.views.as_mut().and_then(|views| views.accepted.take());
-            report(ExpectReport { span: expect.span, outcome, counterexample }, view)
+            report(ExpectReport { span: expect.span, outcome, counterexample, max_case_steps }, view)
         })
         .collect())
 }
@@ -1450,7 +1454,7 @@ impl Interp<'_> {
     /// Evaluate one `expect`. A top-level comparison is decomposed — the two
     /// sides evaluate separately — so a failure reports both actual values.
     /// One expect's outcome, plus the failing case of a red `forall`.
-    fn eval_expect(&mut self, expect: &ExpectDef) -> (ExpectOutcome, Option<String>) {
+    fn eval_expect(&mut self, expect: &ExpectDef, max_steps: &mut Option<u64>) -> (ExpectOutcome, Option<String>) {
         if expect.binders.is_empty() {
             let outcome = self.eval_expect_body(&expect.expr, &Env::empty());
             if !matches!(outcome, ExpectOutcome::Pass) {
@@ -1458,7 +1462,7 @@ impl Interp<'_> {
             }
             return (outcome, None);
         }
-        match self.eval_forall(expect) {
+        match self.eval_forall(expect, max_steps) {
             Ok(result) => result,
             Err(e) => (ExpectOutcome::Error(e), None),
         }
@@ -1475,6 +1479,7 @@ impl Interp<'_> {
     fn eval_forall(
         &mut self,
         expect: &ExpectDef,
+        max_steps: &mut Option<u64>,
     ) -> Result<(ExpectOutcome, Option<String>), RunError> {
         // (binder index, elements) and (binder index, edges, sampler); and
         // (binder index, simpler values).
@@ -1573,7 +1578,7 @@ combinations — draw from a Gen.t for the larger domains instead"
                 for ((i, items), pick) in lists.iter().zip(mixed_radix(combo, &list_lens)) {
                     values[*i] = items[pick].clone();
                 }
-                let outcome = self.eval_forall_case(expect, &values)?;
+                let outcome = self.eval_forall_case(expect, &values, Some(max_steps))?;
                 if matches!(outcome, ExpectOutcome::Pass) {
                     continue;
                 }
@@ -1630,7 +1635,7 @@ combinations — draw from a Gen.t for the larger domains instead"
                         }
                         cases += 1;
                         let failing = std::mem::replace(&mut values[*i], value.clone());
-                        let outcome = self.eval_forall_case(expect, &values)?;
+                        let outcome = self.eval_forall_case(expect, &values, None)?;
                         // Not this value's fault, as above.
                         if matches!(&outcome, ExpectOutcome::Error(e) if self.out_of_budget(e)) {
                             return Ok(());
@@ -1660,16 +1665,38 @@ combinations — draw from a Gen.t for the larger domains instead"
         }
     }
 
+    /// Temporarily count fuel in unbounded runs. A caller's existing
+    /// budget keeps every charge, even when evaluation fails.
+    fn measure<T>(&mut self, run: impl FnOnce(&mut Self) -> T) -> (T, u64) {
+        let bounded = self.fuel.is_some();
+        let before = self.fuel.get_or_insert_with(|| Fuel::new(u64::MAX)).remaining;
+        let value = run(self);
+        let after = self.fuel.expect("counter active").remaining;
+        if !bounded {
+            self.fuel = None;
+        }
+        (value, before - after)
+    }
+
     fn eval_forall_case(
         &mut self,
         expect: &ExpectDef,
         values: &[Value],
+        max_steps: Option<&mut Option<u64>>,
     ) -> Result<ExpectOutcome, RunError> {
         self.charge(1, expect.span)?;
         let env = Env::empty().child(
             expect.binders.iter().zip(values).map(|(b, v)| (b.binding, v.clone())).collect(),
         );
-        Ok(self.eval_expect_body(&expect.expr, &env))
+        let body = |this: &mut Self| this.eval_expect_body(&expect.expr, &env);
+        let Some(max_steps) = max_steps else {
+            return Ok(body(self)); // Shrinking does not extend the sample.
+        };
+        let (outcome, steps) = self.measure(body);
+        if !matches!(outcome, ExpectOutcome::Error(_)) {
+            *max_steps = (*max_steps).max(Some(steps));
+        }
+        Ok(outcome)
     }
 
     /// `x = 1, s = Modern`, in binder order.

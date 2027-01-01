@@ -44,6 +44,8 @@ pub struct ExpectCase {
     /// The run-time error that stopped it, where it happened: often in a
     /// function it calls, such as a broken contract's clause.
     pub cause: Option<ProjectError>,
+    /// Worst completed property body in evaluator steps.
+    pub max_case_steps: Option<u64>,
 }
 
 /// Every expect in the project, in source order.
@@ -165,6 +167,7 @@ pub fn run_expects_in(project: &functor_lang::project::Project) -> Result<Expect
                 source_line: nth_line(&file.src, line),
                 failure,
                 cause,
+                max_case_steps: report.max_case_steps,
             }
         })
         .collect();

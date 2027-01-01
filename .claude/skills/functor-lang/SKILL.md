@@ -701,6 +701,13 @@ expect (                                      // any expression works — a
 
 ### Properties (`expect forall`)
 
+For each property, `test` reports the largest evaluator step count observed
+in a completed case body, including a false result. Generation, case dispatch
+and shrinking are excluded. An empty domain has no measurement. Steps count
+calls, container creation and charged bulk work such as list construction
+and structural equality. The maximum covers the cases run. It gives neither
+a wall-clock time nor a guarantee for unseen inputs.
+
 `expect forall (x in src, …) => <bool-expr>` checks a property over many
 inputs. A source is a `List` (EVERY element runs) or a `Gen.t` (edge cases
 first, then seeded samples, up to 100 cases total across the gen binders, or

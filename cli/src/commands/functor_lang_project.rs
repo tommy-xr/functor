@@ -816,6 +816,11 @@ value `config` doesn't use"
         };
 
         for case in &run.cases {
+            if let Some(steps) = case.max_case_steps {
+                emit(Event::Info {
+                    message: format!("{}:{}: max observed steps per case: {steps}", case.file.display(), case.line),
+                });
+            }
             if let Some(failure) = &case.failure {
                 let event = Event::located(Severity::Error, failure.clone(), case.source_line.clone());
                 emit(match &case.cause {
