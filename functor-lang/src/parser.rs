@@ -644,8 +644,43 @@ rebind surface); `mut` is for `let mut … in …` inside a function"
                     span: self.peek().span,
                 });
             }
-            let span = kw.span.to(ty.span);
+            let ensures = if clause_kind(self.peek_kind()) == Some(ClauseKind::Ensures) {
+                if ty.name != "=>" {
+                    return self.error("a function signature before `ensures`");
+                }
+                let start = self.bump().span;
+                let from = self.pos;
+                let expr = self.expr()?;
+                // A host check must not make another host call or read mutable state.
+                let mut pending = vec![&expr];
+                while let Some(node) = pending.pop() {
+                    match &node.kind {
+                        ExprKind::Ident(path) if path.len() == 1 && path[0] == "result" => {}
+                        ExprKind::Number(_) | ExprKind::Bool(_) | ExprKind::String(_) => {}
+                        ExprKind::Neg(e) | ExprKind::Not(e) => pending.push(e),
+                        ExprKind::Logical { lhs, rhs, .. } | ExprKind::Binary { lhs, rhs, .. } => {
+                            pending.push(lhs);
+                            pending.push(rhs);
+                        }
+                        _ => return Err(ParseError {
+                            code: Code::ParseForm,
+                            message: "a host `ensures` can use only `result`, literals and operators".into(),
+                            span: node.span,
+                        }),
+                    }
+                }
+                Some(Clause {
+                    kind: ClauseKind::Ensures,
+                    text: self.one_line(from..self.pos),
+                    span: start.to(expr.span),
+                    expr,
+                })
+            } else {
+                None
+            };
+            let span = kw.span.to(ensures.as_ref().map_or(ty.span, |c| c.span));
             return Ok(Item::Sig(SigDecl {
+                ensures,
                 name,
                 ty,
                 reads: Vec::new(),

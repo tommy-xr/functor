@@ -527,6 +527,7 @@ pub fn run_with_host(
         call_depth: 0,
         fuel: None,
         cancel: None,
+        host_checks: host_checks(module),
         brand_ops: BrandOps::default(),
         brand_ops_complete: true,
         constants: HashMap::default(),
@@ -780,6 +781,7 @@ fn eval_expects<T>(
         call_depth: 0,
         fuel: budget.map(Fuel::new),
         cancel: None,
+        host_checks: host_checks(module),
         brand_ops: BrandOps::default(),
         brand_ops_complete: true,
         constants: HashMap::default(),
@@ -817,12 +819,23 @@ fn eval_expects<T>(
 /// docs/functor-lang.md C3).
 pub struct Session {
     globals: Rc<HashMap<String, Value>>,
+    host_checks: HostChecks,
     brand_ops: BrandOps,
     /// [`Interp::constants`], kept from one [`Session::call`] to the next.
     constants: RefCell<Constants>,
     /// What [`Session::load_reusing`] learned, for the next reload to reuse;
     /// `None` from the other loaders.
     records: Option<Records>,
+}
+
+// The prelude has very few checked signatures. Avoid hashing every call's name.
+type HostChecks = Option<Rc<Vec<(String, Rc<crate::ir::HostCheck>)>>>;
+
+fn host_checks(module: &Module) -> HostChecks {
+    let checks: Vec<_> = module.signatures.iter().filter_map(|sig| {
+        sig.ensures.as_ref().map(|check| (sig.name.clone(), check.clone()))
+    }).collect();
+    (!checks.is_empty()).then(|| Rc::new(checks))
 }
 
 /// Declared unit operators, resolved to callable VALUES and keyed by the
@@ -930,6 +943,7 @@ impl Session {
             call_depth: 0,
             fuel: None,
             cancel: stop.map(|flag| (flag, 0)),
+            host_checks: host_checks(module),
             brand_ops: BrandOps::default(),
             brand_ops_complete: true,
             constants: HashMap::default(),
@@ -941,6 +955,7 @@ impl Session {
             .and_then(|_| interp.settle_unit_operators(module));
         match loaded {
             Ok(()) => Ok(Session {
+                host_checks: interp.host_checks.clone(),
                 brand_ops: interp.brand_ops.clone(),
                 constants: RefCell::default(),
                 globals: interp.globals,
@@ -1001,6 +1016,7 @@ impl Session {
             call_depth: 0,
             fuel: None,
             cancel: stop.map(|flag| (flag, 0)),
+            host_checks: host_checks(module),
             brand_ops: BrandOps::default(),
             brand_ops_complete: true,
             constants: HashMap::default(),
@@ -1028,6 +1044,7 @@ impl Session {
         match loaded {
             Ok(()) => Ok((
                 Session {
+                    host_checks: interp.host_checks.clone(),
                     brand_ops: interp.brand_ops.clone(),
                     constants: RefCell::default(),
                     globals: interp.globals,
@@ -1064,6 +1081,7 @@ impl Session {
             call_depth: 0,
             fuel: None,
             cancel: None,
+            host_checks: host_checks(module),
             brand_ops: BrandOps::default(),
             brand_ops_complete: true,
             constants: HashMap::default(),
@@ -1083,6 +1101,7 @@ impl Session {
         };
         match adopt() {
             Ok(()) => Ok(Session {
+                host_checks: interp.host_checks.clone(),
                 brand_ops: interp.brand_ops.clone(),
                 constants: RefCell::default(),
                 globals: interp.globals,
@@ -1161,6 +1180,7 @@ impl Session {
             call_depth: 0,
             fuel: None,
             cancel: stop.map(|flag| (flag, 0)),
+            host_checks: self.host_checks.clone(),
             brand_ops: self.brand_ops.clone(),
             brand_ops_complete: true,
             constants: HashMap::default(),
@@ -1364,6 +1384,7 @@ struct Interp<'h> {
     /// [`CANCEL_POLL`] calls, with the count since. `None` (every frame path)
     /// costs one branch per call.
     cancel: Option<(&'h AtomicBool, u32)>,
+    host_checks: HostChecks,
     /// Declared unit operators, keyed by an operand's runtime brand tag
     /// (see [`brand_tag`]). Empty for every program that declares none, and
     /// consulted ONLY when an arithmetic operand is not a number — so plain
@@ -2994,9 +3015,44 @@ definition (a top-level initializer may only use globals defined above it)",
                 span,
             }),
         };
+        let result = if let (Some(checks), Ok(value)) = (&self.host_checks, &result) {
+            let name = match &callee {
+                Value::HostFn(path) => Some(path.as_ref()),
+                Value::Builtin(b) => Some(builtin_name(*b)),
+                _ => None,
+            };
+            let found = name.and_then(|name| {
+                let (_, check) = checks.iter().find(|(n, _)| n == name)?;
+                Some((name, check.clone()))
+            });
+            match found {
+                Some((name, check)) => self.check_host_result(name, check, value).and(result),
+                None => result,
+            }
+        } else {
+            result
+        };
         self.call_depth -= 1;
         self.trace_exit(&callee, &result);
         result
+    }
+
+    #[inline(never)]
+    fn check_host_result(
+        &mut self,
+        name: &str,
+        check: Rc<crate::ir::HostCheck>,
+        value: &Value,
+    ) -> Result<(), RunError> {
+        let env = Env::empty().bind(check.result, value.clone());
+        if self.eval_predicate("ensures", &check.predicate, &env)?.0 {
+            return Ok(());
+        }
+        Err(RunError {
+            message: format!("contract of `{name}` failed: `ensures {}` — returned {}",
+                check.text, bounded_display(value, CONTRACT_VALUE_BYTES)),
+            span: check.span,
+        })
     }
 
     /// A closure's parameters bound to `args` (counts already match). Out of

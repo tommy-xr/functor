@@ -1036,7 +1036,23 @@ with `unit {suffix} = SomeFn` (a `(float) => 't` function), or write the call it
             // and type (which may reference this module's — or another's —
             // types) so the checker can type externals against it.
             ast::Item::Sig(decl) => {
+                let ensures = if let Some(clause) = decl.ensures {
+                    let result = BindingId(self.next_binding);
+                    self.next_binding += 1;
+                    self.scopes.push(ScopeLevel {
+                        lambda_boundary: false,
+                        vars: vec![("result".into(), result, false)],
+                    });
+                    let predicate = self.expr(clause.expr);
+                    self.scopes.pop();
+                    Some(std::rc::Rc::new(HostCheck {
+                        result, predicate: predicate?, text: clause.text, span: clause.span,
+                    }))
+                } else {
+                    None
+                };
                 out.signatures.push(Signature {
+                    ensures,
                     name: self.self_qualify(&decl.name),
                     ty: self.canon_type(decl.ty)?,
                     reads: decl.reads,

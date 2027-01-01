@@ -350,3 +350,27 @@ let draw = (m, tts) => Frame.create2D(Camera2D.create(20.0, 12.0), Sprite.circle
     let (passed, text) = test(dir.path(), &[]);
     assert!(passed, "{text}");
 }
+
+#[test]
+fn a_mid_game_disconnect_replays_from_the_project() {
+    let source = r#"
+type Msg = | Event(ev: Net.NetEvent)
+let init = 0.0
+let tick = (m, dt, tts) => m
+let subscriptions = (m) => Sub.listen("127.0.0.1:9001", Event)
+let update = (m, msg) =>
+  match msg with
+  | Event(ev) =>
+    (match ev with
+     | Net.Connected(id) => id
+     | Net.Disconnected(id) => if m == id && id > 0.0 then -1.0 else m
+     | _ => m)
+let invariant = (m) => m >= 0.0
+let draw = (m, tts) => Frame.create2D(Camera2D.create(20.0, 12.0), Sprite.circle(Color.rgb(1.0, 0.4, 0.7), 1.0))
+"#;
+    let (dir, project) = project(source);
+    assert_fault_replays(dir.path(), "5", "drop.json", "connection #1 disconnects after 1 step");
+    std::fs::write(project.join("game.fun"), source.replace("-1.0", "0.0")).unwrap();
+    let (passed, text) = test(dir.path(), &[]);
+    assert!(passed, "{text}");
+}

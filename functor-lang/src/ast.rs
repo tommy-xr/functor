@@ -128,6 +128,7 @@ pub enum ForallSource {
 /// optionally under an `impure[file]` header naming what it reads.
 #[derive(Debug)]
 pub struct SigDecl {
+    pub ensures: Option<Clause>,
     pub name: String,
     pub ty: TypeName,
     /// The header's read classes; empty for a pure built-in.
