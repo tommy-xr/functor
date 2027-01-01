@@ -1194,6 +1194,10 @@ project-wide, like constructors)",
             declared_in.insert(&decl.suffix, index);
         }
     }
+    // A binder may precede its declaration or name a sibling's type. Resolve
+    // field types in their declaring scope, only in projects with typed properties.
+    let mut generator_types = HashMap::new();
+    let derive = programs.iter().any(|p| crate::lower::generators::needed(&p.items));
     let mut units: HashMap<String, UnitTarget> = HashMap::new();
     for (file, program) in files.iter().zip(&programs) {
         let env = ProjectEnv {
@@ -1201,7 +1205,12 @@ project-wide, like constructors)",
             entry: &entry,
             modules: &exports,
             units: &HashMap::new(),
+            generator_types: &HashMap::new(),
         };
+        if derive {
+            crate::lower::generators::collect(&program.items, &env, &mut generator_types)
+                .map_err(|e| error_at(&files, e.code, e.span, e.message))?;
+        }
         let resolved = resolve_units(&program.items, Some(&env))
             .map_err(|e| error_at(&files, e.code, e.span, e.message))?;
         for (suffix, target, _) in resolved {
@@ -1287,6 +1296,7 @@ project-wide, like constructors)",
             entry: &entry,
             modules: &exports,
             units: &units,
+            generator_types: &generator_types,
         };
         let (module, next, module_deps) = lower_in_project(program, &env, bases)
             .map_err(|e| error_at(&files, e.code, e.span, e.message))?;

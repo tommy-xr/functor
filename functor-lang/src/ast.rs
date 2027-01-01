@@ -162,7 +162,7 @@ pub struct LetDecl {
 /// `type Position = { x: Float, y: Float }` (a record type) or
 /// `type Shape = | Circle(radius: Float) | Point` (a variant type),
 /// optionally generic: `type Box<a> = | Full(v: a) | Empty`.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct TypeDecl {
     pub name: String,
     /// Declared type parameters, lowercase (`<a, b>`); empty when the
@@ -176,7 +176,7 @@ pub struct TypeDecl {
 /// (each `|`-led, including the first), or — with no `= body` — an ABSTRACT
 /// (opaque) nominal type: a named handle with no fields and no constructors,
 /// produced/consumed only by host functions (`type SceneNode`).
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub enum TypeBody {
     Record(Vec<FieldTy>),
     Variants(Vec<VariantDecl>),
@@ -198,7 +198,7 @@ pub enum TypeBody {
 /// One `| Ctor(name: Type, …)` / `| Ctor` alternative of a variant type.
 /// Fields are named in the declaration (self-documenting) but constructors
 /// are *called* positionally: `Circle(2.0)`.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct VariantDecl {
     pub name: String,
     pub fields: Vec<FieldTy>,
@@ -206,7 +206,7 @@ pub struct VariantDecl {
 }
 
 /// One `name: Type` entry of a type declaration.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct FieldTy {
     pub name: String,
     pub ty: TypeName,
@@ -215,7 +215,7 @@ pub struct FieldTy {
 
 /// A type reference: a name plus optional generic arguments (`Float`,
 /// `List<String>`, `Position`).
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct TypeName {
     pub name: String,
     pub args: Vec<TypeName>,
