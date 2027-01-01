@@ -756,7 +756,18 @@ expect forall 20 (mm in Gen.float(0.0, 40.0)) => clamp(mm) >= 0.0  // 20 cases
   (`expect forall 10 (…)`, a literal). Every edge still runs, however low the
   count. A count needs a `Gen.t`; Lists always run in full.
 
-### Function contracts (`requires` / `ensures`)
+### Function contracts (`requires` / `ensures` / `within`)
+
+`let make = (n) within 501 steps => List.range(n)` checks the cost of
+each completed body when contracts are enabled. Use one nonnegative whole
+number literal. Meeting the limit exactly passes. The function's own call,
+preconditions and postconditions are outside that count. Calls inside the
+body count, including their checked contracts. A property case can cost
+more than the function it calls.
+
+This is a cost postcondition. An overrun points at the bound after the body
+returns. A runtime error, depth limit or editor fuel limit can stop the
+body first. A passing sample gives no termination guarantee for other inputs.
 
 A top-level `let` function (or an inline `module`'s) may state its contract
 between its signature and its `=>`: zero or more clauses, in any order.
