@@ -792,10 +792,11 @@ pub struct Session {
     records: Option<Records>,
 }
 
-type HostChecks = Option<Rc<HashMap<String, Rc<crate::ir::HostCheck>>>>;
+// The prelude has very few checked signatures. Avoid hashing every call's name.
+type HostChecks = Option<Rc<Vec<(String, Rc<crate::ir::HostCheck>)>>>;
 
 fn host_checks(module: &Module) -> HostChecks {
-    let checks: HashMap<_, _> = module.signatures.iter().filter_map(|sig| {
+    let checks: Vec<_> = module.signatures.iter().filter_map(|sig| {
         sig.ensures.as_ref().map(|check| (sig.name.clone(), check.clone()))
     }).collect();
     (!checks.is_empty()).then(|| Rc::new(checks))
@@ -2921,12 +2922,22 @@ definition (a top-level initializer may only use globals defined above it)",
                 span,
             }),
         };
-        let result = match (&callee, &result) {
-            (Value::HostFn(name), Ok(value)) if self.host_checks.is_some() =>
-                self.check_host_result(name, value).and(result),
-            (Value::Builtin(b), Ok(value)) if self.host_checks.is_some() =>
-                self.check_host_result(builtin_name(*b), value).and(result),
-            _ => result,
+        let result = if let (Some(checks), Ok(value)) = (&self.host_checks, &result) {
+            let name = match &callee {
+                Value::HostFn(path) => Some(path.as_ref()),
+                Value::Builtin(b) => Some(builtin_name(*b)),
+                _ => None,
+            };
+            let found = name.and_then(|name| {
+                let (_, check) = checks.iter().find(|(n, _)| n == name)?;
+                Some((name, check.clone()))
+            });
+            match found {
+                Some((name, check)) => self.check_host_result(name, check, value).and(result),
+                None => result,
+            }
+        } else {
+            result
         };
         self.call_depth -= 1;
         self.trace_exit(&callee, &result);
@@ -2934,10 +2945,12 @@ definition (a top-level initializer may only use globals defined above it)",
     }
 
     #[inline(never)]
-    fn check_host_result(&mut self, name: &str, value: &Value) -> Result<(), RunError> {
-        let Some(check) = self.host_checks.as_ref().and_then(|checks| checks.get(name)).cloned() else {
-            return Ok(());
-        };
+    fn check_host_result(
+        &mut self,
+        name: &str,
+        check: Rc<crate::ir::HostCheck>,
+        value: &Value,
+    ) -> Result<(), RunError> {
         let env = Env::empty().bind(check.result, value.clone());
         if self.eval_predicate("ensures", &check.predicate, &env)?.0 {
             return Ok(());
