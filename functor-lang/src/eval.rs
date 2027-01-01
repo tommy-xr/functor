@@ -728,8 +728,9 @@ pub fn run_expects_with_views(
 pub fn run_expects_with_sweeps(
     module: &Module,
     host: &mut dyn Host,
+    renderable: fn(&Value) -> bool,
 ) -> Result<Vec<(ExpectReport, Vec<Value>)>, RunFailure> {
-    let mut views = ExpectViews { sweep: true, ..Default::default() };
+    let mut views = ExpectViews { renderable: Some(renderable), ..Default::default() };
     eval_expects(module, host, None, Some(&mut views), |report, views| {
         let mut frames = Vec::new();
         if let Some(last) = views.accepted.take() {
@@ -753,7 +754,7 @@ pub fn run_expects_with_sweeps(
 struct ExpectViews {
     candidate: Option<Value>,
     accepted: Option<Value>,
-    sweep: bool,
+    renderable: Option<fn(&Value) -> bool>,
     endpoint: Option<f64>,
     passing: Vec<(f64, Value)>,
 }
@@ -1706,8 +1707,9 @@ combinations — draw from a Gen.t for the larger domains instead"
         );
         let outcome = self.eval_expect_body(&expect.expr, &env);
         if let (Some(views), [Value::Number(n)], ExpectOutcome::Pass) = (&mut self.views, values, &outcome) {
-            if views.sweep && n.is_finite() && !views.passing.iter().any(|(x, _)| x == n) {
-                if let Some(view) = views.candidate.take() {
+            // Only drawable samples should influence the sweep direction or limit.
+            if let (Some(renderable), Some(view)) = (views.renderable, views.candidate.take()) {
+                if n.is_finite() && renderable(&view) && !views.passing.iter().any(|(x, _)| x == n) {
                     if views.passing.len() == 16 {
                         views.passing.remove(0);
                     }

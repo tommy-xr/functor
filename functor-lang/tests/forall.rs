@@ -431,9 +431,10 @@ fn sweeps_use_tested_inputs_and_end_on_the_accepted_view() {
          expect forall (n in [3.0, 1.0, 3.0, 2.0]) => Debug.view(n) != 2.0\n\
          expect forall (n in [1.0, 2.0]) => Debug.view(n) > 0.0\n\
          expect forall (n in [1.0, 2.0], b in [true]) => Debug.view(n) < 2.0\n\
-         expect false\n",
+         expect false\n\
+         expect forall (n in [1.0, 3.0, 2.0]) => if n == 1.0 then Debug.view(true) else Debug.view(n) != 2.0\n",
     );
-    let out = functor_lang::eval::run_expects_with_sweeps(&project.module, &mut NoHost)
+    let out = functor_lang::eval::run_expects_with_sweeps(&project.module, &mut NoHost, |v| matches!(v, functor_lang::Value::Number(_)))
         .unwrap_or_else(|failure| panic!("{}", failure.error.message));
     let values = |i: usize| out[i].1.iter().map(|v| v.to_string().parse::<i32>().unwrap()).collect::<Vec<_>>();
     let sweep = values(0);
@@ -444,4 +445,5 @@ fn sweeps_use_tested_inputs_and_end_on_the_accepted_view() {
     assert!(values(2).is_empty());
     assert_eq!(values(3), [2]);
     assert!(values(4).is_empty());
+    assert_eq!(values(5), [3, 2]);
 }

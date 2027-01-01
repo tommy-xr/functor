@@ -104,7 +104,11 @@ pub fn run_expects_in(project: &functor_lang::project::Project) -> Result<Expect
 /// Collect media in the same evaluation that produces the diagnostics.
 pub fn run_with_media(project: &functor_lang::project::Project, media: bool) -> Result<ExpectRun, ProjectError> {
     let reports = if media {
-        functor_lang::eval::run_expects_with_sweeps(&project.module, &mut FunctorHost)
+        functor_lang::eval::run_expects_with_sweeps(&project.module, &mut FunctorHost, |value| {
+            use crate::functor_lang_prelude::{frame_value, FunctorLangScene};
+            frame_value(value).is_some() || matches!(value, functor_lang::Value::HostData(data)
+                if data.as_any().is::<FunctorLangScene>())
+        })
     } else {
         functor_lang::run_expects(&project.module, &mut FunctorHost)
             .map(|reports| reports.into_iter().map(|r| (r, Vec::new())).collect())
