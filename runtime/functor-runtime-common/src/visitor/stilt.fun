@@ -13,7 +13,7 @@ let porcelain = coated(color(0.53, 0.52, 0.69), color(0.29, 0.26, 0.37))
 let metal = (node) => Scene.group([
   node |> Scene.lit(color(0.38, 0.36, 0.49)),
   node |> Scene.scale(1.007) |> Scene.reflection(color(0.9, 0.84, 1.0), 0.38)])
-let pink = (node) => node |> Scene.emissive(Neon.times(1.0, Neon.pink))
+let pink = (node) => node |> Scene.emissive(Neon.pink)
 
 // Curves get facets for the size they are made at. Made this many times smaller, then
 // scaled up, they get few and even ones.
