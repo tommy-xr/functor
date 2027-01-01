@@ -3579,6 +3579,9 @@ mod tests {
         assert_eq!(super::post_asset(&addr, &stale[..14], true, &query).unwrap().0, 409);
         part(14, b"alpha", 14);
         assert!(cache.progress().is_none(), "do not revive a stalled replacement");
+        let late = format!("stage=15&upload=7&total={}&offset=13", stale.len());
+        assert_eq!(super::post_asset(&addr, &stale[13..], true, &late).unwrap().0, 409);
+        assert!(cache.progress().is_none(), "a rejected continuation is not progress");
         part(15, b"bravo", 14);
         assert!(cache.progress().is_none());
         drop(batch);

@@ -132,11 +132,15 @@ impl PushCache {
     }
 
     #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) fn with_partial<T>(&self, transfer: &Weak<()>, append: impl FnOnce(&mut Option<crate::debug_http::Upload>) -> T) -> Option<T> {
+    pub(crate) fn with_partial<T, E>(
+        &self,
+        transfer: &Weak<()>,
+        append: impl FnOnce(&mut Option<crate::debug_http::Upload>) -> Result<T, E>,
+    ) -> Option<Result<T, E>> {
         let mut pushes = self.staged.lock().unwrap();
         let index = pushes.iter().position(|s| s.owns(transfer))?;
         let result = append(&mut pushes[index].partial);
-        if pushes[index].partial.is_some() {
+        if result.is_ok() && pushes[index].partial.is_some() {
             pushes[index..].rotate_left(1);
             self.publish_progress(&pushes);
         }
