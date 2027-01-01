@@ -52,10 +52,6 @@ fn is_hash(name: &str) -> bool {
     name.len() == 64 && name.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
-/// Allow a running watcher and an incoming project to upload concurrently.
-/// Bound abandoned pushes when hosts disconnect without finishing.
-pub(crate) const MAX_PUSHES: usize = 2;
-
 /// One in-flight manifest. A path is private to the push, while identical
 /// bytes can be shared by any path in any project.
 struct Stage {
@@ -74,6 +70,14 @@ pub struct StagedAssets {
 }
 
 impl PushCache {
+    pub fn set_running(&self, session: Option<u64>) {
+        *self.running.lock().unwrap() = session;
+    }
+
+    pub fn running(&self) -> Option<u64> {
+        *self.running.lock().unwrap()
+    }
+
     pub fn stage(&self, session: u64, manifest: Manifest) -> Result<ManifestAnswer, String> {
         // A rapid project switch can reuse uploads still queued for disk.
         self.settle();
@@ -97,10 +101,10 @@ impl PushCache {
             }
         }
         let mut pushes = self.staged.lock().unwrap();
-        pushes.retain(|s| s.session != session);
-        if pushes.len() == MAX_PUSHES {
-            pushes.remove(0);
-        }
+        // Reserve one slot for the running watcher. A replacement may
+        // supersede an abandoned replacement, never the watcher's push.
+        let running = self.running();
+        pushes.retain(|s| s.session != session && (Some(session) == running || Some(s.session) == running));
         pushes.push(stage);
         Ok(ManifestAnswer { missing })
     }
@@ -146,6 +150,7 @@ impl PushCache {
 pub struct PushCache {
     dir: PathBuf,
     cap: u64,
+    running: Mutex<Option<u64>>,
     staged: Mutex<Vec<Stage>>,
     /// Path → hash for a legacy push.
     expected: Mutex<HashMap<String, String>>,
@@ -156,7 +161,7 @@ pub struct PushCache {
 
 impl PushCache {
     pub fn new(dir: PathBuf, cap: u64) -> PushCache {
-        PushCache { dir, cap, staged: Mutex::new(Vec::new()), expected: Mutex::new(HashMap::new()), writer: Mutex::new(None), held: Mutex::new(None) }
+        PushCache { dir, cap, running: Mutex::new(None), staged: Mutex::new(Vec::new()), expected: Mutex::new(HashMap::new()), writer: Mutex::new(None), held: Mutex::new(None) }
     }
 
     fn entry(&self, hash: &str) -> Option<PathBuf> {

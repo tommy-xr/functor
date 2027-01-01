@@ -242,6 +242,15 @@ fn handle_launch(mut stream: TcpStream, tx: &mpsc::Sender<DebugRequest>, launch:
             return Some(());
         }
     };
+    let live = query.split('&').any(|p| p == "live=1");
+    if stage.is_some() && live && method == "POST"
+        && matches!(path, "/push-manifest" | "/reload-asset" | "/sync-assets")
+        && crate::push_cache::installed().and_then(|cache| cache.running()) != stage
+    {
+        let _ = read_body(&mut reader, content_length, MAX_UPLOAD_BODY_BYTES);
+        respond_text(&mut stream, cors_origin, 409, "Conflict", "stale asset edit");
+        return Some(());
+    }
     match (method, path) {
         ("OPTIONS", path) if is_protocol_path(path) => respond_bytes(
             &mut stream,
@@ -937,8 +946,8 @@ fn handle_launch(mut stream: TcpStream, tx: &mpsc::Sender<DebugRequest>, launch:
                 }
             };
             ASSET_BYTES.fetch_add(body.len() as u64, std::sync::atomic::Ordering::Relaxed);
-            if let (Ok(Some(files)), Ok(Some(bytes))) =
-                (query_number::<u64>(query, "push_files"), query_number::<u64>(query, "push_bytes"))
+            if let (None, Ok(Some(files)), Ok(Some(bytes))) =
+                (stage, query_number::<u64>(query, "push_files"), query_number::<u64>(query, "push_bytes"))
             {
                 let mut push = PUSH.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
                 // A manifest's own count (it knows what is held) stands.
@@ -1171,9 +1180,11 @@ fn handle_launch(mut stream: TcpStream, tx: &mpsc::Sender<DebugRequest>, launch:
         }
         ("POST", "/sync-assets") => {
             UPLOADS.lock().unwrap().retain(|u| u.session != stage);
-            *PUSH.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
-            if let Some(cache) = crate::push_cache::installed() {
-                cache.end();
+            if stage.is_none() {
+                *PUSH.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
+                if let Some(cache) = crate::push_cache::installed() {
+                    cache.end();
+                }
             }
             let paths = match parse_json_capped::<ProjectAssetPaths>(
                 &mut reader,
@@ -1207,7 +1218,6 @@ fn handle_launch(mut stream: TcpStream, tx: &mpsc::Sender<DebugRequest>, launch:
             }
             let (resp_tx, resp_rx) = mpsc::channel();
             let request = if let Some(id) = stage {
-                let live = query.split('&').any(|p| p == "live=1");
                 let result = crate::push_cache::installed().ok_or_else(|| "no push cache".to_string())
                     .and_then(|cache| cache.finish(id, live, paths));
                 match result {
@@ -1390,10 +1400,10 @@ fn upload_part(
     let session = query_number::<u64>(query, "stage").map_err(bad)?;
     let mut uploads = UPLOADS.lock().unwrap();
     if offset == 0 {
-        uploads.retain(|u| u.session != session);
-        if uploads.len() == crate::push_cache::MAX_PUSHES {
-            uploads.remove(0);
-        }
+        // Keep the legacy, running and replacement envelopes independent.
+        let running = crate::push_cache::installed().and_then(|cache| cache.running());
+        uploads.retain(|u| u.session != session && (session.is_none() || u.session.is_none()
+            || session == running || u.session == running));
         uploads.push(Upload { session, id, total, bytes: Vec::new() });
     }
     let Some(index) = uploads.iter().position(|u| {

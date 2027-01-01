@@ -964,6 +964,7 @@ struct DebugLoopState {
     audio_session_changed: bool,
     candidate: Option<Candidate>,
     loading_staged: bool,
+    running_staged: bool,
     running_session: Option<ProjectSession>,
     failed_load_at: Option<Instant>,
     fetched_for_retry: bool,
@@ -1015,7 +1016,11 @@ impl DebugLoopState {
 
     /// A `/load-project` ended: which program runs now, or why it failed.
     fn loaded(&mut self, result: &Result<String, String>, name: Option<String>, audio: &mut audio::Audio, sim: &mut SimDriver, files: &DeviceFiles, scene: &SceneContext) {
-        if std::mem::take(&mut self.loading_staged) && result.is_ok() {
+        let staged = std::mem::take(&mut self.loading_staged);
+        if result.is_ok() {
+            self.running_staged = staged;
+        }
+        if staged && result.is_ok() {
             audio.player.retry_reads();
             for path in self.candidate.take().expect("staged load").commit(files) {
                 scene.evict_asset(&path);
@@ -1025,6 +1030,9 @@ impl DebugLoopState {
             Ok(_) => {
                 link::set_project(name);
                 self.running_session = files.session();
+                if let Some(cache) = functor_runtime_common::push_cache::installed() {
+                    cache.set_running(self.running_session.as_ref().map(|s| s.id));
+                }
                 // A full load replaces the model and its completion tokens,
                 // even when the same host retries. Hot reload keeps both.
                 self.audio_session_changed = false;
@@ -1242,6 +1250,19 @@ fn service_debug_request(
             audio.player.evict_asset(alias);
         }
     };
+    // An untagged sender cannot prove it owns this game's files. An empty
+    // load explicitly unloads it and restores legacy push support.
+    if debug.running_staged {
+        let reject = match &request {
+            DebugRequest::ReloadAsset(_, response) | DebugRequest::SyncAssets(_, response) => Some(response),
+            DebugRequest::LoadProject(files, _, host, response) if !host.staged && !files.is_empty() => Some(response),
+            _ => None,
+        };
+        if let Some(reply) = reject {
+            let _ = reply.send(Err("unload the staged project before using an older sender".into()));
+            return;
+        }
+    }
     match request {
         DebugRequest::Capture(frame, response) => {
             if !session_running {
@@ -1652,7 +1673,7 @@ desktop runtime's --headless/--debug-port path"
             let _ = response.send(Ok(format!("{status} asset {}", asset.path)));
         }
         DebugRequest::StageAssets(assets, response) => {
-            let result = if debug.pending_load.is_some() {
+            let result = if debug.pending_load.is_some() && !(assets.live && debug.loading_staged) {
                 Err("a project is loading".to_string())
             } else if assets.live {
                 device_files.apply_edit(assets).map(|paths| {

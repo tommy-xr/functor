@@ -2503,7 +2503,10 @@ fn sync_project_assets(
     let mut sending: Vec<&ProjectAssetFile> = current.iter().filter(|asset| !unchanged(asset)).collect();
     // A headset that keeps pushed files by content is asked what it lacks.
     // A deletion-only edit also needs a new (empty) staging area.
-    let suffix = stage.map_or_else(String::new, |id| format!("?stage={id}"));
+    let mut suffix = stage.map_or_else(String::new, |id| format!("?stage={id}"));
+    if stage.is_some() && previous.is_some() {
+        suffix.push_str("&live=1");
+    }
     if manifests && (!sending.is_empty() || stage.is_some()) {
         let mut hashes = PushHashes::load(push_hashes_path());
         let hashed: Vec<String> = sending.iter().map(|asset| hashes.of(asset)).collect::<Result<_, _>>()?;
@@ -2524,7 +2527,7 @@ fn sync_project_assets(
         "push_files={}&push_bytes={}{}",
         sending.len(),
         sending.iter().map(|asset| asset.len).sum::<u64>(),
-        stage.map_or_else(String::new, |id| format!("&stage={id}"))
+        suffix.replace('?', "&")
     );
     for asset in sending {
         let bytes = std::fs::read(&asset.disk_path)?;
@@ -2543,11 +2546,7 @@ fn sync_project_assets(
     }
 
     let paths: Vec<&str> = current.iter().map(|asset| asset.locator.as_str()).collect();
-    let mut sync = suffix;
-    if stage.is_some() && previous.is_some() {
-        sync.push_str("&live=1");
-    }
-    let (status, response) = post_asset_manifest(addr, &paths, &sync)?;
+    let (status, response) = post_asset_manifest(addr, &paths, &suffix)?;
     if status != 200 {
         return Err(Error::other(format!(
             "asset manifest rejected ({status}): {response}"
@@ -3523,6 +3522,7 @@ mod tests {
             assert_eq!(&*batch.changed["loop.wav"], if id == 12 { &b"second"[..] } else { b"first" });
             cache.settle();
         }
+        cache.set_running(Some(13));
         let removed = super::sync_project_assets(&addr, &a[..1], Some(&a), true, true, Some(13)).unwrap();
         assert_eq!(removed.bytes, 0);
         let batch = batches.try_recv().unwrap();
@@ -3548,10 +3548,13 @@ mod tests {
                 assert_eq!(&*batch.changed["loop.wav"], data);
             }
         };
+        cache.set_running(Some(14));
         part(14, b"alpha", 0);
+        part(16, b"abort", 0); // replacement disconnects mid-file
         part(15, b"bravo", 0);
         part(14, b"alpha", 14);
         part(15, b"bravo", 14);
+        cache.set_running(None);
 
         // Hashes are remembered by path, size and modified time.
         let mut known = super::PushHashes::load(super::push_hashes_path());

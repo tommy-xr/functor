@@ -582,6 +582,7 @@ mod tests {
         first.start(session(1, "")).unwrap();
         assert!(Arc::ptr_eq(&first.assets.changed["loop.wav"], &first.assets.changed["copy.wav"]));
         first.commit(&active);
+        cache.set_running(Some(1));
 
         assert!(read(&active, "pending").is_err());
         cache.stage(1, a()).unwrap();
@@ -607,6 +608,7 @@ mod tests {
         assert_eq!(loading.requests().requests.len(), 1);
         assert!(next.start(session(3, "")).is_err());
         next.commit(&active);
+        cache.set_running(Some(2));
         assert_eq!(read(&active, "loop.wav").unwrap(), b"b");
         assert!(!active.exists("copy.wav"));
         assert_eq!(active.requests().session, 2);
