@@ -1347,11 +1347,11 @@ struct Interp<'h> {
     /// [`CANCEL_POLL`] calls, with the count since. `None` (every frame path)
     /// costs one branch per call.
     cancel: Option<(&'h AtomicBool, u32)>,
+    host_checks: HostChecks,
     /// Declared unit operators, keyed by an operand's runtime brand tag
     /// (see [`brand_tag`]). Empty for every program that declares none, and
     /// consulted ONLY when an arithmetic operand is not a number — so plain
     /// float math costs exactly what it did before.
-    host_checks: HostChecks,
     brand_ops: BrandOps,
     /// Whether every declared operator in [`Self::brand_ops`] found its brand.
     /// False only while a unit's own constructor is still an unevaluated def
