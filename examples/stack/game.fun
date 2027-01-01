@@ -135,46 +135,41 @@ let tick = (m: Model, dt: float, tts: float): Model =>
 
 // Pictures
 
-type Rgb = { r: float, g: float, b: float }
-let toColor = (c: Rgb): Color.t => Color.rgb(c.r, c.g, c.b)
-let mix = (t: float, a: Rgb, b: Rgb): Rgb =>
-  { r: Math.lerp(b.r, t, a.r), g: Math.lerp(b.g, t, a.g), b: Math.lerp(b.b, t, a.b) }
-
-let night: Rgb = { r: 0.05, g: 0.03, b: 0.16 }
+let night: Color.t = Color.rgb(0.05, 0.03, 0.16)
 let ink = Color.rgb(0.03, 0.015, 0.08)
 let white = Color.rgb(0.97, 0.96, 1.0)
 let ice = Color.rgb(0.82, 0.99, 1.0)
 let amber = Color.rgb(0.98, 0.72, 0.36)
 
 // The tower's colours, from the bottom up and round again.
-let stops: List<Rgb> = [
-  { r: 0.20, g: 0.86, b: 0.95 },
-  { r: 0.36, g: 0.42, b: 0.98 },
-  { r: 0.72, g: 0.28, b: 0.95 },
-  { r: 1.00, g: 0.25, b: 0.66 },
-  { r: 1.00, g: 0.52, b: 0.36 },
-  { r: 0.98, g: 0.80, b: 0.38 },
-  { r: 1.00, g: 0.46, b: 0.50 },
-  { r: 0.62, g: 0.30, b: 0.92 },
+let stops: List<Color.t> = [
+  Color.rgb(0.20, 0.86, 0.95),
+  Color.rgb(0.36, 0.42, 0.98),
+  Color.rgb(0.72, 0.28, 0.95),
+  Color.rgb(1.00, 0.25, 0.66),
+  Color.rgb(1.00, 0.52, 0.36),
+  Color.rgb(0.98, 0.80, 0.38),
+  Color.rgb(1.00, 0.46, 0.50),
+  Color.rgb(0.62, 0.30, 0.92),
 ]
-let paint = (level: float): Rgb =>
+let paint = (level: float): Color.t =>
   let count = List.length(stops) in
   let at = Math.mod(level * colorStep, 1.0) * count in
   let i = Math.floor(at) in
-  let stop = (n: float): Rgb =>
+  let stop = (n: float): Color.t =>
     stops |> List.nth(Math.mod(n, count)) |> Option.defaultValue(night) in
-  mix(at - i, stop(i), stop(i + 1.0))
+  stop(i) |> Color.lerp(stop(i + 1.0), at - i)
 
-let slab = (b: Block, level: float, c: Rgb): Scene.t =>
+let slab = (b: Block, level: float, c: Color.t): Scene.t =>
   Scene.cube()
     |> Scene.scaleXYZ(b.w * size, thick, b.d * size)
-    |> Scene.lit(toColor(c))
+    |> Scene.lit(c)
     |> Scene.translate(Vec3.make(b.x * size, level * thick, b.z * size))
 
 // Under the first block the tower fades into the night.
 let roots =
   List.range(16.0)
-    |> List.map((i) => slab(base, 0.0 - i - 1.0, mix((i + 1.0) / 16.0, paint(0.0), night)))
+    |> List.map((i) => slab(base, 0.0 - i - 1.0, paint(0.0) |> Color.lerp(night, (i + 1.0) / 16.0)))
     |> Scene.group
 
 let falling = (time: float, s: Scrap): Scene.t =>
@@ -184,7 +179,7 @@ let falling = (time: float, s: Scrap): Scene.t =>
   let piece =
     Scene.cube()
       |> Scene.scaleXYZ(s.block.w * size, thick, s.block.d * size)
-      |> Scene.lit(toColor(paint(s.level))) in
+      |> Scene.lit(paint(s.level)) in
   (if s.alongX then piece |> Scene.rotateZ(Angle.degrees(0.0 - turn)) else piece |> Scene.rotateX(Angle.degrees(turn)))
     |> Scene.translate(Vec3.make(
       s.block.x * size + (if s.alongX then slip else 0.0),
@@ -256,7 +251,7 @@ let draw = (m: Model, tts: float): Frame.t =>
       Light.ambient(Color.rgb(0.40, 0.36, 0.52)),
       Light.directional(Vec3.make(-0.45, -1.0, -0.2), Color.rgb(1.0, 0.96, 0.92), 0.85),
     ])
-    |> Frame.withClearColor(toColor(night))
+    |> Frame.withClearColor(night)
     |> Frame.with2D(Camera2D.create(20.0 * m.aspect, 20.0), words(m))
 
 // Every point is a block, and no block is wider than the one it rests on.
