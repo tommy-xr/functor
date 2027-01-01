@@ -45,6 +45,24 @@ fn test(dir: &Path, args: &[&str]) -> (bool, String) {
 }
 
 #[test]
+fn repeated_media_runs_keep_previous_images_separate() {
+    let (dir, _) = project("expect true");
+    let run = || {
+        let (passed, text) = test(dir.path(), &["--media", "media"]);
+        assert!(passed, "{text}");
+        let line = text.lines().find_map(|line| line.split_once("Test media in ")).unwrap();
+        PathBuf::from(line.1)
+    };
+    let first = run();
+    // Stand in for the renderer on CI machines without a display.
+    std::fs::write(first.join("expect-1.png"), b"previous").unwrap();
+    let second = run();
+    assert_ne!(first, second);
+    assert_eq!(second.read_dir().unwrap().count(), 0);
+    assert!(first.join("expect-1.png").exists());
+}
+
+#[test]
 fn a_failure_replays_until_it_is_fixed() {
     let (dir, project) = project(GAME);
 
@@ -205,6 +223,17 @@ fn plain_test_follows_a_replay_link_and_reports_a_broken_one() {
     assert!(passed && text.contains("linked.json"), "{text}");
 }
 
+fn assert_fault_replays(dir: &Path, games: &str, name: &str, fault: &str) {
+    let (passed, text) = test_play(dir, &["--games", games]);
+    assert!(!passed && text.contains(fault), "{text}");
+    let (_, file) = text.split_once("--replay '").expect(&text);
+    let replays = dir.join("game/replays");
+    std::fs::create_dir(&replays).unwrap();
+    std::fs::copy(file.split_once('\'').unwrap().0, replays.join(name)).unwrap();
+    let (passed, text) = test(dir, &[]);
+    assert!(!passed && text.contains(name) && text.contains(fault), "{text}");
+}
+
 #[test]
 fn play_and_committed_replays_use_shared_modules() {
     let (dir, project) = project(&GAME.replace("let init = 0.0", "let init = Common.initial"));
@@ -245,19 +274,79 @@ let invariant = (m) => m >= 0.0
 let draw = (m, tts) => Frame.create2D(Camera2D.create(20.0, 12.0), Sprite.circle(Color.rgb(1.0, 0.4, 0.7), 1.0))
 "#;
     let (dir, project) = project(source);
-    let (passed, text) = test_play(dir.path(), &["--games", "2"]);
-    assert!(!passed && text.contains("Persistence.load #1"), "{text}");
-    let (_, file) = text.split_once("--replay '").expect(&text);
-    let replays = project.join("replays");
-    std::fs::create_dir(&replays).unwrap();
-    std::fs::copy(file.split_once('\'').unwrap().0, replays.join("score.json")).unwrap();
-    let (passed, text) = test(dir.path(), &[]);
-    assert!(!passed && text.contains("score.json") && text.contains("Persistence.load #1"), "{text}");
+    assert_fault_replays(dir.path(), "2", "score.json", "Persistence.load #1");
     // An edit can fail before the load the replay names.
     std::fs::write(project.join("game.fun"), source.replace("m >= 0.0", "m > 0.0")).unwrap();
     let (passed, text) = test(dir.path(), &[]);
     assert!(!passed && text.contains("invariant") && !text.contains("Persistence.load #1"), "{text}");
     std::fs::write(project.join("game.fun"), source.replace("-1.0", "1.0")).unwrap();
+    let (passed, text) = test(dir.path(), &[]);
+    assert!(passed, "{text}");
+}
+
+#[test]
+fn a_late_preload_replays_from_the_project() {
+    let source = r#"
+type Msg = | Background | Ready
+let init = 0.0
+let tick = (m, dt, tts) =>
+  if dt == 0.0 || m < 0.0 then m
+  else if m == 0.0 then (1.0, Effect.batch([
+    Effect.preload(Asset.model("sky.glb")),
+    Effect.preloadThen(Asset.model("land.glb"), Background),
+    Effect.preloadThen(Asset.model("ship.glb"), Ready)]))
+  else m + 1.0
+let update = (m, msg) => match msg with | Background => m | Ready => -1.0
+let invariant = (m) => m < 4.0
+let draw = (m, tts) => Frame.create2D(Camera2D.create(20.0, 12.0), Sprite.circle(Color.rgb(1.0, 0.4, 0.7), 1.0))
+"#;
+    let (dir, project) = project(source);
+    assert_fault_replays(dir.path(), "5", "ship.json", "Effect.preloadThen #2 callback delayed by 3 steps");
+    std::fs::write(project.join("game.fun"), source.replace("m < 4.0", "m < 5.0")).unwrap();
+    let (passed, text) = test(dir.path(), &[]);
+    assert!(passed, "{text}");
+}
+
+#[test]
+fn a_failed_file_job_replays_from_the_project() {
+    let source = r#"
+type Msg = | Loaded(r: Result.t<Bytes.t, File.error>)
+let init = 0.0
+let tick = (m, dt, tts) =>
+  if dt > 0.0 && m == 0.0 then (1.0, File.load(Path.of("level.bin"), Loaded)) else m
+let update = (m, msg) =>
+  match msg with
+  | Loaded(result) =>
+    (match result with
+     | Result.Ok(_) => 2.0
+     | Result.Error(e) => (match e with | File.Failed(_) => -1.0 | _ => -2.0))
+let invariant = (m) => m >= 0.0
+let draw = (m, tts) => Frame.create2D(Camera2D.create(20.0, 12.0), Sprite.circle(Color.rgb(1.0, 0.4, 0.7), 1.0))
+"#;
+    let (dir, project) = project(source);
+    std::fs::write(project.join("level.bin"), b"level").unwrap();
+    assert_fault_replays(dir.path(), "6", "level.json", "worker job #1");
+    std::fs::write(project.join("game.fun"), source.replace("-1.0", "2.0")).unwrap();
+    let (passed, text) = test(dir.path(), &[]);
+    assert!(passed, "{text}");
+}
+
+#[test]
+fn a_failed_listener_replays_without_opening_a_socket() {
+    let source = r#"
+type Msg = | Event(ev: Net.NetEvent)
+let init = false
+let tick = (m, dt, tts) => m
+let subscriptions = (m) => Sub.listen("127.0.0.1:9001", Event)
+let update = (m, msg) =>
+  match msg with
+  | Event(ev) => (match ev with | Net.Error(id, _) => id == 0.0 | _ => false)
+let invariant = (m) => not m
+let draw = (m, tts) => Frame.create2D(Camera2D.create(20.0, 12.0), Sprite.circle(Color.rgb(1.0, 0.4, 0.7), 1.0))
+"#;
+    let (dir, project) = project(source);
+    assert_fault_replays(dir.path(), "2", "listen.json", "connection attempt #1");
+    std::fs::write(project.join("game.fun"), source.replace("id == 0.0", "false")).unwrap();
     let (passed, text) = test(dir.path(), &[]);
     assert!(passed, "{text}");
 }

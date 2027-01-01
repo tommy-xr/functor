@@ -760,7 +760,24 @@ expect forall 20 (mm in Gen.float(0.0, 40.0)) => clamp(mm) >= 0.0  // 20 cases
   (`expect forall 10 (…)`, a literal). Every edge still runs, however low the
   count. A count needs a `Gen.t`; Lists always run in full.
 
+### Pictures of failing tests
+
+Use `functor test --media <dir>` with a graphics display. Each run reports
+a new `run-*` subdirectory so previous failures stay separate. The last
+`Debug.view(scene)` or `Debug.view(frame)` in a failing body writes
+`expect-N.png` and `expect-N.gif` (1-based test order). A scene gets a fixed
+camera looking at the origin. Pass a frame to choose the camera and lights.
+Color any intersection geometry in the view itself.
+
+For one numeric binder the GIF approaches the shrunk failure from one side
+using up to 16 passing inputs actually tried. Other failures with a view get
+a still. Passing tests and failures without a renderable view write nothing.
+
 ### Function contracts (`requires` / `ensures`)
+
+Static `build wasm` exports erase function contracts and skip the model
+`invariant` hook at runtime. Build validation, dev sessions, inline tests and
+`test --replay` keep checks, even with a release-built CLI.
 
 A top-level `let` function (or an inline `module`'s) may state its contract
 between its signature and its `=>`: zero or more clauses, in any order.
@@ -882,6 +899,18 @@ at step 5: `invariant` failed — model: { …, health: -5 }
   `Persistence.load` return `Option.None`, game 4 the second, and so on
   across all slots. The next load can still read the saved value. Replays
   that need this fault use version 3 and record the call in `missing_load`.
+- Game 3 delays the first `Effect.preloadThen` callback by 30 extra steps,
+  game 5 the second, and so on. Plain `Effect.preload` has no callback and
+  doesn't count. Shrinking tries shorter delays. Version 4 replays store
+  the callback number and extra steps in `late_preload`.
+- Game 2 fails the first `Sub.connect` or `Sub.listen` attempt, game 3 the
+  second, and so on. Repeated subscriptions to a live key count once.
+  The next step delivers `Net.Error` with the client ID or zero for a failed
+  bind. Version 6 records the attempt number in `refused_connection`.
+- Starting with game 6, the runner also fails one worker job before it runs.
+  Game 6 fails the first job, game 7 the second, and so on across `File.load`,
+  `Job.run` and `Nav.path`. Cancelled jobs and dropped duplicates don't count.
+  Version 5 replays record this number in `failed_job`.
 - Each of the first 1,800 HTTP requests gets a random fault (later ones fail on
   the next step): a `Net.Failure`, or a `Net.Response` with an error status (HTML
   body), a 200 with an empty body, or a 200 with a garbled one, on the next step
@@ -1184,7 +1213,7 @@ of truth for names, argument order, and per-function behavior:
 | `Math` | numeric functions and `Math.pi`; `Math.mod` / `Math.pow` stand in for `%` / `^` |
 | `Bits` | unsigned 32-bit bit ops on whole floats (`and`, `shr`, `popcount`, `extract`, …) for binary formats |
 | `Random` | pure seeded PRNG threaded through the model — no hidden global generator |
-| `Debug` | `Debug.log` — the one impure observability hatch, returns its value unchanged |
+| `Debug` | `Debug.log` prints a value. `Debug.view(x)` offers the final failing case to test runners that collect views. Both return the value unchanged. |
 | `Option` | `Option.Some` / `Option.None`, plus helpers — what every partial accessor answers with |
 | `Result` | `Result.Ok` / `Result.Error`, plus helpers |
 | `Key` / `Mouse` | the variant sets the `input` / `mouseButton` hooks receive (`Key.W`, `Key.Num0`, `Mouse.Left`) |
@@ -1727,6 +1756,12 @@ they are driven headlessly through the debug server —
 `Attr.onClick`/`onInput` via `{"type":"webview_event","slot":0,…}` numbered
 across the whole webview tree. All of them require an `update` hook, and — like
 `Sub.every`'s message — the msg↔`update` type link is a runtime check.
+`Ui.column(items) |> Ui.gap(6.0) |> Ui.padding(12.0) |> Ui.panel(Ui.topLeft())`
+sets row and column spacing inside the panel and insets all four edges.
+Both clamp to 0–127 points. Padding rounds to whole points. Nested gaps
+override outer ones. Each panel starts a fresh layout. Spacing stays fixed
+on narrow and wide screens, so long labels can extend offscreen.
+
 `view |> Ui.disabled(cond)` greys out a subtree's widgets and REFUSES their
 events (clicks, injected `ui_event`s, replays) against the last rendered view —
 keep the matching guard in `update`, since two clicks before the next frame both

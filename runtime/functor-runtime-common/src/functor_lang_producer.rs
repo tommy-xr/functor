@@ -138,6 +138,13 @@ impl EntryNames {
         loading: "loading",
     };
 
+    /// Run only on fresh release IR. An empty name cannot be a game binding,
+    /// so the existing no-invariant path applies. Explicit game calls still work.
+    pub fn erase_contracts(&mut self, module: &mut functor_lang::ir::Module) {
+        self.invariant = "";
+        module.erase_contracts();
+    }
+
     /// The bindings the runtime calls with the model, each frame or event
     /// (`settings` too: it's reconciled live).
     pub fn hooks(&self) -> [&'static str; 16] {

@@ -59,6 +59,7 @@ pub(crate) fn render_functor_lang_index(
     cursor: &str,
     prefix: &str,
     module: &str,
+    release: bool,
 ) -> String {
     let entry_literal =
         script_safe(serde_json::to_string(entry).expect("a string always serializes"));
@@ -73,6 +74,7 @@ pub(crate) fn render_functor_lang_index(
     let module_literal =
         script_safe(serde_json::to_string(module).expect("a string always serializes"));
     INDEX_FUNCTOR_LANG_HTML
+        .replace("\"__FUNCTOR_RELEASE__\"", if release { "true" } else { "false" })
         .replace("\"__FUNCTOR_LANG_ENTRY__\"", &entry_literal)
         .replace("\"__FUNCTOR_LANG_PROJECT_FILES__\"", &files_literal)
         .replace("\"__FUNCTOR_MOUSE_CAPTURE__\"", &mouse_capture_literal)
@@ -222,7 +224,7 @@ impl WasmDevServer {
         let files = project_file_urls(working_directory, entry)?;
         Self::serve(
             working_directory,
-            render_functor_lang_index(entry, &files.urls, mouse_capture, cursor, prefix, module)
+            render_functor_lang_index(entry, &files.urls, mouse_capture, cursor, prefix, module, false)
                 .into_bytes(),
             files.shared,
         )
@@ -323,8 +325,10 @@ mod tests {
             "captured",
             "",
             "",
+            false,
         );
         assert!(html.contains("window.__functorLangGamePath = \"game.fun\""));
+        assert!(html.contains("window.__functorRelease = false;"));
         assert!(html.contains("const gameMouseCapture = true"));
         assert!(html.contains("from \"./page-glue.js\""));
         assert!(html.contains(">🖱 mouse</button>"));
@@ -343,6 +347,7 @@ mod tests {
             "visible",
             "",
             "",
+            false,
         );
         assert!(html.contains("(["));
         assert!(html.contains("\"game.fun\",\"pieces.fun\""));
@@ -398,6 +403,7 @@ mod tests {
             "captured",
             "",
             "",
+            false,
         );
         assert!(html.contains("we\\\"ird\\\\name.fun"));
     }
@@ -411,6 +417,7 @@ mod tests {
             "captured",
             "",
             "",
+            false,
         );
         assert!(html.contains("bad<\\/script>.fun"));
     }
@@ -426,6 +433,7 @@ mod tests {
             "captured",
             "server",
             "",
+            false,
         );
         assert!(html.contains("window.__functorLangEntryPrefix = \"server\""));
         assert!(!html.contains("__FUNCTOR_LANG_ENTRY_PREFIX__"));
@@ -442,6 +450,7 @@ mod tests {
             "captured",
             "",
             "Server",
+            false,
         );
         assert!(html.contains("window.__functorLangEntryModule = \"Server\""));
         assert!(!html.contains("__FUNCTOR_LANG_ENTRY_MODULE__"));
@@ -453,7 +462,7 @@ mod tests {
     #[test]
     fn substitutes_the_mouse_capture_boolean() {
         let html =
-            render_functor_lang_index("game.fun", &["game.fun".to_string()], false, "captured", "", "");
+            render_functor_lang_index("game.fun", &["game.fun".to_string()], false, "captured", "", "", false);
         assert!(html.contains("const gameMouseCapture = false"));
         assert!(!html.contains("__FUNCTOR_MOUSE_CAPTURE__"));
     }
