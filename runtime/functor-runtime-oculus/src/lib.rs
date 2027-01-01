@@ -1677,7 +1677,9 @@ desktop runtime's --headless/--debug-port path"
             let _ = response.send(Ok(format!("{status} asset {}", asset.path)));
         }
         DebugRequest::StageAssets(assets, response) => {
-            let result = if debug.pending_load.is_some() && !(assets.live && debug.loading_staged) {
+            // A replacement finished before a legacy load took its hold
+            // can wait privately. Only legacy success discards it.
+            let result = if debug.pending_load.is_some() && assets.live != debug.loading_staged {
                 Err("a project is loading".to_string())
             } else if assets.live {
                 device_files.apply_edit(assets).map(|paths| {
