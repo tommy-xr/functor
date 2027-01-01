@@ -636,3 +636,34 @@ fn total_recursion_reports_one_failure_at_the_depth_cap() {
     assert!(text.contains("depth cap"), "{text}");
     assert_eq!(text.matches("`total`").count(), 1);
 }
+
+#[test]
+fn total_keeps_an_inner_failure_and_cancellation_distinct() {
+    let def = "let inner = (n) total => Text.fixed(1.0, n)\nlet outer = (n) total => inner(n)";
+    let text = message(call(def, "outer(-1.0)"));
+    assert!(text.contains("contract of `inner` failed: `total`"), "{text}");
+    assert_eq!(text.matches("`total`").count(), 1);
+
+    let m = module("let spin = (n) total => List.fold((acc, x) => acc + x, 0.0, List.range(n))");
+    let session = Session::load(&m, &mut NoHost).unwrap_or_else(|f| panic!("{}", f.error.message));
+    let stop = std::sync::atomic::AtomicBool::new(true);
+    let error = session.call_cancellable("spin", vec![Value::Number(10000.0)], &mut NoHost, &stop)
+        .err().expect("cancelled");
+    assert_eq!(error.message, functor_lang::eval::CANCELLED);
+}
+
+#[test]
+fn a_host_message_cannot_suppress_total() {
+    struct Broken;
+    impl functor_lang::Host for Broken {
+        fn provides(&self, path: &str) -> bool { path == "T.fail" }
+        fn call(&mut self, _: &str, _: Vec<Value>, span: functor_lang::Span)
+            -> Result<functor_lang::HostReturn, functor_lang::RunError>
+        {
+            Err(functor_lang::RunError { span, message: "contract of `host` expired".into() })
+        }
+    }
+    let m = module("let main = () total => T.fail(1.0)");
+    let err = functor_lang::run_with_host(&m, Tracing::Off, &mut Broken).err().unwrap();
+    assert!(err.error.message.contains("contract of `main` failed: `total`"), "{}", err.error.message);
+}

@@ -774,7 +774,7 @@ a still. Passing tests and failures without a renderable view write nothing.
 `let label = (n) requires n >= 0.0 total => Text.fixed(1.0, n)`
 marks a function whose body must return successfully after its preconditions
 pass. A body error names the total function and keeps the failing source
-location. Nested contract failures retain their own diagnostic. Checked runs
+location. Only the innermost failing total body adds this context. Checked runs
 only exercise the inputs supplied. This does not prove termination or impose
 a timeout. Cancellation and editor step limits remain separate.
 

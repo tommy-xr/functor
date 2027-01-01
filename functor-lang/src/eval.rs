@@ -527,6 +527,7 @@ pub fn run_with_host(
         call_depth: 0,
         fuel: None,
         cancel: None,
+        reported_total: false,
         host_checks: host_checks(module),
         brand_ops: BrandOps::default(),
         brand_ops_complete: true,
@@ -781,6 +782,7 @@ fn eval_expects<T>(
         call_depth: 0,
         fuel: budget.map(Fuel::new),
         cancel: None,
+        reported_total: false,
         host_checks: host_checks(module),
         brand_ops: BrandOps::default(),
         brand_ops_complete: true,
@@ -943,6 +945,7 @@ impl Session {
             call_depth: 0,
             fuel: None,
             cancel: stop.map(|flag| (flag, 0)),
+            reported_total: false,
             host_checks: host_checks(module),
             brand_ops: BrandOps::default(),
             brand_ops_complete: true,
@@ -1016,6 +1019,7 @@ impl Session {
             call_depth: 0,
             fuel: None,
             cancel: stop.map(|flag| (flag, 0)),
+            reported_total: false,
             host_checks: host_checks(module),
             brand_ops: BrandOps::default(),
             brand_ops_complete: true,
@@ -1081,6 +1085,7 @@ impl Session {
             call_depth: 0,
             fuel: None,
             cancel: None,
+            reported_total: false,
             host_checks: host_checks(module),
             brand_ops: BrandOps::default(),
             brand_ops_complete: true,
@@ -1180,6 +1185,7 @@ impl Session {
             call_depth: 0,
             fuel: None,
             cancel: stop.map(|flag| (flag, 0)),
+            reported_total: false,
             host_checks: self.host_checks.clone(),
             brand_ops: self.brand_ops.clone(),
             brand_ops_complete: true,
@@ -1384,6 +1390,8 @@ struct Interp<'h> {
     /// [`CANCEL_POLL`] calls, with the count since. `None` (every frame path)
     /// costs one branch per call.
     cancel: Option<(&'h AtomicBool, u32)>,
+    /// On error, only the innermost total function annotates the cause.
+    reported_total: bool,
     host_checks: HostChecks,
     /// Declared unit operators, keyed by an operand's runtime brand tag
     /// (see [`brand_tag`]). Empty for every program that declares none, and
@@ -2574,13 +2582,15 @@ implementation",
         };
         self.check_clauses(contract, ClauseKind::Requires, env, None)?;
         let run = |this: &mut Self| {
+            let total = clauses.iter().any(|c| c.kind == ClauseKind::Total);
+            if total {
+                this.reported_total = false;
+            }
             this.eval(body, env).map_err(|mut error| {
-                // Preserve cancellation, editor fuel and the innermost contract failure.
-                if error.message != CANCELLED
-                    && !this.out_of_budget(&error)
-                    && !error.message.starts_with("contract of `")
-                    && clauses.iter().any(|c| c.kind == ClauseKind::Total)
+                if total && !this.reported_total && !this.out_of_budget(&error)
+                    && !(this.cancel.is_some() && error.message == CANCELLED)
                 {
+                    this.reported_total = true;
                     error.message = format!("contract of `{function}` failed: `total` — {}", error.message);
                 }
                 error
