@@ -111,6 +111,7 @@
       // resolves `Server.init`/`Server.tick`/… as that block's members. Empty
       // = no module role. Mutually exclusive with the prefix above (the CLI's
       // config refuses a role declaring both).
+      window.__functorRelease = "__FUNCTOR_RELEASE__";
       window.__functorLangEntryModule = "__FUNCTOR_LANG_ENTRY_MODULE__";
 
       // Captured game mouse input defaults on. A project can opt out with

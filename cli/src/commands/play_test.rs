@@ -163,6 +163,12 @@ fn run(game: &Game, replay: Option<Replay>, games: u64, flags: &[(&str, String)]
         let unit = if delay.late == 1 { "step" } else { "steps" };
         message += &format!("\n    Effect.preloadThen #{} callback delayed by {} {unit}", delay.request, delay.late);
     }
+    if let Some(job) = found.failure.host.failed_job {
+        message += &format!("\n    worker job #{job} failed");
+    }
+    if let Some(attempt) = found.failure.host.refused_connection {
+        message += &format!("\n    connection attempt #{attempt} failed");
+    }
     if !requests.is_empty() {
         // An edited game may send fewer than its replay has faults for.
         let sent: Vec<_> = found.faults.iter().filter(|f| f.request as usize <= requests.len()).collect();

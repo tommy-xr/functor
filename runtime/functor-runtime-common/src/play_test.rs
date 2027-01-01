@@ -28,7 +28,7 @@ use crate::functor_lang_game_embedded::{FunctorLangEmbeddedGame, NativePlatform}
 use crate::functor_lang_prelude::{EffectRunner, EffectValue, FakeEffects, RealEffects};
 use crate::functor_lang_producer::EntryRole;
 use crate::game_clock::FIXED_DT;
-use crate::net::NetCommand;
+use crate::net::{ConnCommand, NetCommand};
 use crate::protocol::GameProducer;
 use crate::input::{apply_key_transition_to_snapshot, apply_mouse_transition_to_snapshot};
 use crate::timetravel::fuzz::{catch_panic, keys_read, mentions, Rng};
@@ -258,6 +258,12 @@ pub struct HostFaults {
     pub missing_load: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub late_preload: Option<LatePreload>,
+    /// One-based across live File.load, Job.run and Nav.path jobs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failed_job: Option<u64>,
+    /// One-based across connection and listener attempts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refused_connection: Option<u64>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -271,7 +277,19 @@ pub struct LatePreload {
 
 /// Use the oldest version that can play every fault in this file.
 fn replay_version(faults: &[Fault], host: HostFaults) -> u32 {
-    if host.late_preload.is_some() { 4 } else if host.missing_load.is_some() { 3 } else if faults.is_empty() { 1 } else { 2 }
+    if host.refused_connection.is_some() {
+        6
+    } else if host.failed_job.is_some() {
+        5
+    } else if host.late_preload.is_some() {
+        4
+    } else if host.missing_load.is_some() {
+        3
+    } else if faults.is_empty() {
+        1
+    } else {
+        2
+    }
 }
 
 /// A failure's file (`functor test --play --replay`): what [`play`] needs to
@@ -318,6 +336,12 @@ impl Replay {
         if replay.host.missing_load == Some(0) {
             return Err("missing_load counts from 1".into());
         }
+        if replay.host.refused_connection == Some(0) {
+            return Err("refused_connection counts from 1".into());
+        }
+        if replay.host.failed_job == Some(0) {
+            return Err("failed_job counts from 1".into());
+        }
         if let Some(delay) = replay.host.late_preload {
             if delay.request == 0 || !(1..=STEPS).contains(&delay.late) {
                 return Err(format!("late_preload needs a request from 1 and a delay of 1 to {STEPS} steps"));
@@ -357,6 +381,9 @@ pub fn search(game: &Game, games: u64) -> Result<Option<Found>, String> {
         let faults = random_faults(n);
         // After game one, miss load 1, delay preload 1, miss load 2, and so on.
         let host = HostFaults {
+            refused_connection: (n > 1).then_some(n - 1),
+            // Exercise the first two saves and preloads before adding worker failures.
+            failed_job: (n > 5).then(|| n - 5),
             missing_load: (n % 2 == 0).then_some(n / 2),
             late_preload: (n > 1 && n % 2 == 1).then_some(LatePreload { request: n / 2, late: 30 }),
         };
@@ -474,6 +501,8 @@ struct Progress {
     requests: Vec<String>,
     host: HostFaults,
     preloads: u64,
+    connection_attempts: u64,
+    clients: i32,
 }
 
 /// Play `acts` and `faults` for up to `steps` steps on a fresh thread, whose
@@ -538,6 +567,7 @@ enum Completion {
     Sound(u64),
     Preload(u64),
     Http(u64, Answer),
+    Refused(String, i32),
 }
 
 struct Player<'a> {
@@ -546,7 +576,8 @@ struct Player<'a> {
     clock: GameClock,
     now: Rc<Cell<f64>>,
     jobs: Rc<crate::jobs::FakeJobs>,
-    late_preload: Option<LatePreload>,
+    jobs_seen: u64,
+    host: HostFaults,
     /// Completions, and the step each arrives in.
     due: Vec<(u32, Completion)>,
     input: InputSnapshot,
@@ -590,7 +621,8 @@ impl<'a> Player<'a> {
             clock: GameClock::new(None),
             now,
             jobs,
-            late_preload: host.late_preload,
+            jobs_seen: 0,
+            host,
             due: Vec::new(),
             input,
             edges: InputEdges::default(),
@@ -611,7 +643,7 @@ impl<'a> Player<'a> {
         for step in 0..=steps {
             progress.lock().expect("this thread's own").step = step;
             if step > 0 {
-                self.deliver(step);
+                self.deliver(step, progress);
                 self.feed(acts, step);
                 self.tick(FIXED_DT);
             }
@@ -725,10 +757,15 @@ impl<'a> Player<'a> {
     }
 
     /// Finish the jobs dispatched before this step, and what else is due.
-    fn deliver(&mut self, step: u32) {
-        for ticket in self.jobs.held() {
-            self.jobs.complete(ticket);
-        }
+    fn deliver(&mut self, step: u32, progress: &Mutex<Progress>) {
+        self.jobs.finish_held(|| {
+            self.jobs_seen += 1;
+            if self.host.failed_job != Some(self.jobs_seen) {
+                return None;
+            }
+            progress.lock().expect("this thread's own").host.failed_job = self.host.failed_job;
+            Some(crate::jobs::JobError::Failed("simulated worker failure".into()))
+        });
         let (due, later) = std::mem::take(&mut self.due).into_iter().partition(|(at, _)| *at <= step);
         self.due = later;
         let due: Vec<(u32, Completion)> = due;
@@ -736,6 +773,10 @@ impl<'a> Player<'a> {
             match completion {
                 Completion::Sound(token) => self.game.audio_push_finished(token as i32),
                 Completion::Preload(token) => self.game.preload_push_settled(token),
+                Completion::Refused(key, id) => {
+                    let message = if id == 0 { "simulated bind failure" } else { "simulated connection refusal" };
+                    self.game.net_push_conn_error(key, id, message.into());
+                }
                 Completion::Http(token, answer) => {
                     let token = token as i32;
                     match answer {
@@ -756,19 +797,35 @@ impl<'a> Player<'a> {
 
     /// Take what the game sent out in this step, adding to its `requests`.
     fn collect(&mut self, step: u32, faults: &[Fault], progress: &mut Progress) {
-        let (sent, http) = drain_outbound();
+        let (sent, http, connections) = drain_outbound();
         self.due.extend(sent.into_iter().map(|c| match c {
             Completion::Sound(_) => (step + SOUND_STEPS, c),
             Completion::Preload(_) => {
                 progress.preloads += 1;
-                let delay = self.late_preload.filter(|d| d.request == progress.preloads);
+                let delay = self.host.late_preload.filter(|d| d.request == progress.preloads);
                 if delay.is_some() {
                     progress.host.late_preload = delay;
                 }
                 (step + 1 + delay.map_or(0, |d| d.late), c)
             }
-            Completion::Http(..) => unreachable!("HTTP is collected separately"),
+            Completion::Http(..) | Completion::Refused(..) => unreachable!("networking is collected separately"),
         }));
+        // As on native, each client attempt gets an ID. A failed bind uses zero.
+        for command in connections {
+            let (key, id) = match command {
+                ConnCommand::Connect { key, .. } => {
+                    progress.clients += 1;
+                    (key, progress.clients)
+                }
+                ConnCommand::Listen { key, .. } => (key, 0),
+                _ => continue,
+            };
+            progress.connection_attempts += 1;
+            if self.host.refused_connection == Some(progress.connection_attempts) {
+                progress.host.refused_connection = self.host.refused_connection;
+                self.due.push((step + 1, Completion::Refused(key, id)));
+            }
+        }
         let requests = &mut progress.requests;
         for NetCommand::HttpRequest { token, method, url, .. } in http {
             requests.push(format!("{} {}", method.as_str(), shown_url(&url)));
@@ -811,9 +868,8 @@ fn shown_url(url: &str) -> String {
     format!("{address}{}{more}", url[end..].get(..1).unwrap_or_default())
 }
 
-/// Empty the queues a shell would perform: what the game waits on, HTTP
-/// requests apart.
-fn drain_outbound() -> (Vec<Completion>, Vec<NetCommand>) {
+/// Empty the queues a shell would perform, keeping network commands separate.
+fn drain_outbound() -> (Vec<Completion>, Vec<NetCommand>, Vec<ConnCommand>) {
     let mut sent = Vec::new();
     for command in crate::audio::drain_commands() {
         let crate::audio::AudioCommand::PlayOneShot { token, .. } = command;
@@ -822,11 +878,10 @@ fn drain_outbound() -> (Vec<Completion>, Vec<NetCommand>) {
     for command in crate::asset::preload::drain_commands() {
         sent.extend(command.token.map(Completion::Preload));
     }
-    // Connections, haptics and the microphone never answer.
-    crate::net::drain_conn_commands();
+    // Haptics and the microphone never answer.
     crate::haptics::take();
     crate::microphone::drain_commands();
-    (sent, crate::net::drain_commands())
+    (sent, crate::net::drain_commands(), crate::net::drain_conn_commands())
 }
 
 /// The simplest input and faults found that still fail the same way, no later:
@@ -860,6 +915,16 @@ pub fn shrink(game: &Game, mut found: Found) -> Found {
     // so each index is checked again.
     loop {
         let before = (found.acts.clone(), found.faults.clone(), found.failure.host);
+        if found.failure.host.refused_connection.is_some() {
+            let mut candidate = found.clone();
+            candidate.failure.host.refused_connection = None;
+            attempt(&mut found, candidate);
+        }
+        if found.failure.host.failed_job.is_some() {
+            let mut candidate = found.clone();
+            candidate.failure.host.failed_job = None;
+            attempt(&mut found, candidate);
+        }
         if found.failure.host.missing_load.is_some() {
             let mut candidate = found.clone();
             candidate.failure.host.missing_load = None;

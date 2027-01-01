@@ -81,6 +81,10 @@ pub enum View {
     Column(Vec<View>),
     /// Children laid out left-to-right.
     Row(Vec<View>),
+    /// Space around a subtree, in whole egui points.
+    Padding { points: i8, child: Box<View> },
+    /// Item spacing inherited by rows and columns in this subtree.
+    Gap { points: f32, child: Box<View> },
     /// Pin a subtree to a screen corner.
     Panel { anchor: Anchor, child: Box<View> },
     /// An interactive button (docs/ui-interaction.md U3). `slot` indexes the
@@ -139,7 +143,10 @@ impl View {
             View::Column(items) | View::Row(items) => {
                 items.iter().for_each(|item| item.for_each_slot(f))
             }
-            View::Panel { child, .. } | View::Disabled(child) => child.for_each_slot(f),
+            View::Panel { child, .. }
+            | View::Padding { child, .. }
+            | View::Gap { child, .. }
+            | View::Disabled(child) => child.for_each_slot(f),
             View::Empty | View::Text { .. } | View::Progress { .. } => {}
         }
     }
@@ -334,6 +341,15 @@ fn render_view(ui: &mut egui::Ui, view: &View, state: &mut UiFrameState) {
                 for item in items {
                     render_view(ui, item, state);
                 }
+            });
+        }
+        View::Padding { points, child } => {
+            egui::Frame::NONE.inner_margin(*points).show(ui, |ui| render_view(ui, child, state));
+        }
+        View::Gap { points, child } => {
+            ui.scope(|ui| {
+                ui.spacing_mut().item_spacing = egui::Vec2::splat(*points);
+                render_view(ui, child, state);
             });
         }
         View::Panel { anchor, child } => {
@@ -1842,6 +1858,23 @@ mod tests {
         ));
         events.extend(run_widget_frame(ctx, vec![button(false)], &mut texts, view));
         events
+    }
+
+    #[test]
+    fn spacing_moves_hit_targets_and_leaves_the_gap_inert() {
+        let button = |slot| View::Button { slot, label: "Buy".into() };
+        let view = View::Padding {
+            points: 20,
+            child: Box::new(View::Gap {
+                points: 32.0,
+                child: Box::new(View::Column(vec![button(0), button(1)])),
+            }),
+        };
+        let click = |x, y| click_frames(&egui::Context::default(), egui::pos2(x, y), &view);
+        assert!(click(8.0, 6.0).is_empty());
+        assert_eq!(click(28.0, 26.0)[0].slot, 0);
+        assert!(click(28.0, 50.0).is_empty());
+        assert_eq!(click(28.0, 76.0)[0].slot, 1);
     }
 
     /// A disabled button emits no click — directly, and through a nested
