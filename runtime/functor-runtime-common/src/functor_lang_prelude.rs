@@ -2035,6 +2035,24 @@ fn register_branded_constructors(reg: &mut crate::host_registry::Registry) {
         "Angle.toDegrees(angle)",
         |a: FunctorLangAngle| Value::Number((a.0.radians() as f64).to_degrees()),
     );
+    reg.fn1("Angle.abs", "Angle.abs(angle)", |a: FunctorLangAngle| {
+        FunctorLangAngle(Angle::from_radians(a.0.radians().abs()))
+    });
+    reg.fn1("Angle.wrap", "Angle.wrap(angle)", |a: FunctorLangAngle| {
+        use std::f32::consts::TAU;
+        let r = a.0.radians().rem_euclid(TAU);
+        // A tiny negative remainder can round up to a full turn.
+        FunctorLangAngle(Angle::from_radians(if r == TAU { 0.0 } else { r }))
+    });
+    reg.fn1("Angle.sin", "Angle.sin(angle)", |a: FunctorLangAngle| {
+        Value::Number((a.0.radians() as f64).sin())
+    });
+    reg.fn1("Angle.cos", "Angle.cos(angle)", |a: FunctorLangAngle| {
+        Value::Number((a.0.radians() as f64).cos())
+    });
+    reg.fn1("Angle.tan", "Angle.tan(angle)", |a: FunctorLangAngle| {
+        Value::Number((a.0.radians() as f64).tan())
+    });
     // Angle arithmetic — what `unit deg (+)` / `(-)` / `(*)` in `angle.funi`
     // resolve to, so `90deg + 45deg` is exactly `Angle.add(90deg, 45deg)`.
     reg.fn2(
@@ -8943,6 +8961,23 @@ in this file (they quote `90deg` / `1.5rad` / `0.5s` / `500ms`) and this list to
         assert_eq!(number("Angle.toRadians(0.1rad)"), 0.1f32 as f64);
         let sin = number("Math.sin(Angle.toRadians(90deg + 45deg))");
         assert!((sin - (3.0 * quarter / 2.0).sin()).abs() < 1e-6);
+    }
+
+    #[test]
+    fn angle_helpers_keep_units_until_trig() {
+        for op in ["sin", "cos", "tan"] {
+            let direct = number(&format!("Angle.{op}(200deg)"));
+            assert_eq!(direct, number(&format!("Math.{op}(Angle.toRadians(200deg))")));
+        }
+        assert_eq!(number("Angle.toRadians(Angle.abs(-2rad))"), 2.0);
+        for (angle, degrees) in [
+            ("-90deg", 270.0), ("450deg", 90.0), ("-360deg", 0.0),
+            ("720deg", 0.0), ("-1e-10rad", 0.0),
+        ] {
+            let actual = number(&format!("Angle.toDegrees(Angle.wrap({angle}))"));
+            assert!((actual - degrees).abs() < 0.0001, "{angle} gave {actual}");
+        }
+        assert!(eval_with_prelude("let main = () => Angle.sin(1s)\n").is_err());
     }
 
     /// Durations are stored as f64 seconds; extraction returns that number.

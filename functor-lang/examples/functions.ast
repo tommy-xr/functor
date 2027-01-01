@@ -44,6 +44,7 @@ Program {
                         params: [
                             Param {
                                 name: "a",
+                                pattern: None,
                                 ty: Some(
                                     TypeName {
                                         name: "float",
@@ -55,6 +56,7 @@ Program {
                             },
                             Param {
                                 name: "b",
+                                pattern: None,
                                 ty: Some(
                                     TypeName {
                                         name: "float",
@@ -109,11 +111,13 @@ Program {
                         params: [
                             Param {
                                 name: "a",
+                                pattern: None,
                                 ty: None,
                                 span: 190..191,
                             },
                             Param {
                                 name: "b",
+                                pattern: None,
                                 ty: None,
                                 span: 193..194,
                             },
@@ -168,6 +172,7 @@ Program {
                         params: [
                             Param {
                                 name: "p",
+                                pattern: None,
                                 ty: Some(
                                     TypeName {
                                         name: "Player",
@@ -251,6 +256,7 @@ Program {
                         params: [
                             Param {
                                 name: "players",
+                                pattern: None,
                                 ty: Some(
                                     TypeName {
                                         name: "List",
@@ -296,6 +302,7 @@ Program {
                                                         params: [
                                                             Param {
                                                                 name: "p",
+                                                                pattern: None,
                                                                 ty: None,
                                                                 span: 633..634,
                                                             },
@@ -359,11 +366,13 @@ Program {
                         params: [
                             Param {
                                 name: "p",
+                                pattern: None,
                                 ty: None,
                                 span: 682..683,
                             },
                             Param {
                                 name: "cutoff",
+                                pattern: None,
                                 ty: None,
                                 span: 685..691,
                             },
