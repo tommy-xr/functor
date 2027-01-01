@@ -21,7 +21,7 @@ let beam = (shown: float, c: float, along: float): float =>
   let filled = shown - 0.26 * hash(c) - 0.22 * along in
   let emptied = shown - 0.5 - 0.26 * hash(c + 20.0) - 0.22 * along in
   if filled <= 0.0 || emptied >= 0.0 then 0.0 else if filled < 0.03 then 3.0 else if emptied > -0.05 then 1.0 else 2.0
-let fall = (t: float, shown: float, light: Neon.Rgb): Scene.t =>
+let fall = (t: float, shown: float, light: Color.t): Scene.t =>
   let one = (c: float, r: float) =>
     // Every other column runs up.
     let level = beam(shown, c, (if Math.mod(c, 2.0) < 0.5 then r else rows - 1.0 - r) / rows) in
@@ -31,7 +31,7 @@ let fall = (t: float, shown: float, light: Neon.Rgb): Scene.t =>
     // Now and then it changes to another.
     [Scene.text(sign(n + Math.floor(t * 4.0 + 9.0 * kind))) |> Scene.scale(5.6)
       |> Neon.at((c - (columns - 1.0) / 2.0) * 6.4, (r - (rows - 1.0) / 2.0) * -7.0, 27.0)
-      |> Scene.emissive(if level > 2.0 then white else Neon.times(if level > 1.0 then 1.0 else dim, if kind < 0.08 then Neon.pink else light))] in
+      |> Scene.emissive(if level > 2.0 then white else Color.scale(if level > 1.0 then 1.0 else dim, if kind < 0.08 then Neon.pink else light))] in
   Scene.group(List.range(columns) |> List.map((c) => List.range(rows) |> List.map((r) => one(c, r)) |> List.flatten) |> List.flatten)
 
 // Half of the slots are above the head, half below.
@@ -45,7 +45,7 @@ let lineOf = (i: float, turn: float, count: float): float => Math.mod(i + slots 
 /// How far slot `i` is after `t`, in turns: each starts a little after the one above.
 let turnOf = (t: float, i: float): float => t / cycle - i * 0.06
 /// `t`: how long it has been at it. `diff`: lines that start with + or -. Without any, made-up signs.
-let typed = (t: float, diff: List<string>, light: Neon.Rgb): Scene.t =>
+let typed = (t: float, diff: List<string>, light: Color.t): Scene.t =>
   let one = (i: float) =>
     let u = turnOf(t, i) in
     if u < 0.0 then [] else
@@ -66,11 +66,11 @@ let typed = (t: float, diff: List<string>, light: Neon.Rgb): Scene.t =>
         |> Scene.emissive(Color.rgb(0.05, 0.02, 0.12)) |> Scene.opacity(0.82) in
       List.append(
         if on < long then [run(on, sign(on + i * 7.0)) |> Scene.emissive(white)] else [],
-        if off >= on then [] else [strip, run(off, all |> List.take(on) |> List.drop(off) |> Text.join("")) |> Scene.emissive(Neon.times(if f > 2.2 then dim else 1.0, color))]) in
+        if off >= on then [] else [strip, run(off, all |> List.take(on) |> List.drop(off) |> Text.join("")) |> Scene.emissive(Color.scale(if f > 2.2 then dim else 1.0, color))]) in
   Scene.group(List.range(slots) |> List.map(one) |> List.flatten)
 
 /// `shown`: how far in it is, 0 to 1; `work`: whether it is at work, for `worked` so far.
-let draw = (t: float, shown: float, work: bool, worked: float, diff: List<string>, light: Neon.Rgb): Scene.t =>
+let draw = (t: float, shown: float, work: bool, worked: float, diff: List<string>, light: Color.t): Scene.t =>
   (if shown < 1.0 then fall(t, shown, light) else if work then typed(worked, diff, light) else Neon.none) |> Scene.facing
 
 // Empty before and after, and full half way, when Lop turns solid.

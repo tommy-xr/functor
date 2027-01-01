@@ -8,18 +8,18 @@ let at = Neon.at
 // Paint with its own floor of light, so it stays bright at night. The light is
 // a second, hair-thin coat: `coat` is the same part a touch bigger.
 let paint = (r, g, b, floor: float, s, coat) => Scene.group([
-  s |> Scene.lit(Color.rgb(r, g, b)), coat |> Scene.additive(Color.rgb(r * floor, g * floor, b * floor))])
+  s |> Scene.lit(Color.rgb(r, g, b)), coat |> Scene.additive(Color.rgb(r, g, b) |> Color.scale(floor))])
 let pearl = (s, coat) => paint(0.38, 0.37, 0.42, 1.65, s, coat)
 let violet = (s, coat) => paint(0.31, 0.18, 0.66, 0.78, s, coat)
 let grown = (s) => s |> Scene.scale(1.005)
 let dark = (s) => s |> Scene.emissive(Color.rgb(0.085, 0.04, 0.20))
 // Behind the eyes: a tint, not black, which would look like a visor.
 let inside = (s) => s |> Scene.emissive(Color.rgb(0.25, 0.15, 0.53))
-let flat = (c: Neon.Rgb, k: float, s) => s |> Scene.emissive(Neon.times(k, c))
+let flat = (c: Color.t, k: float, s) => s |> Scene.emissive(Color.scale(k, c))
 let chrome = (s) => Scene.group([
   s |> Scene.lit(Color.rgb(0.50, 0.47, 0.64)), s |> Scene.reflection(Color.rgb(3.4, 3.2, 3.8), 0.45), s |> grown |> Scene.additive(Color.rgb(0.22, 0.19, 0.33))])
 // A lit window: a warm edge, a paler middle.
-let window = (k: float, big, small) => Scene.group([big |> flat(Neon.rgb(1.0, 0.66, 0.30), k), small |> flat(Neon.rgb(1.0, 0.94, 0.78), k) |> at(0.0, 0.0, 0.25)])
+let window = (k: float, big, small) => Scene.group([big |> flat(Color.rgb(1.0, 0.66, 0.30), k), small |> flat(Color.rgb(1.0, 0.94, 0.78), k) |> at(0.0, 0.0, 0.25)])
 
 // A soft drum round the X axis: every shell shares it, so the lid can roll.
 let drum = (r: float, h: float) =>
@@ -153,7 +153,7 @@ let foot = lamps((mood) => Scene.group([needle |> flat(light(mood), 1.0), tip |>
 /// The probe, up +Y from its foot at the origin to a head `long` away.
 let probe = (mood: Neon.Mood, long: float): Scene.t => Scene.group([
   foot(mood),
-  tubeIn |> flat(Neon.rgb(0.56, 0.50, 0.80), 1.0) |> Scene.scaleXYZ(1.0, Math.max(0.01, long - 8.0) / 40.0, 1.0) |> at(0.0, 8.0, 0.0),
+  tubeIn |> flat(Color.rgb(0.56, 0.50, 0.80), 1.0) |> Scene.scaleXYZ(1.0, Math.max(0.01, long - 8.0) / 40.0, 1.0) |> at(0.0, 8.0, 0.0),
   sleeve |> dark |> at(0.0, long - 4.0, 0.0)])
 /// The ring round the spot, flat on a surface that faces +Z.
 let mark = lamps((mood) => ring |> Neon.glow(light(mood), 0.9))

@@ -297,7 +297,7 @@ mod tests {
         let selected = config.select(None).unwrap();
         let project = selected.build_without_refresh(&dir, false).unwrap();
         selected
-            .test(&project)
+            .test(&project, &dir, None)
             .unwrap_or_else(|error| panic!("{dir} expects should pass: {error}"));
     }
 

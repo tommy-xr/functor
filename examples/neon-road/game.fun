@@ -548,7 +548,7 @@ let shadow = (m: Model): Scene.t =>
   if floor < 0.0 || m.y < floor || m.crashed then Scene.group([])
   else
     let small = 1.0 / (1.0 + (m.y - floor) * 0.35) in
-    Scene.plane() |> Scene.additive(Color.rgb(0.55 * small, 0.12 * small, 0.42 * small)) |> Scene.scaleXYZ(0.95 * small, 1.0, 1.5 * small)
+    Scene.plane() |> Scene.additive(Color.rgb(0.55, 0.12, 0.42) |> Color.scale(small)) |> Scene.scaleXYZ(0.95 * small, 1.0, 1.5 * small)
       |> Scene.translate(Vec3.add(place(m.x, floor, m.at), v(0.0, 0.03, 0.0)))
 
 // Far away, and always as far: a sun in stripes that thin out towards the bottom.
@@ -559,14 +559,14 @@ let sun =
     let y = (k + 0.5) / bars * 2.0 - 1.0 in
     let mix = (k + 0.5) / bars in
     Instance.trs(v(0.0, y * size, 0.0), 0deg, 2.0 * size * Math.sqrt(1.0 - y * y), 2.0 * size / bars * Math.clamp(0.25, 1.02, 0.25 + mix * 1.25), 0.5)
-      |> Instance.tint(Color.rgb(1.0, 0.22 + 0.58 * mix, 0.62 - 0.26 * mix))))
+      |> Instance.tint(Color.rgb(1.0, 0.22, 0.62) |> Color.lerp(Color.rgb(1.0, 0.80, 0.36), mix))))
     |> Scene.translate(v(0.0, 18.0, -480.0))
 let stars =
   Scene.cube() |> glowing(white) |> Scene.instanced(List.range(130.0) |> List.map((k) =>
     let way = (noise(k * 1.7) - 0.5) * 2.4 in
     let bright = 0.3 + 0.7 * noise(k * 5.1) in
     Instance.trs(v(Math.sin(way) * 560.0, 40.0 + 330.0 * noise(k * 2.9), Math.cos(way) * -560.0), 45deg, 1.7, 1.7, 1.7)
-      |> Instance.tint(Color.rgb(0.75 * bright, 0.7 * bright, 0.95 * bright))))
+      |> Instance.tint(Color.rgb(0.75, 0.7, 0.95) |> Color.scale(bright))))
 
 // The ground far below. It goes along, a whole line at a time, so it looks still.
 let cell = 12.0
@@ -574,7 +574,7 @@ let ground =
   let faded = (away: float): Color.t =>
     let k = Math.clamp01(1.0 - away) in
     let bright = k * k in
-    Color.rgb(0.20 + 0.42 * bright, 0.04 + 0.05 * bright, 0.27 + 0.33 * bright) in
+    Color.rgb(0.20, 0.04, 0.27) |> Color.lerp(Color.rgb(0.62, 0.09, 0.60), bright) in
   let along = List.range(41.0) |> List.map((k) =>
     let x = (k - 20.0) * cell in
     Instance.trs(v(x, 0.0, -190.0), 0deg, 0.35, 0.05, 460.0) |> Instance.tint(faded(Math.abs(x) / 260.0 + 0.35))) in
