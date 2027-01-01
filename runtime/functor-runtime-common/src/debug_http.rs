@@ -242,6 +242,9 @@ fn handle_launch(mut stream: TcpStream, tx: &mpsc::Sender<DebugRequest>, launch:
             return Some(());
         }
     };
+    let admission = stage.and_then(|id| crate::push_cache::installed().map(|cache| {
+        if path == "/push-manifest" { cache.lifetime() } else { cache.transfer(id) }
+    })).unwrap_or_default();
     let live = query.split('&').any(|p| p == "live=1");
     if method == "POST" && matches!(path, "/push-manifest" | "/reload-asset" | "/sync-assets") {
         let owner = crate::push_cache::installed().and_then(|cache| cache.running());
@@ -953,8 +956,8 @@ fn handle_launch(mut stream: TcpStream, tx: &mpsc::Sender<DebugRequest>, launch:
                 }
             };
             let legacy = crate::push_cache::installed().filter(|_| stage.is_none());
-            let admission = legacy.as_ref().map(|cache| cache.legacy_guard());
-            if matches!(admission, Some(None)) {
+            let legacy_admission = legacy.as_ref().map(|cache| cache.legacy_guard());
+            if matches!(legacy_admission, Some(None)) {
                 respond_text(&mut stream, cors_origin, 409, "Conflict", "stale legacy upload");
                 return Some(());
             }
@@ -968,7 +971,7 @@ fn handle_launch(mut stream: TcpStream, tx: &mpsc::Sender<DebugRequest>, launch:
                     *push = Some(Push { files, bytes, held_bytes: 0, from_manifest: false });
                 }
             }
-            let body = match upload_part(query, body, max) {
+            let body = match upload_part(query, body, max, &admission) {
                 Ok(Some(whole)) => whole,
                 Ok(None) => {
                     respond_text(&mut stream, cors_origin, 200, "OK", "part received");
@@ -979,7 +982,7 @@ fn handle_launch(mut stream: TcpStream, tx: &mpsc::Sender<DebugRequest>, launch:
                     return Some(());
                 }
             };
-            drop(admission);
+            drop(legacy_admission);
             let asset = match debug_protocol::decode_project_asset(body) {
                 Ok(asset) => asset,
                 Err(error) => {
@@ -993,9 +996,9 @@ fn handle_launch(mut stream: TcpStream, tx: &mpsc::Sender<DebugRequest>, launch:
                     return Some(());
                 }
             };
-            if let Some(id) = stage {
+            if stage.is_some() {
                 let result = crate::push_cache::installed().ok_or_else(|| "no push cache".to_string())
-                    .and_then(|cache| cache.upload(id, &asset.path, asset.bytes));
+                    .and_then(|cache| cache.upload(admission, &asset.path, asset.bytes));
                 match result {
                     Ok(()) => {
                         ASSET_FILES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -1128,7 +1131,7 @@ fn handle_launch(mut stream: TcpStream, tx: &mpsc::Sender<DebugRequest>, launch:
             let cache = crate::push_cache::installed();
             if let Some(id) = stage {
                 let result = cache.ok_or_else(|| "no push cache".to_string())
-                    .and_then(|cache| cache.stage(id, live, manifest));
+                    .and_then(|cache| cache.stage(admission, id, live, manifest));
                 match result {
                     Ok(answer) => respond_bytes(&mut stream, cors_origin, 200, "OK", "application/json",
                         &serde_json::to_vec(&answer).unwrap()),
@@ -1236,9 +1239,9 @@ fn handle_launch(mut stream: TcpStream, tx: &mpsc::Sender<DebugRequest>, launch:
                 return Some(());
             }
             let (resp_tx, resp_rx) = mpsc::channel();
-            let request = if let Some(id) = stage {
+            let request = if stage.is_some() {
                 let result = crate::push_cache::installed().ok_or_else(|| "no push cache".to_string())
-                    .and_then(|cache| cache.finish(id, live, paths));
+                    .and_then(|cache| cache.finish(admission, live, paths));
                 match result {
                     Ok(assets) => DebugRequest::StageAssets(assets, resp_tx),
                     Err(error) => {
@@ -1408,6 +1411,7 @@ fn upload_part(
     query: &str,
     part: Vec<u8>,
     max: usize,
+    admission: &std::sync::Weak<()>,
 ) -> Result<Option<Vec<u8>>, (u16, &'static str, String)> {
     let bad = |message: String| (400, "Bad Request", message);
     let Some(id) = query_number::<u64>(query, "upload").map_err(bad)? else {
@@ -1437,8 +1441,8 @@ fn upload_part(
     };
     match session {
         None => append(&mut UPLOAD.lock().unwrap()),
-        Some(session) => crate::push_cache::installed()
-            .and_then(|cache| cache.with_partial(session, append))
+        Some(_) => crate::push_cache::installed()
+            .and_then(|cache| cache.with_partial(admission, append))
             .ok_or_else(|| (409, "Conflict", "stale upload".to_string()))?,
     }
 }

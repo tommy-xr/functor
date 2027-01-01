@@ -12,7 +12,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::{Arc, Mutex, RwLock, Weak};
 use std::time::SystemTime;
 
 use serde::{Deserialize, Serialize};
@@ -55,6 +55,7 @@ fn is_hash(name: &str) -> bool {
 /// One in-flight manifest. A path is private to the push, while identical
 /// bytes can be shared by any path in any project.
 struct Stage {
+    identity: Arc<()>,
     session: u64,
     files: HashMap<String, (String, u64)>,
     blobs: HashMap<String, Arc<[u8]>>,
@@ -63,11 +64,17 @@ struct Stage {
     partial: Option<crate::debug_http::Upload>,
 }
 
+impl Stage {
+    fn owns(&self, transfer: &Weak<()>) -> bool {
+        transfer.as_ptr() == Arc::as_ptr(&self.identity)
+    }
+}
+
 /// All changed files plus the complete set of paths to keep.
 #[derive(Debug)]
 pub struct StagedAssets {
     // A completed batch may still be queued on the way to the Quest loop.
-    pub(crate) lifetime: std::sync::Weak<()>,
+    pub(crate) lifetime: Weak<()>,
     pub session: u64,
     pub live: bool,
     pub paths: HashSet<String>,
@@ -101,18 +108,29 @@ impl PushCache {
         *self.running.lock().unwrap()
     }
 
+    /// Snapshot before reading an HTTP body. An unload invalidates manifests,
+    /// and replacing a manifest invalidates every part and sync it admitted.
+    pub fn lifetime(&self) -> Weak<()> {
+        Arc::downgrade(&self.lifetime.lock().unwrap())
+    }
+
+    pub fn transfer(&self, session: u64) -> Weak<()> {
+        self.staged.lock().unwrap().iter().find(|s| s.session == session)
+            .map(|s| Arc::downgrade(&s.identity)).unwrap_or_default()
+    }
+
     #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) fn with_partial<T>(&self, session: u64, append: impl FnOnce(&mut Option<crate::debug_http::Upload>) -> T) -> Option<T> {
+    pub(crate) fn with_partial<T>(&self, transfer: &Weak<()>, append: impl FnOnce(&mut Option<crate::debug_http::Upload>) -> T) -> Option<T> {
         let mut pushes = self.staged.lock().unwrap();
-        let stage = pushes.iter_mut().find(|s| s.session == session)?;
+        let stage = pushes.iter_mut().find(|s| s.owns(transfer))?;
         Some(append(&mut stage.partial))
     }
 
-    pub fn stage(&self, session: u64, live: bool, manifest: Manifest) -> Result<ManifestAnswer, String> {
+    pub fn stage(&self, lifetime: Weak<()>, session: u64, live: bool, manifest: Manifest) -> Result<ManifestAnswer, String> {
         // A rapid project switch can reuse uploads still queued for disk.
         self.settle();
         let mut stage = Stage {
-            session, files: HashMap::new(), blobs: HashMap::new(),
+            identity: Arc::new(()), session, files: HashMap::new(), blobs: HashMap::new(),
             #[cfg(not(target_arch = "wasm32"))]
             partial: None,
         };
@@ -139,6 +157,9 @@ impl PushCache {
         // supersede an abandoned replacement, never the watcher's push.
         let running = self.running();
         // Ownership can change while the listener reads the body or disk.
+        if !lifetime.ptr_eq(&self.lifetime()) {
+            return Err("project unloaded during manifest".into());
+        }
         if live != (Some(session) == running) {
             return Err("stale edit or replacement needs a fresh session".into());
         }
@@ -147,12 +168,12 @@ impl PushCache {
         Ok(ManifestAnswer { missing })
     }
 
-    pub fn upload(self: &Arc<Self>, session: u64, path: &str, bytes: Vec<u8>) -> Result<(), String> {
+    pub fn upload(self: &Arc<Self>, transfer: Weak<()>, path: &str, bytes: Vec<u8>) -> Result<(), String> {
         // Hash off the frame thread, before either the live project or the
         // persistent cache can see bytes changed since the manifest.
         let hash = sha256_hex(&bytes);
         let mut guard = self.staged.lock().unwrap();
-        let stage = guard.iter_mut().find(|s| s.session == session).ok_or("stale upload")?;
+        let stage = guard.iter_mut().find(|s| s.owns(&transfer)).ok_or("stale upload")?;
         if !matches!(stage.files.get(path), Some((expected, size)) if expected == &hash && *size == bytes.len() as u64) {
             return Err(format!("unexpected asset or content changed during push: {path}"));
         }
@@ -168,12 +189,13 @@ impl PushCache {
         Ok(())
     }
 
-    pub fn finish(&self, session: u64, live: bool, paths: Vec<String>) -> Result<StagedAssets, String> {
+    pub fn finish(&self, transfer: Weak<()>, live: bool, paths: Vec<String>) -> Result<StagedAssets, String> {
         let mut guard = self.staged.lock().unwrap();
+        let stage = guard.iter().find(|s| s.owns(&transfer)).ok_or("stale manifest")?;
+        let session = stage.session;
         if live != (self.running() == Some(session)) {
             return Err("stale asset manifest".into());
         }
-        let stage = guard.iter().find(|s| s.session == session).ok_or("stale manifest")?;
         let paths: HashSet<_> = paths.into_iter().collect();
         if (!live && paths.len() != stage.files.len()) || !stage.files.keys().all(|p| paths.contains(p)) {
             return Err("asset manifest changed during push".into());
@@ -184,7 +206,7 @@ impl PushCache {
             changed.insert(path.clone(), bytes.clone());
         }
         guard.retain(|s| s.session != session);
-        let lifetime = Arc::downgrade(&self.lifetime.lock().unwrap());
+        let lifetime = self.lifetime();
         Ok(StagedAssets { lifetime, session, live, paths, changed })
     }
 }

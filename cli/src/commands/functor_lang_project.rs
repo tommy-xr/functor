@@ -3568,27 +3568,61 @@ mod tests {
         assert_eq!(super::post_asset(&addr, &stale[..14], true, &query).unwrap().0, 409);
         part(14, b"alpha", 14);
         part(15, b"bravo", 14);
+        drop(batch);
         // Pause A's live manifest on a separate listener. B commits, then C
         // starts uploading before the rest of A's body arrives.
         use std::io::{Read as _, Write as _};
         let (other, _rx) = functor_runtime_common::debug_http::spawn(("127.0.0.1", 0)).unwrap();
+        // The listener holds a weak reference from admission until the body
+        // is complete. Observe it before crossing the ownership boundary.
+        let wait_for_body = |ticket: &std::sync::Weak<()>| {
+            let start = std::time::Instant::now();
+            while ticket.weak_count() < 2 {
+                assert!(start.elapsed().as_secs() < 5);
+                std::thread::yield_now();
+            }
+        };
         let mut delayed = std::net::TcpStream::connect(other).unwrap();
         let body = br#"{"files":[]}"#;
         write!(delayed, "POST /push-manifest?stage=14&live=1 HTTP/1.1\r\nHost: localhost\r\nContent-Length: {}\r\n\r\n", body.len()).unwrap();
         delayed.write_all(&body[..1]).unwrap();
+        wait_for_body(&cache.lifetime());
         part(14, b"ended", 0);
         cache.set_running(Some(15));
-        assert!(cache.finish(14, true, vec!["loop.wav".into()]).unwrap_err().contains("stale"));
+        assert!(cache.finish(cache.transfer(14), true, vec!["loop.wav".into()]).unwrap_err().contains("stale"));
         part(18, b"fresh", 0);
         delayed.write_all(&body[1..]).unwrap();
         let mut response = String::new();
         delayed.read_to_string(&mut response).unwrap();
         assert!(response.starts_with("HTTP/1.1 409"), "{response}");
         part(18, b"fresh", 14);
+        // Delay the first part until its session switches from replacement
+        // to watcher. It must not displace the watcher's first part.
+        let hash = push_cache::sha256_hex(b"abort");
+        super::post_push_manifest(&addr, &[&a[0]], &[hash], "?stage=14").unwrap();
+        let mut late = std::net::TcpStream::connect(other).unwrap();
+        write!(late, "POST /reload-asset?stage=14&upload=7&total={}&offset=0 HTTP/1.1\r\nHost: localhost\r\nContent-Length: 14\r\n\r\n", stale.len()).unwrap();
+        late.write_all(&stale[..1]).unwrap();
+        wait_for_body(&cache.transfer(14));
+        cache.set_running(Some(14));
+        part(14, b"alpha", 0);
+        late.write_all(&stale[1..14]).unwrap();
+        let mut response = String::new();
+        late.read_to_string(&mut response).unwrap();
+        assert!(response.starts_with("HTTP/1.1 409"), "{response}");
+        part(14, b"alpha", 14);
         part(17, b"abort", 0);
         assert_eq!(super::post_asset(&addr, &stale, true, "").unwrap().0, 409);
         assert_eq!(super::post_asset_manifest(&addr, &[], "").unwrap().0, 409);
+        let mut pending = std::net::TcpStream::connect(other).unwrap();
+        write!(pending, "POST /push-manifest?stage=20 HTTP/1.1\r\nHost: localhost\r\nContent-Length: {}\r\n\r\n", body.len()).unwrap();
+        pending.write_all(&body[..1]).unwrap();
+        wait_for_body(&cache.lifetime());
         cache.set_running(None);
+        pending.write_all(&body[1..]).unwrap();
+        let mut response = String::new();
+        pending.read_to_string(&mut response).unwrap();
+        assert!(response.starts_with("HTTP/1.1 409"), "{response}");
         assert_eq!(legacy_part(14), 409);
         // A completed HTTP batch can still be waiting in the shell queue.
         use functor_runtime_common::{asset::AssetCache, device_files::{Candidate, DeviceFiles}};
