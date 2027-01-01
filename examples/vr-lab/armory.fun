@@ -20,7 +20,7 @@ let playBoth = (world: Game.World, m0: Game.Model, script: List<(Input.controlle
          match acc with
          | [m, ..rest] =>
            let (l, r) = lr in
-           let xr = { head: Option.Some(Hips.headAt(0.0, 0.0)), left: l, right: r } in
+           let xr = { body: Option.None, head: Option.Some(Hips.headAt(0.0, 0.0)), left: l, right: r } in
            let (next, _) = Game.step({ m with xr: Option.Some(xr) }, Stations.armory, world, (p) => p, List.length(acc) * dt, dt) in
            [next, m, ..rest]
          | [] => [],
@@ -329,7 +329,7 @@ expect (
 // The selector: B on the right hand holding the rifle switches it, once a
 // press; the support hand's doesn't; F does, held or not.
 expect (
-  let snap = (pressed: List<Key.t>, l: Input.controller, r: Input.controller) => Game.snapshotOf(pressed, Option.Some({ head: Option.None, left: l, right: r })) in
+  let snap = (pressed: List<Key.t>, l: Input.controller, r: Input.controller) => Game.snapshotOf(pressed, Option.Some({ body: Option.None, head: Option.None, left: l, right: r })) in
   let a = { still with secondaryPressed: true } in
   let pressed = Game.sampledInput(Game.sampledInput(ready, snap([], fore25, still)), snap([], fore25, a)) in
   let kept = Game.sampledInput(pressed, snap([], fore25, a)) in
@@ -422,7 +422,7 @@ expect (
 
 /// A step through `sampledInput` (keys pressed, the two hands), then the step.
 let sampledIn = (world: Game.World, m: Game.Model, keys: List<Key.t>, l: Input.controller, r: Input.controller): Game.Model =>
-  let xr = { head: Option.Some(Hips.headAt(0.0, 0.0)), left: l, right: r } in
+  let xr = { body: Option.None, head: Option.Some(Hips.headAt(0.0, 0.0)), left: l, right: r } in
   let (next, _) = Game.step(Game.sampledInput(m, Game.snapshotOf(keys, Option.Some(xr))), Stations.armory, world, (p) => p, 0.0, dt) in
   next
 let sampled = (m: Game.Model, keys: List<Key.t>, l: Input.controller, r: Input.controller): Game.Model => sampledIn(Game.noWorld, m, keys, l, r)
@@ -610,7 +610,7 @@ expect (
 // `Eject`, not a hand's release.
 expect (
   let before = List.nth(4.0, full) |> Option.defaultValue(start) in
-  let (_, out) = Game.step({ before with xr: Option.Some({ head: Option.Some(Hips.headAt(0.0, 0.0)), left: lefty(onSlideUp(Gun.slideTravel), 1.0), right: upHold }) }, Stations.armory, Game.noWorld, (p) => p, 0.0, dt) in
+  let (_, out) = Game.step({ before with xr: Option.Some({ body: Option.None, head: Option.Some(Hips.headAt(0.0, 0.0)), left: lefty(onSlideUp(Gun.slideTravel), 1.0), right: upHold }) }, Stations.armory, Game.noWorld, (p) => p, 0.0, dt) in
   match out with
   | [r] => r.kind == Game.Eject && r.prop == Props.Round(Ammo.PistolMag, 1.0) && Point.length(r.velocity) > 1.5
   | _ => false

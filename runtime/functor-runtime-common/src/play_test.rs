@@ -28,7 +28,7 @@ use crate::functor_lang_game_embedded::{FunctorLangEmbeddedGame, NativePlatform}
 use crate::functor_lang_prelude::{EffectRunner, EffectValue, FakeEffects, RealEffects};
 use crate::functor_lang_producer::EntryRole;
 use crate::game_clock::FIXED_DT;
-use crate::net::NetCommand;
+use crate::net::{ConnCommand, NetCommand};
 use crate::protocol::GameProducer;
 use crate::input::{apply_key_transition_to_snapshot, apply_mouse_transition_to_snapshot};
 use crate::timetravel::fuzz::{catch_panic, keys_read, mentions, Rng};
@@ -237,6 +237,8 @@ pub struct Failure {
     /// The HTTP requests sent by then, in order: `GET https://…`, the
     /// URL as [`shown_url`] cuts it.
     pub requests: Vec<String>,
+    /// Only the faults reached before the failure.
+    pub host: HostFaults,
 }
 
 /// A failure, and the input and faults that reach it.
@@ -250,10 +252,59 @@ pub struct Found {
     pub faults: Vec<Fault>,
 }
 
-/// [`Replay::version`]: 2 if it has faults, which a reader of version 1
-/// would ignore, and play another game.
-fn replay_version(faults: &[Fault]) -> u32 {
-    if faults.is_empty() { 1 } else { 2 }
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct HostFaults {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub missing_load: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub late_preload: Option<LatePreload>,
+    /// One-based across live File.load, Job.run and Nav.path jobs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failed_job: Option<u64>,
+    /// One-based across connection and listener attempts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refused_connection: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub connection: Option<ConnectionTiming>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ConnectionTiming {
+    /// Count attempts as for `refused_connection`.
+    pub attempt: u64,
+    /// Extra steps before the connection opens.
+    pub late: u32,
+    /// Steps to stay open. Zero keeps the connection up.
+    pub disconnect_after: u32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LatePreload {
+    /// Only preloadThen has a callback. Count those from one.
+    pub request: u64,
+    /// Extra steps beyond the usual next-step delivery.
+    pub late: u32,
+}
+
+/// Use the oldest version that can play every fault in this file.
+fn replay_version(faults: &[Fault], host: HostFaults) -> u32 {
+    if host.connection.is_some() {
+        7
+    } else if host.refused_connection.is_some() {
+        6
+    } else if host.failed_job.is_some() {
+        5
+    } else if host.late_preload.is_some() {
+        4
+    } else if host.missing_load.is_some() {
+        3
+    } else if faults.is_empty() {
+        1
+    } else {
+        2
+    }
 }
 
 /// A failure's file (`functor test --play --replay`): what [`play`] needs to
@@ -273,18 +324,21 @@ pub struct Replay {
     pub acts: Vec<Act>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub faults: Vec<Fault>,
+    #[serde(flatten)]
+    pub host: HostFaults,
 }
 
 impl Replay {
     pub fn new(fingerprint: u64, found: &Found) -> Replay {
         Replay {
-            version: replay_version(&found.faults),
+            version: replay_version(&found.faults, found.failure.host),
             game: found.game,
             step: found.failure.step,
             failure: found.failure.message.clone(),
             fingerprint,
             acts: found.acts.clone(),
             faults: found.faults.clone(),
+            host: found.failure.host,
         }
     }
 
@@ -294,11 +348,31 @@ impl Replay {
 
     pub fn parse(text: &str) -> Result<Replay, String> {
         let replay: Replay = serde_json::from_str(text).map_err(|e| format!("not a play-test replay: {e}"))?;
-        if !(1..=2).contains(&replay.version) {
-            return Err(format!("replay version {} is not 1 or 2", replay.version));
+        if replay.host.missing_load == Some(0) {
+            return Err("missing_load counts from 1".into());
         }
-        if replay.version != replay_version(&replay.faults) {
-            return Err("a replay with `faults` is version 2, and one without is version 1".to_string());
+        if replay.host.refused_connection == Some(0) {
+            return Err("refused_connection counts from 1".into());
+        }
+        if let Some(conn) = replay.host.connection {
+            if conn.attempt == 0 || replay.host.refused_connection == Some(conn.attempt) {
+                return Err("connection needs a positive attempt that isn't refused".into());
+            }
+            if conn.late > STEPS || conn.disconnect_after > STEPS {
+                return Err(format!("connection delays cannot exceed {STEPS} steps"));
+            }
+        }
+        if replay.host.failed_job == Some(0) {
+            return Err("failed_job counts from 1".into());
+        }
+        if let Some(delay) = replay.host.late_preload {
+            if delay.request == 0 || !(1..=STEPS).contains(&delay.late) {
+                return Err(format!("late_preload needs a request from 1 and a delay of 1 to {STEPS} steps"));
+            }
+        }
+        let expected = replay_version(&replay.faults, replay.host);
+        if replay.version != expected {
+            return Err(format!("these replay faults require version {expected}, got {}", replay.version));
         }
         // A step the game never plays would be dropped without a word.
         let played = |a: &Act| a.at >= 1 && a.hold >= 1 && a.at <= STEPS && a.hold <= STEPS + 1 - a.at;
@@ -328,7 +402,21 @@ pub fn search(game: &Game, games: u64) -> Result<Option<Found>, String> {
     for n in 1..=games {
         let acts = random_acts(game, n);
         let faults = random_faults(n);
-        if let Some(failure) = play(game, n, &acts, &faults, STEPS)? {
+        // After game one, miss load 1, delay preload 1, miss load 2, and so on.
+        let host = HostFaults {
+            refused_connection: (n > 1).then_some(n - 1),
+            // Try a late open and a dropped peer on each successive endpoint.
+            connection: (n >= 4).then(|| ConnectionTiming {
+                attempt: n / 2 - 1,
+                late: if n % 2 == 0 { 30 } else { 0 },
+                disconnect_after: if n % 2 == 0 { 0 } else { 30 },
+            }),
+            // Exercise the first two saves and preloads before adding worker failures.
+            failed_job: (n > 5).then(|| n - 5),
+            missing_load: (n % 2 == 0).then_some(n / 2),
+            late_preload: (n > 1 && n % 2 == 1).then_some(LatePreload { request: n / 2, late: 30 }),
+        };
+        if let Some(failure) = play(game, n, &acts, &faults, host, STEPS)? {
             return Ok(Some(Found { game: n, failure, acts, faults }));
         }
     }
@@ -406,6 +494,9 @@ struct PlayEffects {
     now: Rc<Cell<f64>>,
     random: RealEffects,
     saves: FakeEffects,
+    progress: Arc<Mutex<Progress>>,
+    loads: u64,
+    missing_load: Option<u64>,
 }
 
 impl EffectRunner for PlayEffects {
@@ -422,6 +513,11 @@ impl EffectRunner for PlayEffects {
         self.saves.save(slot, payload)
     }
     fn load(&mut self, slot: &str) -> EffectValue {
+        self.loads += 1;
+        if self.missing_load == Some(self.loads) {
+            self.progress.lock().expect("this thread's own").host.missing_load = self.missing_load;
+            return crate::functor_lang_prelude::save_slot_value(None);
+        }
         self.saves.load(slot)
     }
 }
@@ -432,20 +528,25 @@ struct Progress {
     step: u32,
     /// [`Failure::requests`].
     requests: Vec<String>,
+    host: HostFaults,
+    preloads: u64,
+    connection_attempts: u64,
+    last_connection_id: i32,
 }
 
 /// Play `acts` and `faults` for up to `steps` steps on a fresh thread, whose
 /// thread-locals (the physics world, memo tables) start clean. The first
 /// failure, if any; `Err` if the program or its terrain doesn't load.
-pub fn play(game: &Game, seed: u64, acts: &[Act], faults: &[Fault], steps: u32) -> Result<Option<Failure>, String> {
-    let progress = Mutex::default();
-    let failed = on_own_thread(|| Player::new(game, seed)?.play(acts, faults, steps, &progress))?
+pub fn play(game: &Game, seed: u64, acts: &[Act], faults: &[Fault], host: HostFaults, steps: u32) -> Result<Option<Failure>, String> {
+    let progress = Arc::<Mutex<Progress>>::default();
+    let failed = on_own_thread(|| Player::new(game, seed, host, progress.clone())?.play(acts, faults, steps, &progress))?
         .unwrap_or_else(|panic| {
             let message = format!("the engine panicked: {panic}");
             Ok(Some((Kind::Panic(panic), message)))
         })?;
-    let Progress { step, requests } = progress.into_inner().unwrap_or_else(|e| e.into_inner());
-    Ok(failed.map(|(kind, message)| Failure { step, kind, message, requests }))
+    let progress = Arc::into_inner(progress).expect("player dropped");
+    let Progress { step, requests, host, .. } = progress.into_inner().unwrap_or_else(|e| e.into_inner());
+    Ok(failed.map(|(kind, message)| Failure { step, kind, message, requests, host }))
 }
 
 /// `run`'s result on a fresh thread, or its panic; `Err` if none can start.
@@ -479,10 +580,10 @@ pub struct Picture {
 
 /// Play `acts` and `faults` again to their failure, for its picture; `None`
 /// if they don't fail.
-pub fn picture(game: &Game, seed: u64, acts: &[Act], faults: &[Fault]) -> Result<Option<Picture>, String> {
-    let progress = Mutex::default();
+pub fn picture(game: &Game, seed: u64, acts: &[Act], faults: &[Fault], host: HostFaults) -> Result<Option<Picture>, String> {
+    let progress = Arc::<Mutex<Progress>>::default();
     on_own_thread(|| {
-        let mut player = Player::new(game, seed)?;
+        let mut player = Player::new(game, seed, host, progress.clone())?;
         let Some((kind, message)) = player.play(acts, faults, STEPS, &progress)? else { return Ok(None) };
         let step = progress.lock().expect("this thread's own").step;
         player.picture(step, kind, message).map(Some)
@@ -495,6 +596,9 @@ enum Completion {
     Sound(u64),
     Preload(u64),
     Http(u64, Answer),
+    Refused(String, i32),
+    Connected(String, Option<i32>, ConnectionTiming),
+    Disconnected(String, i32),
 }
 
 struct Player<'a> {
@@ -503,6 +607,8 @@ struct Player<'a> {
     clock: GameClock,
     now: Rc<Cell<f64>>,
     jobs: Rc<crate::jobs::FakeJobs>,
+    jobs_seen: u64,
+    host: HostFaults,
     /// Completions, and the step each arrives in.
     due: Vec<(u32, Completion)>,
     input: InputSnapshot,
@@ -512,7 +618,7 @@ struct Player<'a> {
 }
 
 impl<'a> Player<'a> {
-    fn new(game: &'a Game, seed: u64) -> Result<Player<'a>, String> {
+    fn new(game: &'a Game, seed: u64, host: HostFaults, progress: Arc<Mutex<Progress>>) -> Result<Player<'a>, String> {
         // An earlier run's leftovers.
         drain_outbound();
         let mut producer = FunctorLangEmbeddedGame::create_for_role(
@@ -525,6 +631,9 @@ impl<'a> Player<'a> {
             now: now.clone(),
             random: RealEffects::seeded(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15)),
             saves: FakeEffects::new(0.0, vec![0.0]),
+            progress,
+            loads: 0,
+            missing_load: host.missing_load,
         }));
         let jobs = Rc::new(crate::jobs::FakeJobs::default());
         producer.job_port().set_dispatch(jobs.clone());
@@ -543,6 +652,8 @@ impl<'a> Player<'a> {
             clock: GameClock::new(None),
             now,
             jobs,
+            jobs_seen: 0,
+            host,
             due: Vec::new(),
             input,
             edges: InputEdges::default(),
@@ -563,7 +674,7 @@ impl<'a> Player<'a> {
         for step in 0..=steps {
             progress.lock().expect("this thread's own").step = step;
             if step > 0 {
-                self.deliver(step);
+                self.deliver(step, progress);
                 self.feed(acts, step);
                 self.tick(FIXED_DT);
             }
@@ -574,7 +685,7 @@ impl<'a> Player<'a> {
             if let Some(failure) = self.failure() {
                 return Ok(Some(failure));
             }
-            self.collect(step, faults, &mut progress.lock().expect("this thread's own").requests);
+            self.collect(step, faults, &mut progress.lock().expect("this thread's own"));
             self.load_terrain()?;
         }
         Ok(None)
@@ -677,10 +788,15 @@ impl<'a> Player<'a> {
     }
 
     /// Finish the jobs dispatched before this step, and what else is due.
-    fn deliver(&mut self, step: u32) {
-        for ticket in self.jobs.held() {
-            self.jobs.complete(ticket);
-        }
+    fn deliver(&mut self, step: u32, progress: &Mutex<Progress>) {
+        self.jobs.finish_held(|| {
+            self.jobs_seen += 1;
+            if self.host.failed_job != Some(self.jobs_seen) {
+                return None;
+            }
+            progress.lock().expect("this thread's own").host.failed_job = self.host.failed_job;
+            Some(crate::jobs::JobError::Failed("simulated worker failure".into()))
+        });
         let (due, later) = std::mem::take(&mut self.due).into_iter().partition(|(at, _)| *at <= step);
         self.due = later;
         let due: Vec<(u32, Completion)> = due;
@@ -688,6 +804,28 @@ impl<'a> Player<'a> {
             match completion {
                 Completion::Sound(token) => self.game.audio_push_finished(token as i32),
                 Completion::Preload(token) => self.game.preload_push_settled(token),
+                Completion::Refused(key, id) => {
+                    let message = if id == 0 { "simulated bind failure" } else { "simulated connection refusal" };
+                    self.game.net_push_conn_error(key, id, message.into());
+                }
+                Completion::Connected(key, client, timing) => {
+                    let mut progress = progress.lock().expect("this thread's own");
+                    // A listener assigns an ID only when the peer arrives.
+                    let id = client.unwrap_or_else(|| {
+                        progress.last_connection_id += 1;
+                        progress.last_connection_id
+                    });
+                    progress.host.connection = Some(ConnectionTiming { disconnect_after: 0, ..timing });
+                    drop(progress);
+                    if timing.disconnect_after > 0 {
+                        self.due.push((step + timing.disconnect_after, Completion::Disconnected(key.clone(), id)));
+                    }
+                    self.game.net_push_connected(key, id);
+                }
+                Completion::Disconnected(key, id) => {
+                    progress.lock().expect("this thread's own").host.connection = self.host.connection;
+                    self.game.net_push_disconnected(key, id);
+                }
                 Completion::Http(token, answer) => {
                     let token = token as i32;
                     match answer {
@@ -707,12 +845,47 @@ impl<'a> Player<'a> {
     }
 
     /// Take what the game sent out in this step, adding to its `requests`.
-    fn collect(&mut self, step: u32, faults: &[Fault], requests: &mut Vec<String>) {
-        let (sent, http) = drain_outbound();
+    fn collect(&mut self, step: u32, faults: &[Fault], progress: &mut Progress) {
+        let (sent, http, connections) = drain_outbound();
         self.due.extend(sent.into_iter().map(|c| match c {
             Completion::Sound(_) => (step + SOUND_STEPS, c),
-            _ => (step + 1, c),
+            Completion::Preload(_) => {
+                progress.preloads += 1;
+                let delay = self.host.late_preload.filter(|d| d.request == progress.preloads);
+                if delay.is_some() {
+                    progress.host.late_preload = delay;
+                }
+                (step + 1 + delay.map_or(0, |d| d.late), c)
+            }
+            _ => unreachable!("networking is collected separately"),
         }));
+        // As on native, each client attempt gets an ID. A failed bind uses zero.
+        for command in connections {
+            let (key, client) = match command {
+                ConnCommand::Connect { key, .. } => {
+                    progress.last_connection_id += 1;
+                    (key, Some(progress.last_connection_id))
+                }
+                ConnCommand::Listen { key, .. } => (key, None),
+                ConnCommand::CloseKey { key } => {
+                    // A later subscription can reuse this key. Discard stale events.
+                    self.due.retain(|(_, event)| !matches!(event,
+                        Completion::Connected(k, ..) | Completion::Disconnected(k, _) |
+                        Completion::Refused(k, _) if k == &key));
+                    continue;
+                }
+                // The game producer closes subscriptions by key. No peer handles sends.
+                ConnCommand::CloseConn { .. } | ConnCommand::Send { .. } => continue,
+            };
+            progress.connection_attempts += 1;
+            if self.host.refused_connection == Some(progress.connection_attempts) {
+                progress.host.refused_connection = self.host.refused_connection;
+                self.due.push((step + 1, Completion::Refused(key, client.unwrap_or(0))));
+            } else if let Some(timing) = self.host.connection.filter(|c| c.attempt == progress.connection_attempts) {
+                self.due.push((step + 1 + timing.late, Completion::Connected(key, client, timing)));
+            }
+        }
+        let requests = &mut progress.requests;
         for NetCommand::HttpRequest { token, method, url, .. } in http {
             requests.push(format!("{} {}", method.as_str(), shown_url(&url)));
             let fault = faults.iter().find(|f| f.request as usize == requests.len());
@@ -754,9 +927,8 @@ fn shown_url(url: &str) -> String {
     format!("{address}{}{more}", url[end..].get(..1).unwrap_or_default())
 }
 
-/// Empty the queues a shell would perform: what the game waits on, HTTP
-/// requests apart.
-fn drain_outbound() -> (Vec<Completion>, Vec<NetCommand>) {
+/// Empty the queues a shell would perform, keeping network commands separate.
+fn drain_outbound() -> (Vec<Completion>, Vec<NetCommand>, Vec<ConnCommand>) {
     let mut sent = Vec::new();
     for command in crate::audio::drain_commands() {
         let crate::audio::AudioCommand::PlayOneShot { token, .. } = command;
@@ -765,11 +937,10 @@ fn drain_outbound() -> (Vec<Completion>, Vec<NetCommand>) {
     for command in crate::asset::preload::drain_commands() {
         sent.extend(command.token.map(Completion::Preload));
     }
-    // Connections, haptics and the microphone never answer.
-    crate::net::drain_conn_commands();
+    // Haptics and the microphone never answer.
     crate::haptics::take();
     crate::microphone::drain_commands();
-    (sent, crate::net::drain_commands())
+    (sent, crate::net::drain_commands(), crate::net::drain_conn_commands())
 }
 
 /// The simplest input and faults found that still fail the same way, no later:
@@ -782,11 +953,12 @@ pub fn shrink(game: &Game, mut found: Found) -> Found {
     // replay, since joining can reorder releases: what is kept is what failed.
     let mut attempt = |found: &mut Found, mut candidate: Found| {
         candidate.cut();
-        if runs.get() >= limit.get() || (&candidate.acts, &candidate.faults) == (&found.acts, &found.faults) {
+        if runs.get() >= limit.get() || (candidate.acts == found.acts
+            && candidate.faults == found.faults && candidate.failure.host == found.failure.host) {
             return false;
         }
         runs.set(runs.get() + 1);
-        match play(game, found.game, &candidate.acts, &candidate.faults, found.failure.step) {
+        match play(game, found.game, &candidate.acts, &candidate.faults, candidate.failure.host, found.failure.step) {
             Ok(Some(f)) if f.kind == found.failure.kind => {
                 candidate.failure = f;
                 candidate.cut();
@@ -801,7 +973,52 @@ pub fn shrink(game: &Game, mut found: Found) -> Found {
     // An accepted candidate may drop acts and faults past an earlier failure,
     // so each index is checked again.
     loop {
-        let before = (found.acts.clone(), found.faults.clone());
+        let before = (found.acts.clone(), found.faults.clone(), found.failure.host);
+        if found.failure.host.connection.is_some() {
+            let mut candidate = found.clone();
+            candidate.failure.host.connection = None;
+            attempt(&mut found, candidate);
+        }
+        // Try keeping the peer up, then shorter lifetimes and earlier opens.
+        for lifetime in [true, false] {
+            let Some(conn) = found.failure.host.connection else { break };
+            let mut less = if lifetime { conn.disconnect_after } else { conn.late };
+            while less > 0 {
+                let Some(mut conn) = found.failure.host.connection else { break };
+                let delay = if lifetime { &mut conn.disconnect_after } else { &mut conn.late };
+                *delay = delay.saturating_sub(less);
+                let mut candidate = found.clone();
+                candidate.failure.host.connection = Some(conn);
+                attempt(&mut found, candidate);
+                less /= 2;
+            }
+        }
+        if found.failure.host.refused_connection.is_some() {
+            let mut candidate = found.clone();
+            candidate.failure.host.refused_connection = None;
+            attempt(&mut found, candidate);
+        }
+        if found.failure.host.failed_job.is_some() {
+            let mut candidate = found.clone();
+            candidate.failure.host.failed_job = None;
+            attempt(&mut found, candidate);
+        }
+        if found.failure.host.missing_load.is_some() {
+            let mut candidate = found.clone();
+            candidate.failure.host.missing_load = None;
+            attempt(&mut found, candidate);
+        }
+        if let Some(delay) = found.failure.host.late_preload {
+            let mut less = delay.late;
+            while less > 0 {
+                let Some(mut delay) = found.failure.host.late_preload else { break };
+                let mut candidate = found.clone();
+                delay.late = delay.late.saturating_sub(less);
+                candidate.failure.host.late_preload = (delay.late > 0).then_some(delay);
+                attempt(&mut found, candidate);
+                less /= 2;
+            }
+        }
         // Many faults must leave runs for the input.
         limit.set(runs.get() + (SHRINK_RUNS - runs.get()) / 2);
         drop_chunks(&mut found, |f| &mut f.faults, &mut attempt);
@@ -868,7 +1085,7 @@ pub fn shrink(game: &Game, mut found: Found) -> Found {
             }
             i += 1;
         }
-        if (&found.acts, &found.faults) == (&before.0, &before.1) {
+        if found.acts == before.0 && found.faults == before.1 && found.failure.host == before.2 {
             return found;
         }
     }
@@ -944,7 +1161,7 @@ mod tests {
             act(3, Input::Pointer { x: -4, y: 5 }),
             act(3, Input::Wheel(-1)),
         ];
-        let failure = Failure { step: 3, kind: Kind::Panic(String::new()), message: "broke".to_string(), requests: vec![] };
+        let failure = Failure { step: 3, kind: Kind::Panic(String::new()), message: "broke".to_string(), requests: vec![], host: HostFaults::default() };
         let replay = Replay::new(u64::MAX, &Found { game: 7, failure, acts, faults: vec![] });
         let text = replay.to_json();
         assert_eq!(Replay::parse(&text), Ok(replay));
@@ -960,14 +1177,14 @@ mod tests {
         assert_eq!(Replay::parse(v1).expect("an older file").faults, []);
         let faults = [Answer::Failure, Answer::Status(503), Answer::Empty, Answer::Garbled];
         let faults = (1..).zip(faults).map(|(request, answer)| Fault { request, late: 90, answer }).collect();
-        let failure = Failure { step: 3, kind: Kind::Panic(String::new()), message: "broke".to_string(), requests: vec![] };
+        let failure = Failure { step: 3, kind: Kind::Panic(String::new()), message: "broke".to_string(), requests: vec![], host: HostFaults::default() };
         let replay = Replay::new(0, &Found { game: 7, failure, acts: vec![], faults });
         let text = replay.to_json();
         assert_eq!(Replay::parse(&text), Ok(replay));
         for (from, to, why) in [
             // A reader of version 1 would ignore them.
             ("\"version\": 2", "\"version\": 1", "version 2"),
-            ("\"version\": 2", "\"version\": 3", "not 1 or 2"),
+            ("\"version\": 2", "\"version\": 3", "version 2"),
             ("\"faults\"", "\"fautls\"", "version 1"),
             ("\"late\"", "\"after\"", "after"),
             ("\"request\": 1", "\"request\": 0", "count up from 1"),

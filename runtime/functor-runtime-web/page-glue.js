@@ -523,8 +523,48 @@ export const setupInput = ({ mouseCapture, pageScrolls = false }) => {
   });
 };
 
-// The webview overlay: poll the runtime's revision each frame and swap
-// innerHTML only on change (the timeline-events pattern — no per-rAF
+// Keep live nodes when only text, styling or controlled text values change.
+// Validate the entire shape first so a fallback never sees a partial patch.
+function patchWebview(root, html) {
+  if (!html || !root.firstChild) return false;
+  const template = document.createElement("template");
+  template.innerHTML = html;
+  const pending = [[root, template.content]];
+  const edits = [];
+  while (pending.length) {
+    const [live, next] = pending.pop();
+    if (live.nodeName !== next.nodeName || live.childNodes.length !== next.childNodes.length)
+      return false;
+    if (live.nodeType === Node.TEXT_NODE) {
+      if (live.data !== next.data) edits.push(() => { live.data = next.data; });
+    } else if (live.nodeType === Node.ELEMENT_NODE) {
+      // Other form controls and custom elements carry additional mutable state.
+      if (!live.matches("div, span, p, h1, h2, h3, ul, ol, li, b, strong, em, button, label, style, input")
+          || live.namespaceURI !== next.namespaceURI || live.hasAttribute("is")) return false;
+      const input = live.localName === "input";
+      if (input && (live.type !== "text" || !live.hasAttribute("data-fn-input") ||
+          !next.hasAttribute("value"))) return false;
+      if (live.attributes.length !== next.attributes.length) return false;
+      for (const { name, value } of next.attributes) {
+        if (!live.hasAttribute(name)) return false;
+        if (live.getAttribute(name) === value) continue;
+        if (name !== "class" && name !== "style" && !(input && name === "value")) return false;
+        edits.push(() => live.setAttribute(name, value));
+      }
+      // An echo must not reset the caret or disturb an in-progress edit.
+      if (input && live.value !== next.value) edits.push(() => { live.value = next.value; });
+    } else if (live !== root) {
+      return false;
+    }
+    for (let i = 0; i < live.childNodes.length; i++)
+      pending.push([live.childNodes[i], next.childNodes[i]]);
+  }
+  for (const edit of edits) edit();
+  return true;
+}
+
+// The webview overlay: poll the runtime's revision each frame and update
+// the DOM only on change (the timeline-events pattern — no per-rAF
 // string copies over the wasm boundary). The tree renders inside a
 // SHADOW ROOT so the game's <style> can't leak onto the host chrome
 // (mouselook button, scrubber) — the native blitz document is likewise
@@ -543,6 +583,11 @@ export const setupWebview = () => {
     if (gen !== lastGen) {
       lastGen = gen;
       const html = functor_lang_webview_html();
+      const markup = html ? baseCss + html : "";
+      if (patchWebview(shadow, markup)) {
+        requestAnimationFrame(poll);
+        return;
+      }
       // Focus survival across re-renders (the native slot-restore rule):
       // swapping innerHTML destroys the focused <input> mid-typing, so
       // remember its data-fn-input slot + selection and re-focus the
@@ -557,7 +602,7 @@ export const setupWebview = () => {
         start: active.selectionStart,
         end: active.selectionEnd,
       };
-      shadow.innerHTML = html ? baseCss + html : "";
+      shadow.innerHTML = markup;
       if (focusSlot != null) {
         const el = shadow.querySelector(`[data-fn-input="${focusSlot}"]`);
         if (el) {

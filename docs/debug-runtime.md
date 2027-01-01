@@ -153,7 +153,7 @@ address can still use unscoped paths.
 | `GET /spikes` | frames over the spike threshold, each with the stage that dominated and its neighbours (protocol v30); and `stalls`: the newest 16 frames over 250 ms since launch, each with its dominant stage and `during`, the debug requests served in that frame and the one before, e.g. `["POST /capture"]` (protocol v48) |
 | `POST /profile` | `{"frames": 120}`: time per `.fun` function over the next frames, answered once they have run (protocol v69; see below) |
 | `GET /ui` | [the controls the game shows](#get-ui-protocol-v72): kind, label, enabled, and the input that uses each (protocol v72) |
-| `GET /physics` | [the physics bodies and what touches](#get-physics-protocol-v73), by the game's tags (protocol v73) |
+| `GET /physics` | [bodies, contacts and recent transitions](#get-physics-protocol-v77) by game tag (protocol v77) |
 | `GET /trace` | paused-inspector trace: the last real frame's entry-point invocations plus a synthesized `draw` pass, replayed while paused. Each site (binders AND variable reads, `site`) carries the full `value`, a depth-limited `preview`, and `kind` (primitive/composite — the editor's inline-vs-hover policy); `{ "paused": false, "invocations": [] }` while playing. Each invocation carries its returned value both as text (`result`, `result_preview`) and as STRUCTURE (`result_json`, the same grammar as `/state`'s `model` — so a client can tree it instead of parsing a rendering), under a 1 MiB budget shared by the document's structured results (the `result`/`preview` TEXT is not bounded by it): a value that would exceed the remaining budget is emitted as `{"$truncated": "trace budget"}` with `result_json_truncated: true` on that invocation, and the first refusal spends the rest of the budget. Paused docs also carry `coverage` (per-file span starts with the frame OFFSETS they executed on, over a ±120-frame journal ring — positive offsets appear when scrubbed behind the live head) and `runnable` (the static could-run set) — the recency gutter's data |
 | `POST /input` | inject input (see below) |
 | `POST /time` | control the frame clock (see below) |
@@ -421,33 +421,41 @@ changes.
   headset draws neither tree, though both take events there.
 - Widgets drawn into a texture (`Frame.withUiTarget`) take no input and are not listed.
 
-### `GET /physics` (protocol v73)
+### `GET /physics` (protocol v77)
 
-The physics world by the tags the game gave its bodies, never the engine's handles. Two
-[bounded reads](#bounded-reads-protocol-v71) in one: `?limit=` bounds each, and
-`?tag=ball,flipper` keeps those bodies and the contacts that involve one.
+Read the physics world by game tag. `?limit=` bounds each of three
+[pages](#bounded-reads-protocol-v71). `?tag=ball,flipper` keeps those bodies
+and any pair involving either tag.
 
 ```jsonc
 {"bodies": {"total": 1, "truncated": false, "items": [
-   {"tag": "ball", "kind": "dynamic", "sensor": false, "position": [3.2, 0.6, 0.5],
-    "rotation": [0.0, 0.0, 0.0, 1.0], "velocity": [0.0, 0.0, 0.0], "sleeping": true}]},
- "contacts": {"total": 1, "truncated": false, "items": [
-   {"a": "ball", "b": "ground", "sensor": false}]},
- "unsupported": ["contacts.point", "contacts.normal", "contacts.impulse",
+   {"tag": "ball", "kind": "dynamic", "sensor": false, "position": [0, 2, 0],
+    "rotation": [0, 0, 0, 1], "velocity": [0, 8, 0], "sleeping": false}]},
+ "contacts": {"total": 0, "truncated": false, "items": []},
+ "recent": {"total": 2, "truncated": false, "items": [
+   {"step": 3, "started": false, "contact": {"a": "ball", "b": "floor", "sensor": false}},
+   {"step": 1, "started": true, "contact": {"a": "ball", "b": "floor", "sensor": false,
+     "point": [0, -0.025, 0], "normal": [0, -1, 0], "impulse": 0.086}}]},
+ "history_evicted": false,
+ "unsupported": ["contact details for sensors and pairs without individual solver data",
                  "contacts without a dynamic body"]}
 ```
 
-- `kind` is `dynamic`, `kinematic`, `fixed` or `character`; a `character` also has
+- `kind` is `dynamic`, `kinematic`, `fixed` or `character`. A `character` also has
   `grounded`. Bodies are in tag order, contacts by their two tags.
-- `contacts` are the pairs the last step found touching (solid ones from just before they
-  meet). One that came and went between two reads is not there: have the game keep it
-  from `Physics.events`.
-- **At least one of a pair is `dynamic`.** The solver pairs no others, here or in
-  `Physics.events`: a `character` in a fixed sensor, or on a floor, is not a contact. Use
-  `grounded`, or compare positions.
-- A `Physics.compound` body is one body, at its origin's pose, and one contact with each
-  body it touches, whichever of its parts do.
-- `unsupported` names what this read cannot tell, rather than guess it.
+- `contacts` lists pairs touching at the last fixed step. Solids count from just
+  before they meet. The strongest solver point supplies the world-space `point`,
+  `normal` from `a` to `b`, and normal `impulse` in N·s. Sensors, stops and pairs
+  without an attributable solver point omit all three.
+- `recent` keeps the latest 64 starts and stops across all tags, newest first.
+  `step` counts fixed physics steps from one. Reading leaves the history intact.
+  `history_evicted` means older events were dropped before tag filtering.
+  `recent.truncated` means the page omitted matching events still in history.
+  In-memory world copies keep history. Restoring serialized physics starts it empty.
+- **At least one of a pair is `dynamic`.** A character in a fixed sensor or standing
+  on a floor produces no contact. Use `grounded` or compare positions.
+- A `Physics.compound` body has one pose and one contact per other body, whichever
+  parts touch.
 
 ### `POST /input`
 

@@ -126,6 +126,13 @@
 /// omitted when absent, so other frames keep their shape. A portal's `there`
 /// (`Frame.withPortalTo`) is omitted where both sides share coordinates.
 ///
+/// v27: HUD backgrounds, minimum widths and optional input placeholders.
+///
+/// v26: `Ui.textSize` adds a TextSize wrapper. Other trees keep their v25 shape.
+///
+/// v25: `Ui.padding` and `Ui.gap` add Padding and Gap wrappers. Trees
+/// without either wrapper keep their v24 shape.
+///
 /// v24: UI meters and disabled subtrees — the [`crate::ui::View`] variants
 /// `Progress` (`Ui.progress`) and `Disabled` (`Ui.disabled(true, …)`). Trees
 /// without them keep their v23 shape.
@@ -236,7 +243,7 @@
 /// omitted when empty, so v1 frames read back and chainless frames stay v1-
 /// shaped) and the `TextureDescription::FileWhilePending` variant (a v1
 /// reader cannot decode a frame carrying one).
-pub const PROTOCOL_VERSION: u32 = 24;
+pub const PROTOCOL_VERSION: u32 = 27;
 
 /// `POST /rewind {frame}`, numbered as [`GameProducer::state_frame`]: frame
 /// `N` is recorded frame `N - 1`. Frame 0 (before any step) isn't recorded,
@@ -1991,6 +1998,7 @@ mod tests {
         assert_eq!(serde_json::to_string(&back).unwrap(), expected);
 
         let text_input = View::TextInput {
+            placeholder: String::new(),
             slot: 2,
             value: "hi".to_string(),
         };

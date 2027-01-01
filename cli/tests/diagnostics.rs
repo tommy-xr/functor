@@ -4,6 +4,10 @@
 use std::process::Command;
 
 fn json_events(command: &str, config: &str, files: &[(&str, &str)]) -> Vec<serde_json::Value> {
+    formatted_events("--json", command, config, files)
+}
+
+fn formatted_events(flag: &str, command: &str, config: &str, files: &[(&str, &str)]) -> Vec<serde_json::Value> {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path().join("project");
     std::fs::create_dir(&dir).unwrap();
@@ -13,7 +17,7 @@ fn json_events(command: &str, config: &str, files: &[(&str, &str)]) -> Vec<serde
     }
     let run = Command::new(env!("CARGO_BIN_EXE_functor"))
         .current_dir(&dir)
-        .arg("--json")
+        .arg(flag)
         .args(command.split(' '))
         .output()
         .unwrap();
@@ -48,6 +52,16 @@ fn events(command: &str, config: &str, files: &[(&str, &str)]) -> Vec<String> {
 
 const ONE: &str = r#"{"language": "functor-lang", "entry": "game.fun"}"#;
 const GAME: &str = "let init = 0.0\nlet tick = (m, dt, tts) => m\nlet draw = (m, tts) => 0.0\n";
+
+#[test]
+fn test_reports_the_largest_completed_property_body() {
+    let src = "let inc = (n) => n + 1.0\n\
+        expect forall (x in [1.0]) => inc(inc(x)) > x\n\
+        expect false\n";
+    let events = json_events("test", ONE, &[("game.fun", src)]);
+    assert!(events.iter().any(|event| event["type"] == "info" && event["message"].as_str()
+        .is_some_and(|s| s.ends_with("game.fun:2: max observed steps per case: 2"))));
+}
 
 #[test]
 fn build_reports_a_code_and_a_range() {
@@ -210,4 +224,36 @@ expect false
     assert!(run.status.success(), "{run:?}");
     assert!(!dir.path().join("assets.fun").exists());
     assert!(String::from_utf8(run.stdout).unwrap().contains("functor_lang_loaded"));
+}
+
+#[test]
+fn a_contract_error_locates_the_false_conjunct() {
+    let src = "let f = (x: float) requires x > 0.0 && x < 2.0 => x\nexpect f(2.0) == 2.0\n";
+    let events = json_events("test", ONE, &[("game.fun", src)]);
+    let event = events.iter().find(|e| e["code"] == "expect.error").unwrap();
+    let cause = &event["related"][0];
+    assert_eq!(cause["line"], 1);
+    assert_eq!(cause["end_line"], 1);
+    assert_eq!(cause["col"], 40);
+    assert_eq!(cause["end_col"], 47);
+    assert!(cause["message"].as_str().unwrap().contains("(2 < 2)"), "{cause}");
+}
+
+#[test]
+fn diagnostic_format_groups_the_primary_location() {
+    for command in ["check", "test", "build"] {
+        let events = formatted_events("--diagnostic-format=json", command, ONE, &[("game.fun", "let a = nope\n")]);
+        let diagnostic = events.iter().find(|e| e["code"] == "name.unknown").unwrap();
+        for field in ["file", "line", "col", "end_line", "end_col"] {
+            assert_eq!(diagnostic["primary"][field], diagnostic[field], "{diagnostic}");
+        }
+        assert_eq!(diagnostic["primary"]["col"], 9);
+    }
+    let src = "let f = (x: float) requires x > 0.0 && x < 2.0 => x\nexpect f(2.0) == 2.0\n";
+    let events = formatted_events("--diagnostic-format=json", "test", ONE, &[("game.fun", src)]);
+    let e = events.iter().find(|e| e["code"] == "expect.error").unwrap();
+    assert_eq!(e["primary"]["line"], 2);
+    assert_eq!(e["related"][0]["col"], 40);
+    assert_eq!(e["related"][0]["end_col"], 47);
+    assert!(json_events("test", ONE, &[("game.fun", src)]).iter().all(|e| e.get("primary").is_none()));
 }

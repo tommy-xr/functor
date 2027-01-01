@@ -70,7 +70,7 @@ let dot : (t, t) => float
 let cross : (t, t) => t
 
 /// The Euclidean length (magnitude) of a vector.
-let length : (t) => float
+let length : (t) => float ensures result >= 0.0
 
 /// A unit vector pointing the same way.
 ///
@@ -85,7 +85,7 @@ let normalize : (t) => t
 
 /// The distance between two points — symmetric, so argument order is free.
 /// `a |> Vec3.distance(b)` is the length of `a - b`.
-let distance : (t, t) => float
+let distance : (t, t) => float ensures result >= 0.0
 
 /// Linear interpolation. `Vec3.lerp(target, t, from)` moves `from` toward
 /// `target` by fraction `t`, so `from |> Vec3.lerp(target, 0.5)` is the

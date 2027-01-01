@@ -16,7 +16,7 @@
 type t = host
 
 /// The number of bytes.
-let length : (t) => float
+let length : (t) => float ensures result >= 0.0
 /// `length` bytes from `start`, sharing storage.
 let slice : (float, float, t) => Result.t<t, Binary.error>
 /// Whether two byte sequences hold the same bytes.

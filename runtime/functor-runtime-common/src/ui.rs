@@ -81,6 +81,16 @@ pub enum View {
     Column(Vec<View>),
     /// Children laid out left-to-right.
     Row(Vec<View>),
+    /// Monospace label size inherited by text descendants.
+    TextSize { points: f32, child: Box<View> },
+    /// Reserve horizontal space without clipping wider content.
+    MinWidth { points: f32, child: Box<View> },
+    /// Fill the bounds of a subtree, including any inner padding.
+    Background { rgba: [u8; 4], child: Box<View> },
+    /// Space around a subtree, in whole egui points.
+    Padding { points: i8, child: Box<View> },
+    /// Item spacing inherited by rows and columns in this subtree.
+    Gap { points: f32, child: Box<View> },
     /// Pin a subtree to a screen corner.
     Panel { anchor: Anchor, child: Box<View> },
     /// An interactive button (docs/ui-interaction.md U3). `slot` indexes the
@@ -105,7 +115,12 @@ pub enum View {
     /// `UiEvent { slot, TextChanged(s) }` per change. The overlay keeps the
     /// live editing buffer (see `TextBuffer`) — egui owns cursor/selection
     /// state, the model owns the canonical text.
-    TextInput { slot: u32, value: String },
+    TextInput {
+        slot: u32,
+        value: String,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        placeholder: String,
+    },
     /// A subtree whose widgets render greyed out and take no input
     /// (`Ui.disabled(true, view)`). Rendering is only half of it: the
     /// constructor also marks the subtree's handler slots disabled, so an
@@ -139,7 +154,13 @@ impl View {
             View::Column(items) | View::Row(items) => {
                 items.iter().for_each(|item| item.for_each_slot(f))
             }
-            View::Panel { child, .. } | View::Disabled(child) => child.for_each_slot(f),
+            View::Panel { child, .. }
+            | View::TextSize { child, .. }
+            | View::MinWidth { child, .. }
+            | View::Background { child, .. }
+            | View::Padding { child, .. }
+            | View::Gap { child, .. }
+            | View::Disabled(child) => child.for_each_slot(f),
             View::Empty | View::Text { .. } | View::Progress { .. } => {}
         }
     }
@@ -298,6 +319,7 @@ struct UiFrameState<'a> {
     /// `Panel` opens a fresh `Area`, which does not inherit the parent `Ui`'s
     /// disabled state.
     disabled: bool,
+    text_size: f32,
 }
 
 /// Render a declarative [`View`] into `ui` using egui's own layout (vertical /
@@ -316,7 +338,7 @@ fn render_view(ui: &mut egui::Ui, view: &View, state: &mut UiFrameState) {
             ui.add(
                 egui::Label::new(
                     egui::RichText::new(text)
-                        .font(egui::FontId::monospace(UI_FONT_SIZE))
+                        .font(egui::FontId::monospace(state.text_size))
                         .color(egui::Color32::from_rgb(r, g, b)),
                 )
                 .wrap_mode(egui::TextWrapMode::Extend),
@@ -334,6 +356,32 @@ fn render_view(ui: &mut egui::Ui, view: &View, state: &mut UiFrameState) {
                 for item in items {
                     render_view(ui, item, state);
                 }
+            });
+        }
+        View::TextSize { points, child } => {
+            let outer = std::mem::replace(&mut state.text_size, *points);
+            render_view(ui, child, state);
+            state.text_size = outer;
+        }
+        View::MinWidth { points, child } => {
+            ui.scope(|ui| {
+                ui.set_min_width(*points);
+                render_view(ui, child, state);
+            });
+        }
+        View::Background { rgba, child } => {
+            let [r, g, b, a] = *rgba;
+            egui::Frame::NONE
+                .fill(egui::Color32::from_rgba_unmultiplied(r, g, b, a))
+                .show(ui, |ui| render_view(ui, child, state));
+        }
+        View::Padding { points, child } => {
+            egui::Frame::NONE.inner_margin(*points).show(ui, |ui| render_view(ui, child, state));
+        }
+        View::Gap { points, child } => {
+            ui.scope(|ui| {
+                ui.spacing_mut().item_spacing = egui::Vec2::splat(*points);
+                render_view(ui, child, state);
             });
         }
         View::Panel { anchor, child } => {
@@ -409,7 +457,7 @@ fn render_view(ui: &mut egui::Ui, view: &View, state: &mut UiFrameState) {
                 });
             }
         }
-        View::TextInput { slot, value } => {
+        View::TextInput { slot, value, placeholder } => {
             state.seen_texts.insert(*slot);
             let buf = state.texts.entry(*slot).or_insert_with(|| TextBuffer {
                 live: value.clone(),
@@ -423,6 +471,7 @@ fn render_view(ui: &mut egui::Ui, view: &View, state: &mut UiFrameState) {
             let changed = ui
                 .add(
                     egui::TextEdit::singleline(&mut buf.live)
+                        .hint_text(placeholder.as_str())
                         .font(egui::FontId::monospace(UI_FONT_SIZE)),
                 )
                 .changed();
@@ -668,6 +717,7 @@ impl TextOverlay {
                 seen_texts: &mut seen_texts,
                 salt: egui::Id::new("functor_overlay"),
                 disabled: false,
+                text_size: UI_FONT_SIZE,
             };
             render_root(ui, view, &mut state, true);
         });
@@ -990,6 +1040,7 @@ in this frame; only the first declaration is rendered"
                     seen_texts: &mut seen_texts,
                     salt: egui::Id::new(("functor_ui_target", &pass.target.id)),
                     disabled: false,
+                    text_size: UI_FONT_SIZE,
                 };
                 render_root(ui, &pass.view, &mut state, false);
             },
@@ -1746,6 +1797,7 @@ mod tests {
                 seen_texts: &mut seen_texts,
                 salt: egui::Id::new("test"),
                 disabled: false,
+                text_size: UI_FONT_SIZE,
             };
             render_view(ui, view, &mut state);
         });
@@ -1761,6 +1813,7 @@ mod tests {
         let ctx = egui::Context::default();
         let mut texts = std::collections::HashMap::new();
         let view = |value: &str| View::TextInput {
+            placeholder: String::new(),
             slot: 0,
             value: value.to_string(),
         };
@@ -1844,6 +1897,23 @@ mod tests {
         events
     }
 
+    #[test]
+    fn spacing_moves_hit_targets_and_leaves_the_gap_inert() {
+        let button = |slot| View::Button { slot, label: "Buy".into() };
+        let view = View::Padding {
+            points: 20,
+            child: Box::new(View::Gap {
+                points: 32.0,
+                child: Box::new(View::Column(vec![button(0), button(1)])),
+            }),
+        };
+        let click = |x, y| click_frames(&egui::Context::default(), egui::pos2(x, y), &view);
+        assert!(click(8.0, 6.0).is_empty());
+        assert_eq!(click(28.0, 26.0)[0].slot, 0);
+        assert!(click(28.0, 50.0).is_empty());
+        assert_eq!(click(28.0, 76.0)[0].slot, 1);
+    }
+
     /// A disabled button emits no click — directly, and through a nested
     /// Panel, whose fresh Area must inherit the disabled state.
     #[test]
@@ -1884,6 +1954,7 @@ mod tests {
         let ctx = egui::Context::default();
         let mut texts = std::collections::HashMap::new();
         let view = View::TextInput {
+            placeholder: String::new(),
             slot: 0,
             value: "ab".to_string(),
         };

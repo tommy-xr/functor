@@ -2414,3 +2414,26 @@ fn literal_sub_pattern_type_mismatch_is_diagnosed() {
         "unexpected: {message}"
     );
 }
+
+#[test]
+fn nested_ctor_patterns_check_payloads_and_require_fallbacks() {
+    let prefix = "type Inner = | Present(value: float) | Missing
+type Outer = | Wrapped(item: Inner)
+let f = (v: Outer) => match v with | Wrapped(Present(n)) => n + 1.0";
+    assert_clean(&format!("{prefix} | Wrapped(_) => 0.0"));
+    assert!(single_diag(prefix).0.contains("missing `Wrapped`"));
+    let pair = "let f = (v: (Inner, Inner)) => match v with | (Present(x), Present(y)) => x + y";
+    let src = format!("type Inner = | Present(value: float) | Missing\n{pair}");
+    assert!(single_diag(&src).0.contains("not exhaustive"));
+    assert_clean(&format!("{src} | _ => 0.0"));
+    let wrong = "type T = | Box(value: float) | Empty
+let f = (v: T) => match v with | Box(Empty) => true | _ => false";
+    assert!(single_diag(wrong).0.contains("float"));
+}
+
+#[test]
+fn nested_ctor_after_a_catch_all_does_not_constrain_a_tuple_field() {
+    assert_clean("type T = | A | B
+let f = (x) => match (x, true) with | _ => 0.0 | (A, _) => 1.0
+let main = () => f(3.0)");
+}

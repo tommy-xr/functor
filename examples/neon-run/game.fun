@@ -76,7 +76,7 @@ let beam = (a, b, w: float, c) =>
   let mid = Vec3.make((ax + bx) / 2.0, (ay + by) / 2.0, (az + bz) / 2.0) in
   let rod = (k) => Scene.cube() |> Scene.scaleXYZ(k, k, len) in
   let dir = to_ |> Vec3.sub(from) |> Vec3.normalize in
-  Scene.group([rod(w) |> Scene.emissive(hot(c)), rod(w * 1.9) |> Scene.additive(times(0.22, c)), rod(w * 3.2) |> Scene.additive(times(0.08, c))])
+  Scene.group([rod(w) |> Scene.emissive(hot(c)), rod(w * 1.9) |> Scene.additive(Color.scale(0.22, c)), rod(w * 3.2) |> Scene.additive(Color.scale(0.08, c))])
     |> pose(mid, dir, if Math.abs(Vec3.y(dir)) > 0.9 then Vec3.make(0.0, 0.0, 1.0) else up)
 let ribs = (r: Ramp, c) =>
   let h = depth / 2.0 in
@@ -113,7 +113,7 @@ let mark3d = (m: Model) =>
     body |> Scene.lit(Color.rgb(0.42, 0.10, 0.62)),
     body |> Scene.reflection(Color.rgb(2.8, 1.6, 3.2), 0.40),
     face |> Scene.emissive(Color.rgb(0.30, 0.90, 1.0)),
-    halo |> List.map((h) => h |> Scene.additive(times(0.13, cyan))) |> Scene.group])
+    halo |> List.map((h) => h |> Scene.additive(Color.scale(0.13, cyan))) |> Scene.group])
     |> Scene.scale(tall * Math.clamp01(1.0 - (deck - m.y) / (deck - bottom))) |> Scene.rotateY(-12deg) |> Scene.rotateZ(Angle.radians(lean))
     |> at(m.x, m.y + 0.07 + 0.03 * Math.sin(m.t * 6.0), 0.0)
 
@@ -129,7 +129,7 @@ let tower = (i: float) =>
   let x = -16.5 + i * 35.0 / towers in
   let lit = List.range(Math.floor(h * 2.2)) |> List.map((k) =>
     if Math.sin(i * 3.1 + k * 5.7) < -0.3 then none else
-    Scene.cube() |> Scene.scaleXYZ(w * 0.62, 0.06, 0.02) |> Scene.emissive(times(0.75, if Math.mod(i, 3.0) == 0.0 then pink else cyan)) |> at(0.0, 0.35 + k * 0.42, w / 2.0 + 0.02)) in
+    Scene.cube() |> Scene.scaleXYZ(w * 0.62, 0.06, 0.02) |> Scene.emissive(Color.scale(0.75, if Math.mod(i, 3.0) == 0.0 then pink else cyan)) |> at(0.0, 0.35 + k * 0.42, w / 2.0 + 0.02)) in
   Scene.group([
     Scene.cube() |> Scene.scaleXYZ(w, h, w) |> Scene.emissive(Color.rgb(0.035, 0.02, 0.09)) |> at(0.0, h / 2.0, 0.0),
     Scene.group(lit)]) |> at(x, 0.0, -13.0 - 2.0 * Math.abs(Math.sin(i * 2.1)))
@@ -145,5 +145,5 @@ let draw = (m: Model, tts) =>
     slab(-14.0, gapFrom), slab(gapTo, 15.0),
     Scene.group(ramps |> List.map(ramp)), (if m.plan then ribs(planned, pink) else none),
     (if m.y < bottom then none else mark3d(m))]),
-    lights([Light.point(Vec3.make(m.x, m.y + 0.9, 0.9), times(if m.y < deck then 0.0 else 1.0, amber), 1.1, 2.4)]))
+    lights([Light.point(Vec3.make(m.x, m.y + 0.9, 0.9), Color.scale(if m.y < deck then 0.0 else 1.0, amber), 1.1, 2.4)]))
     |> Frame.withFog(Fog.linear(14.0, 54.0, horizon)) |> Frame.withSkyGradient(zenith)

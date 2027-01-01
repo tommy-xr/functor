@@ -99,6 +99,7 @@ pub fn sample(
     update_right_controls(&mut right, held_keys, primary_down);
 
     XrInputSnapshot {
+        body: None,
         head: Some(head_pose(head_y)),
         left: XrControllerSnapshot {
             active: true,
