@@ -55,6 +55,7 @@ fn is_hash(name: &str) -> bool {
 /// One in-flight manifest. A path is private to the push, while identical
 /// bytes can be shared by any path in any project.
 struct Stage {
+    progress: crate::load_status::Transfer,
     identity: Arc<()>,
     live: bool,
     session: u64,
@@ -89,6 +90,7 @@ impl PushCache {
         // Discard a retired watcher's partial data, keeping any distinct
         // replacement. An explicit unload ends every transfer.
         pushes.retain(|s| session.is_some() && Some(s.session) != *running && Some(s.session) != session);
+        self.publish_progress(&pushes);
         *running = session;
         if session.is_none() {
             *self.lifetime.lock().unwrap() = Arc::new(());
@@ -132,14 +134,39 @@ impl PushCache {
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn with_partial<T>(&self, transfer: &Weak<()>, append: impl FnOnce(&mut Option<crate::debug_http::Upload>) -> T) -> Option<T> {
         let mut pushes = self.staged.lock().unwrap();
-        let stage = pushes.iter_mut().find(|s| s.owns(transfer))?;
-        Some(append(&mut stage.partial))
+        let index = pushes.iter().position(|s| s.owns(transfer))?;
+        let result = append(&mut pushes[index].partial);
+        if pushes[index].partial.is_some() {
+            pushes[index..].rotate_left(1);
+            self.publish_progress(&pushes);
+        }
+        Some(result)
+    }
+
+    // The frame loop reads a small snapshot without waiting on a multipart copy.
+    pub fn progress(&self) -> Option<crate::load_status::Transfer> {
+        *self.progress.lock().unwrap()
+    }
+
+    fn publish_progress(&self, pushes: &[Stage]) {
+        *self.progress.lock().unwrap() = pushes.last().map(|stage| {
+            let mut progress = stage.progress;
+            #[cfg(not(target_arch = "wasm32"))]
+            if let Some(part) = &stage.partial {
+                progress.bytes += part.bytes.len() as u64;
+            }
+            progress
+        });
     }
 
     pub fn stage(&self, (lifetime, sequence): (Weak<()>, u64), session: u64, live: bool, manifest: Manifest) -> Result<ManifestAnswer, String> {
         // A rapid project switch can reuse uploads still queued for disk.
         self.settle();
         let mut stage = Stage {
+            progress: crate::load_status::Transfer {
+                sequence, files: 0, bytes: 0,
+                total: crate::load_status::Push { files: 0, bytes: 0, held_bytes: 0, from_manifest: true },
+            },
             identity: Arc::new(()), live, session, files: HashMap::new(), blobs: HashMap::new(),
             #[cfg(not(target_arch = "wasm32"))]
             partial: None,
@@ -157,8 +184,11 @@ impl PushCache {
                 continue;
             }
             if let Some(bytes) = self.get(&file.hash, file.size) {
+                stage.progress.total.held_bytes = stage.progress.total.held_bytes.saturating_add(file.size);
                 stage.blobs.insert(file.hash, bytes.into());
             } else {
+                stage.progress.total.files += 1;
+                stage.progress.total.bytes = stage.progress.total.bytes.checked_add(file.size).ok_or("manifest too large")?;
                 missing.push(file.hash);
             }
         }
@@ -182,6 +212,7 @@ impl PushCache {
         }
         pushes.retain(|s| s.session != session && (Some(session) == running || Some(s.session) == running));
         pushes.push(stage);
+        self.publish_progress(&pushes);
         Ok(ManifestAnswer { missing })
     }
 
@@ -190,12 +221,18 @@ impl PushCache {
         // persistent cache can see bytes changed since the manifest.
         let hash = sha256_hex(&bytes);
         let mut guard = self.staged.lock().unwrap();
-        let stage = guard.iter_mut().find(|s| s.owns(&transfer)).ok_or("stale upload")?;
+        let index = guard.iter().position(|s| s.owns(&transfer)).ok_or("stale upload")?;
+        let stage = &mut guard[index];
         if !matches!(stage.files.get(path), Some((expected, size)) if expected == &hash && *size == bytes.len() as u64) {
             return Err(format!("unexpected asset or content changed during push: {path}"));
         }
         let bytes: Arc<[u8]> = bytes.into();
-        stage.blobs.insert(hash.clone(), bytes.clone());
+        if stage.blobs.insert(hash.clone(), bytes.clone()).is_none() {
+            stage.progress.files += 1;
+            stage.progress.bytes += bytes.len() as u64;
+        }
+        guard[index..].rotate_left(1);
+        self.publish_progress(&guard);
         drop(guard);
         let cache = self.clone();
         self.later(Box::new(move || {
@@ -231,6 +268,7 @@ impl PushCache {
             transfer
         };
         guard.retain(|s| s.session != session);
+        self.publish_progress(&guard);
         Ok(StagedAssets { lifetime, session, live, paths, changed })
     }
 }
@@ -243,6 +281,7 @@ struct ManifestOrder {
 
 pub struct PushCache {
     manifests: Mutex<ManifestOrder>,
+    progress: Mutex<Option<crate::load_status::Transfer>>,
     dir: PathBuf,
     cap: u64,
     running: Mutex<Option<u64>>,
@@ -261,6 +300,7 @@ impl PushCache {
         PushCache {
             dir, cap,
             manifests: Mutex::default(),
+            progress: Mutex::default(),
             running: Mutex::new(None),
             lifetime: Mutex::new(Arc::new(())),
             last_replacement: Mutex::new(None),

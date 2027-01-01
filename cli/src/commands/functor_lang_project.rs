@@ -3565,14 +3565,22 @@ mod tests {
         part(14, b"alpha", 0);
         let conflict = super::post_push_manifest(&addr, &[], &[], "?stage=14");
         assert!(conflict.is_err(), "replacement cannot reuse the watcher ID");
+        let watcher = cache.progress().unwrap();
+        assert_eq!((watcher.total.files, watcher.total.bytes, watcher.bytes), (1, 5, 14));
         part(16, b"abort", 0); // replacement disconnects mid-file
+        let abandoned = cache.progress().unwrap();
         part(15, b"bravo", 0);
+        let replacement = cache.progress().unwrap();
+        assert_ne!(replacement.sequence, abandoned.sequence);
+        assert_eq!(replacement.bytes, 14);
         // A delayed first part cannot evict the winning replacement.
         let stale = encode_project_asset("loop.wav", b"abort").unwrap();
         let query = format!("stage=16&upload=7&total={}&offset=0", stale.len());
         assert_eq!(super::post_asset(&addr, &stale[..14], true, &query).unwrap().0, 409);
         part(14, b"alpha", 14);
+        assert_eq!(cache.progress(), Some(replacement));
         part(15, b"bravo", 14);
+        assert!(cache.progress().is_none());
         drop(batch);
         // Pause A's live manifest on a separate listener. B commits, then C
         // starts uploading before the rest of A's body arrives.
@@ -3626,6 +3634,7 @@ mod tests {
         pending.write_all(&body[..1]).unwrap();
         wait_for_body(&cache.lifetime());
         cache.set_running(None);
+        assert!(cache.progress().is_none());
         pending.write_all(&body[1..]).unwrap();
         let mut response = String::new();
         pending.read_to_string(&mut response).unwrap();

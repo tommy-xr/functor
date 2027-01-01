@@ -48,6 +48,15 @@ impl Push {
     }
 }
 
+/// One manifest's counts, independent of simultaneous uploads.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Transfer {
+    pub sequence: u64,
+    pub files: u64,
+    pub bytes: u64,
+    pub total: Push,
+}
+
 /// What the shell knows this frame.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Facts {
@@ -56,6 +65,8 @@ pub struct Facts {
     pub linked: bool,
     /// A pushed game is running (not the boot scene).
     pub game: bool,
+    /// The most recently active staged upload, if any.
+    pub transfer: Option<Transfer>,
     /// Project files and bytes received since the process started.
     pub files: u64,
     pub bytes: u64,
@@ -139,9 +150,20 @@ impl LoadStatus {
         let since = |from: Instant| now.saturating_duration_since(from);
 
         let dozed = self.stepped.replace(now).is_some_and(|last| since(last) > DOZE);
+        // Staged transfers own their counters. Switching or retiring one
+        // must not carry its bytes into the next card.
+        let switched = facts.transfer.map(|t| t.sequence) != seen.transfer.map(|t| t.sequence);
+        if switched {
+            self.burst = None;
+        }
         // A push with nothing to send still begins: it says so.
         let announced = facts.announced.is_some() && facts.announced != seen.announced;
-        if ((facts.files, facts.bytes) != (seen.files, seen.bytes) || announced) && !dozed {
+        let changed = if facts.transfer.is_some() {
+            facts.transfer != seen.transfer
+        } else {
+            (!switched && (facts.files, facts.bytes) != (seen.files, seen.bytes)) || announced
+        };
+        if changed && !dozed {
             let burst = self.burst.get_or_insert(Burst {
                 files: seen.files,
                 bytes: seen.bytes,
@@ -181,6 +203,9 @@ impl LoadStatus {
             return Some((Step::Reloading, 1.0));
         }
         if let Some(burst) = self.burst.as_ref().filter(|burst| !facts.game || since(burst.began) >= SYNC) {
+            if let Some(Transfer { files, bytes, total, .. }) = facts.transfer {
+                return Some((Step::Receiving { files, bytes, of: Some(total) }, 1.0));
+            }
             let (files, bytes) = (facts.files - burst.files, facts.bytes - burst.bytes);
             // A push's count outlasts its last file (until the load begins).
             let of = facts.announced.or(burst.announced);
@@ -441,6 +466,20 @@ mod tests {
         let woke = Facts { files: 4, bytes: 9 << 20, ..settled.clone() };
         let frames = [(5000, settled.clone()), (9000, settled), (60_000, woke.clone()), (60_600, woke.clone()), (61_000, woke)];
         assert_eq!(run(&mut status, start, &frames), vec![Some(Step::Running), None, None, None, None]);
+    }
+
+    #[test]
+    fn staged_counts_follow_the_current_transfer() {
+        let total = Push { files: 1, bytes: 4 << 20, held_bytes: 0, from_manifest: true };
+        let frame = |sequence, bytes| Facts {
+            transfer: Some(Transfer { sequence, files: 0, bytes, total }),
+            ..Facts::default()
+        };
+        let frames = [(0, frame(1, 2 << 20)), (20, frame(2, 0)), (30, Facts { bytes: 2 << 20, ..Facts::default() })];
+        let shown = run(&mut LoadStatus::default(), Instant::now(), &frames);
+        assert_eq!(lines(shown[0].as_ref().unwrap())[1].text, "2.0 of 4.0 MB (50%), 0 of 1 file");
+        assert_eq!(shown[1], Some(Step::Receiving { files: 0, bytes: 0, of: Some(total) }));
+        assert_eq!(shown[2], Some(Step::Waiting));
     }
 
     #[test]

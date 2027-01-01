@@ -1409,7 +1409,7 @@ pub fn asset_bytes_received() -> u64 {
 pub(crate) struct Upload {
     id: u64,
     total: usize,
-    bytes: Vec<u8>,
+    pub(crate) bytes: Vec<u8>,
 }
 
 /// Only legacy senders lack a manifest that owns their partial envelope.
