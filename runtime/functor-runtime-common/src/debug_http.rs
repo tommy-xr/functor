@@ -247,7 +247,7 @@ fn handle_launch(mut stream: TcpStream, tx: &mpsc::Sender<DebugRequest>, launch:
         let owner = crate::push_cache::installed().and_then(|cache| cache.running());
         let error = if stage.is_none() && owner.is_some() {
             Some("unload the staged project before using an older sender")
-        } else if live && (stage.is_none() || stage != owner) {
+        } else if live && (stage.is_none() || (path != "/push-manifest" && stage != owner)) {
             Some("stale asset edit")
         } else {
             None
@@ -1121,7 +1121,7 @@ fn handle_launch(mut stream: TcpStream, tx: &mpsc::Sender<DebugRequest>, launch:
             let cache = crate::push_cache::installed();
             if let Some(id) = stage {
                 let result = cache.ok_or_else(|| "no push cache".to_string())
-                    .and_then(|cache| cache.stage(id, manifest));
+                    .and_then(|cache| cache.stage(id, live, manifest));
                 match result {
                     Ok(answer) => respond_bytes(&mut stream, cors_origin, 200, "OK", "application/json",
                         &serde_json::to_vec(&answer).unwrap()),
@@ -1187,8 +1187,7 @@ fn handle_launch(mut stream: TcpStream, tx: &mpsc::Sender<DebugRequest>, launch:
         }
         ("POST", "/sync-assets") => {
             if stage.is_none() {
-                *UPLOAD.lock().unwrap() = None;
-                *PUSH.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
+                clear_legacy_push();
                 if let Some(cache) = crate::push_cache::installed() {
                     cache.end();
                 }
@@ -1383,6 +1382,11 @@ pub(crate) struct Upload {
 
 /// Only legacy senders lack a manifest that owns their partial envelope.
 static UPLOAD: std::sync::Mutex<Option<Upload>> = std::sync::Mutex::new(None);
+
+pub(crate) fn clear_legacy_push() {
+    *UPLOAD.lock().unwrap() = None;
+    *PUSH.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
+}
 
 /// The whole envelope `part` belongs to: `part` itself when `query` names no
 /// upload, the finished upload once this part completes it, `None` before

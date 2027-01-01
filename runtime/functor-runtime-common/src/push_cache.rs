@@ -75,10 +75,14 @@ pub struct StagedAssets {
 impl PushCache {
     pub fn set_running(&self, session: Option<u64>) {
         let mut pushes = self.staged.lock().unwrap();
-        *self.running.lock().unwrap() = session;
-        if session.is_none() {
-            pushes.clear();
-        }
+        let mut running = self.running.lock().unwrap();
+        // Discard a retired watcher's partial data, keeping any distinct
+        // replacement. An explicit unload ends every transfer.
+        pushes.retain(|s| session.is_some() && Some(s.session) != *running);
+        *running = session;
+        self.end();
+        #[cfg(not(target_arch = "wasm32"))]
+        crate::debug_http::clear_legacy_push();
     }
 
     pub fn running(&self) -> Option<u64> {
@@ -92,7 +96,7 @@ impl PushCache {
         Some(append(&mut stage.partial))
     }
 
-    pub fn stage(&self, session: u64, manifest: Manifest) -> Result<ManifestAnswer, String> {
+    pub fn stage(&self, session: u64, live: bool, manifest: Manifest) -> Result<ManifestAnswer, String> {
         // A rapid project switch can reuse uploads still queued for disk.
         self.settle();
         let mut stage = Stage {
@@ -122,6 +126,10 @@ impl PushCache {
         // Reserve one slot for the running watcher. A replacement may
         // supersede an abandoned replacement, never the watcher's push.
         let running = self.running();
+        // Ownership can change while the listener reads the body or disk.
+        if live && Some(session) != running {
+            return Err("stale asset edit".into());
+        }
         pushes.retain(|s| s.session != session && (Some(session) == running || Some(s.session) == running));
         pushes.push(stage);
         Ok(ManifestAnswer { missing })

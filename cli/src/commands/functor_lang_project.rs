@@ -3522,6 +3522,13 @@ mod tests {
             assert_eq!(&*batch.changed["loop.wav"], if id == 12 { &b"second"[..] } else { b"first" });
             cache.settle();
         }
+        let legacy = encode_project_asset("old.wav", b"older").unwrap();
+        let legacy_part = |offset| {
+            let query = format!("upload=8&total={}&offset={offset}", legacy.len());
+            let slice = if offset == 0 { &legacy[..14] } else { &legacy[offset..] };
+            super::post_asset(&addr, slice, true, &query).unwrap().0
+        };
+        assert_eq!(legacy_part(0), 200);
         cache.set_running(Some(13));
         let removed = super::sync_project_assets(&addr, &a[..1], Some(&a), true, true, Some(13)).unwrap();
         assert_eq!(removed.bytes, 0);
@@ -3558,10 +3565,28 @@ mod tests {
         assert_eq!(super::post_asset(&addr, &stale[..14], true, &query).unwrap().0, 409);
         part(14, b"alpha", 14);
         part(15, b"bravo", 14);
+        // Pause A's live manifest on a separate listener. B commits, then C
+        // starts uploading before the rest of A's body arrives.
+        use std::io::{Read as _, Write as _};
+        let (other, _rx) = functor_runtime_common::debug_http::spawn(("127.0.0.1", 0)).unwrap();
+        let mut delayed = std::net::TcpStream::connect(other).unwrap();
+        let body = br#"{"files":[]}"#;
+        write!(delayed, "POST /push-manifest?stage=14&live=1 HTTP/1.1\r\nHost: localhost\r\nContent-Length: {}\r\n\r\n", body.len()).unwrap();
+        delayed.write_all(&body[..1]).unwrap();
+        part(14, b"ended", 0);
+        cache.set_running(Some(15));
+        assert!(cache.finish(14, true, vec!["loop.wav".into()]).unwrap_err().contains("stale"));
+        part(18, b"fresh", 0);
+        delayed.write_all(&body[1..]).unwrap();
+        let mut response = String::new();
+        delayed.read_to_string(&mut response).unwrap();
+        assert!(response.starts_with("HTTP/1.1 409"), "{response}");
+        part(18, b"fresh", 14);
         part(17, b"abort", 0);
         assert_eq!(super::post_asset(&addr, &stale, true, "").unwrap().0, 409);
         assert_eq!(super::post_asset_manifest(&addr, &[], "").unwrap().0, 409);
         cache.set_running(None);
+        assert_eq!(legacy_part(14), 409);
         let query = format!("stage=17&upload=7&total={}&offset=14", stale.len());
         assert_eq!(super::post_asset(&addr, &stale[14..], true, &query).unwrap().0, 409);
         assert_eq!(super::post_asset(&addr, &stale, true, "").unwrap().0, 200);
