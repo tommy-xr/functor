@@ -2249,8 +2249,15 @@ pub fn android_main(app: AndroidApp) {
         for (rx, via_link) in receivers {
             let Some(rx) = rx else { continue };
             while let Ok(request) = rx.try_recv() {
-                // A mirror's snapshot is self-contained: no lockstep for it.
-                debug_active |= !matches!(request, DebugRequest::Mirror(_));
+                // Shell-only polls need no producer snapshot. Entering lockstep for
+                // the file host's 250 ms poll would repeat a frame on every exit.
+                debug_active |= !matches!(
+                    request,
+                    DebugRequest::Mirror(_)
+                        | DebugRequest::ProjectFileRequests(_)
+                        | DebugRequest::Frames(..)
+                        | DebugRequest::Spikes(_)
+                );
                 debug.telemetry.note(request.route());
                 service_debug_request(
                     request,
