@@ -268,6 +268,12 @@ impl PassUniforms {
 /// once: a program only draws into a framebuffer with as many views as it.
 pub(crate) struct PerView<T>([Option<T>; 2]);
 
+impl<T> Default for PerView<T> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl<T> PerView<T> {
     pub const fn new() -> Self {
         Self([None, None])

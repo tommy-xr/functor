@@ -49,7 +49,7 @@ magnetometer; the Xreal Eye's 6DoF is not host-accessible).
   (replaces deprecated `ndk-glue`) + `cargo-ndk`/`cargo-apk`.
 - Quest gotchas inherited from shock2quest (comments in the oculus `lib.rs`):
   manual EGL config selection, sRGB swapchains without `FRAMEBUFFER_SRGB`,
-  pbuffer-backed context, two swapchains (multiview later).
+  pbuffer-backed context, two swapchains by default.
 - Android builds use an isolated `CARGO_TARGET_DIR=target-android` (fingerprint
   races on the shared `target/`) and the oculus crate is its **own** cargo
   workspace (`ndk-sys` hard-fails host compiles).
@@ -993,8 +993,8 @@ adb shell setprop debug.functor.multiview 1        # 0 (default) = one eye after
 adb shell am force-stop dev.functor.runner         # then launch / `functor run vr`
 ```
 
-Shapes, models, materials, instances, text, lights, shadows, fog and skies draw
-this way so far. With terrain, `Scene.cells`, a portal, a render target,
+Shapes, models, materials, instances, text, lights, shadows, fog, skies and terrain
+draw this way. With `Scene.cells`, a portal, a render target,
 passthrough, environment depth, a close-up (`Frame.withCloseUp`) or one of the shell's own overlays, the whole
 frame draws once per eye as before; the first such frame compiles that way's
 shaders, which can hitch. A pinned foveation level keeps the outer

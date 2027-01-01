@@ -18,8 +18,8 @@
 //! - Swapchains are `SRGB8_ALPHA8`; `FRAMEBUFFER_SRGB` must NOT be enabled on
 //!   top (double-sRGB washout). GLES has no GL_FRAMEBUFFER_SRGB toggle — the
 //!   sRGB encode happens because the swapchain format says so.
-//! - Two swapchains, one per eye, two render passes. Multiview
-//!   (`GL_OVR_multiview2`) is an optimization for later.
+//! - Two swapchains by default. Eligible frames can use one shared array
+//!   swapchain with `debug.functor.multiview=1`.
 //!
 //! Modernized vs shock2quest: crates.io `openxr` 0.21 (its vendored openxrs
 //! fork predates the 0.18 release that shipped GLES/Android support),

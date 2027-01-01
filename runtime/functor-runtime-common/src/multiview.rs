@@ -105,7 +105,7 @@ pub fn supports(frame: &Frame) -> bool {
 
 fn supports_scene(scene: &Scene3D) -> bool {
     match scene.obj.resolved() {
-        SceneObject::Geometry(_) | SceneObject::Model(_) => true,
+        SceneObject::Geometry(_) | SceneObject::Model(_) | SceneObject::Terrain(_) => true,
         SceneObject::Group(children)
         | SceneObject::CastShadows(_, children)
         | SceneObject::Material(_, children)
@@ -115,7 +115,7 @@ fn supports_scene(scene: &Scene3D) -> bool {
         // Draws nothing, whatever it holds.
         SceneObject::Resident(_) => true,
         // Cells are walked from one eye.
-        SceneObject::Terrain(_) | SceneObject::Cells(..) => false,
+        SceneObject::Cells(..) => false,
         SceneObject::Shared(_) => unreachable!("resolved above"),
     }
 }
@@ -227,6 +227,11 @@ mod tests {
         assert!(drawn(SceneObject::Geometry(Shape::Billboard)));
 
         assert!(drawn(Scene3D::text("exit", TextLayout::LABEL).obj));
+
+        let terrain = crate::terrain::TerrainDescription::heightmap(
+            "ground".into(), vec![], 10.0, 10.0, 0.0, 1.0,
+        );
+        assert!(drawn(Scene3D::terrain(terrain).obj));
 
         let cells = || SceneObject::Cells(crate::CellsNode::In(vec![0]), vec![cube()]);
         let node = |obj| Scene3D { obj, xform: Matrix4::from_scale(1.0) };
