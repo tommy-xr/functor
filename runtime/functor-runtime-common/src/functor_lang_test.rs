@@ -44,6 +44,10 @@ pub struct ExpectCase {
     /// The run-time error that stopped it, where it happened: often in a
     /// function it calls, such as a broken contract's clause.
     pub cause: Option<ProjectError>,
+    /// The final failing view, preceded by any numeric sweep.
+    pub frames: Vec<crate::Frame>,
+    /// Worst completed property body in evaluator steps.
+    pub max_case_steps: Option<u64>,
 }
 
 /// Every expect in the project, in source order.
@@ -96,11 +100,24 @@ pub fn run_project_expects(entry: &Path) -> Result<ExpectRun, ProjectError> {
 /// the user's tests, and their `<builtin>/…` paths are not files anyone can
 /// open. (`build`'s module count filters the same marker.)
 pub fn run_expects_in(project: &functor_lang::project::Project) -> Result<ExpectRun, ProjectError> {
-    let reports =
-        functor_lang::run_expects(&project.module, &mut FunctorHost).map_err(|failure| {
-            let error = failure.error;
-            project.sources.error(Code::RunError, error.span, error.message)
-        });
+    run_with_media(project, false)
+}
+
+/// Collect media in the same evaluation that produces the diagnostics.
+pub fn run_with_media(project: &functor_lang::project::Project, media: bool) -> Result<ExpectRun, ProjectError> {
+    let reports = if media {
+        functor_lang::eval::run_expects_with_sweeps(&project.module, &mut FunctorHost, |value| {
+            use crate::functor_lang_prelude::{frame_value, FunctorLangScene};
+            frame_value(value).is_some() || matches!(value, functor_lang::Value::HostData(data)
+                if data.as_any().is::<FunctorLangScene>())
+        })
+    } else {
+        functor_lang::run_expects(&project.module, &mut FunctorHost)
+            .map(|reports| reports.into_iter().map(|r| (r, Vec::new())).collect())
+    }.map_err(|failure| {
+        let error = failure.error;
+        project.sources.error(Code::RunError, error.span, error.message)
+    });
     // The `Ui.*` constructors register handlers in a thread-local the producer
     // drains per frame; nothing consumes them here, so drop whatever the
     // expects accumulated (also on the error path — the def load runs first).
@@ -109,7 +126,7 @@ pub fn run_expects_in(project: &functor_lang::project::Project) -> Result<Expect
 
     let cases = reports
         .iter()
-        .filter(|report| {
+        .filter(|(report, _)| {
             !project
                 .sources
                 .resolve(report.span.start)
@@ -117,7 +134,7 @@ pub fn run_expects_in(project: &functor_lang::project::Project) -> Result<Expect
                 .path
                 .starts_with("<builtin>")
         })
-        .map(|report| {
+        .map(|(report, views)| {
             let (file, line, col) = project.sources.resolve(report.span.start);
             let failure = match &report.outcome {
                 functor_lang::ExpectOutcome::Pass => None,
@@ -165,11 +182,37 @@ pub fn run_expects_in(project: &functor_lang::project::Project) -> Result<Expect
                 source_line: nth_line(&file.src, line),
                 failure,
                 cause,
+                frames: view_frames(views),
+                max_case_steps: report.max_case_steps,
             }
         })
         .collect();
 
     Ok(ExpectRun { cases })
+}
+
+// A passing sample can omit geometry. Never substitute it for the failure.
+fn view_frames(views: &[functor_lang::Value]) -> Vec<crate::Frame> {
+    let Some((last, samples)) = views.split_last() else { return Vec::new() };
+    let Some(failure) = view_frame(last) else { return Vec::new() };
+    let mut frames: Vec<_> = samples.iter().filter_map(view_frame).collect();
+    frames.push(failure);
+    frames
+}
+
+// A frame supplies its own camera. Bare scenes use a fixed oblique view
+// so moving geometry stays in the same coordinates throughout a sweep.
+fn view_frame(value: &functor_lang::Value) -> Option<crate::Frame> {
+    use crate::functor_lang_prelude::{frame_value, FunctorLangScene};
+    if let Some(frame) = frame_value(value) {
+        return Some(frame.clone());
+    }
+    let functor_lang::Value::HostData(data) = value else { return None };
+    let scene = data.as_any().downcast_ref::<FunctorLangScene>()?;
+    let camera = crate::Camera::look_at(
+        [5.0, 4.0, -8.0], [0.0; 3], [0.0, 1.0, 0.0], crate::math::Angle::from_degrees(45.0),
+    );
+    Some(crate::Frame::new(camera, scene.0.clone()))
 }
 
 /// The 1-based `line`th line of `src`, for the diagnostic caret.
@@ -189,6 +232,30 @@ mod tests {
         }
         let entry = dir.path().join(name);
         (dir, entry)
+    }
+
+    #[test]
+    fn only_failed_views_produce_frames_and_only_on_request() {
+        let (_dir, entry) = project("game.fun", &[("game.fun", r#"
+let camera = Camera3D.lookAt(Vec3.make(1.0, 2.0, -3.0), Vec3.make(0.0, 0.0, 0.0))
+expect forall (n in [0.0, 1.0]) => let shown = Debug.view(Scene.cube()) in n == 0.0
+expect let shown = Debug.view(Scene.cube()) in true
+expect let shown = Debug.view(Frame.create(camera, Scene.sphere())) in false
+expect false
+expect forall (n in [0.0, 1.0, 2.0]) =>
+  if n == 1.0 then Debug.view(true) else let shown = Debug.view(Scene.cube()) in n < 2.0
+expect forall (n in [0.0, 1.0]) =>
+  if n == 1.0 then Debug.view(false) else let shown = Debug.view(Scene.cube()) in true
+"#)]);
+        let loaded = functor_lang::project::load_with_bundled_modules(
+            &entry, &HashMap::new(), &functor_prelude::bundled_modules(),
+        ).unwrap();
+        let plain = run_expects_in(&loaded).unwrap();
+        assert!(plain.cases.iter().all(|case| case.frames.is_empty()));
+        let run = run_with_media(&loaded, true).unwrap();
+        assert_eq!(run.failed(), 5);
+        assert_eq!(run.cases.iter().map(|case| case.frames.len()).collect::<Vec<_>>(), [2, 0, 1, 0, 2, 0]);
+        assert_eq!(run.cases[2].frames[0].camera.eye, [1.0, 2.0, -3.0]);
     }
 
     /// The whole point. `NoHost` cannot evaluate `Color.rgb`, and it is a

@@ -441,6 +441,14 @@ put the arguments in the input"
 /// on the brand its unit's constructor builds), and the globals they name.
 fn unit_shape(module: &Module) -> (u64, Vec<String>) {
     let mut walk = Walk::default();
+    // A changed check can invalidate a previously successful top-level call.
+    for sig in &module.signatures {
+        if let Some(check) = &sig.ensures {
+            sig.name.hash(&mut walk.hasher);
+            walk.bind(check.result);
+            walk.expr(&check.predicate);
+        }
+    }
     for unit in &module.units {
         unit.suffix.hash(&mut walk.hasher);
         walk.expr(&unit.target);

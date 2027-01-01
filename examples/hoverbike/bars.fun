@@ -351,7 +351,7 @@ let controller = (at: Option.t<Input.point3>, squeeze: float, trigger: float): I
 let barsAt = (angle: float, side: float): Input.point3 =>
   { x: side * gripSpan * Math.cos(angle), y: gripHeight, z: gripForward - side * gripSpan * Math.sin(angle) }
 let sample = (angle: float, leftSqueeze: float, rightSqueeze: float, throttle: float): Input.xr =>
-  { head: Option.Some(pose({ x: 0.0, y: 0.0, z: 0.0 })),
+  { body: Option.None, head: Option.Some(pose({ x: 0.0, y: 0.0, z: 0.0 })),
     left: controller(Option.Some(barsAt(angle, 1.0)), leftSqueeze, 0.0),
     right: controller(Option.Some(barsAt(angle, -1.0)), rightSqueeze, throttle) }
 let gripping = (angle: float, throttle: float) => sample(angle, 1.0, 1.0, throttle)

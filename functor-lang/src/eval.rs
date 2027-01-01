@@ -522,10 +522,13 @@ pub fn run_with_host(
         trace: Vec::new(),
         tracing,
         recorder: None,
+        views: None,
         depth: 0,
         call_depth: 0,
         fuel: None,
         cancel: None,
+        skip_total_context: false,
+        host_checks: host_checks(module),
         brand_ops: BrandOps::default(),
         brand_ops_complete: true,
         constants: HashMap::default(),
@@ -553,6 +556,9 @@ pub struct ExpectReport {
     /// For a red `expect forall`: the binder values of the first failing
     /// case, shrunk, rendered `x = 1, s = Modern` in binder order.
     pub counterexample: Option<String>,
+    /// Largest evaluator charge of a completed forall body. Excludes
+    /// generation, case dispatch and shrinking. None when no body completed.
+    pub max_case_steps: Option<u64>,
 }
 
 impl ExpectReport {
@@ -708,16 +714,76 @@ pub fn run_expects_budgeted(
     host: &mut dyn Host,
     budget: Option<u64>,
 ) -> Result<Vec<ExpectReport>, RunFailure> {
+    eval_expects(module, host, budget, None, |report, _| report)
+}
+
+/// Like [`run_expects`], retaining the last `Debug.view` value of each
+/// failing body. Passing cases and rejected shrink attempts leave no view.
+pub fn run_expects_with_views(
+    module: &Module,
+    host: &mut dyn Host,
+) -> Result<Vec<(ExpectReport, Option<Value>)>, RunFailure> {
+    eval_expects(module, host, None, Some(&mut ExpectViews::default()), |report, views| {
+        (report, views.accepted.take())
+    })
+}
+
+/// For a single numeric binder, show up to 16 passing inputs approaching
+/// the failure. Only use actual cases, never evaluate extra inputs for media.
+pub fn run_expects_with_sweeps(
+    module: &Module,
+    host: &mut dyn Host,
+    renderable: fn(&Value) -> bool,
+) -> Result<Vec<(ExpectReport, Vec<Value>)>, RunFailure> {
+    let mut views = ExpectViews { renderable: Some(renderable), ..Default::default() };
+    eval_expects(module, host, None, Some(&mut views), |report, views| {
+        let mut frames = Vec::new();
+        if let Some(last) = views.accepted.take() {
+            if let Some(end) = views.endpoint {
+                // Approach from one side so the animation never doubles back.
+                let below = views.passing.iter().any(|(x, _)| *x < end);
+                views.passing.retain(|(x, _)| if below { *x < end } else { *x > end });
+                views.passing.sort_by(|(a, _), (b, _)| {
+                    if below { a.total_cmp(b) } else { b.total_cmp(a) }
+                });
+                frames.extend(views.passing.drain(..).map(|(_, view)| view));
+            }
+            frames.push(last);
+        }
+        views.passing.clear();
+        (report, frames)
+    })
+}
+
+#[derive(Default)]
+struct ExpectViews {
+    candidate: Option<Value>,
+    accepted: Option<Value>,
+    renderable: Option<fn(&Value) -> bool>,
+    endpoint: Option<f64>,
+    passing: Vec<(f64, Value)>,
+}
+
+fn eval_expects<T>(
+    module: &Module,
+    host: &mut dyn Host,
+    budget: Option<u64>,
+    views: Option<&mut ExpectViews>,
+    report: impl Fn(ExpectReport, &mut ExpectViews) -> T,
+) -> Result<Vec<T>, RunFailure> {
     let mut interp = Interp {
         globals: Rc::default(),
         mut_slots: HashMap::new(),
         trace: Vec::new(),
         tracing: Tracing::Off,
         recorder: None,
+        views,
         depth: 0,
         call_depth: 0,
         fuel: budget.map(Fuel::new),
         cancel: None,
+        skip_total_context: false,
+        host_checks: host_checks(module),
         brand_ops: BrandOps::default(),
         brand_ops_complete: true,
         constants: HashMap::default(),
@@ -738,12 +804,10 @@ pub fn run_expects_budgeted(
         .iter()
         .map(|expect| {
             interp.fuel = budget.map(Fuel::new);
-            let (outcome, counterexample) = interp.eval_expect(expect);
-            ExpectReport {
-                span: expect.span,
-                outcome,
-                counterexample,
-            }
+            let mut max_case_steps = None;
+            let (outcome, counterexample) = interp.eval_expect(expect, &mut max_case_steps);
+            let result = ExpectReport { span: expect.span, outcome, counterexample, max_case_steps };
+            report(result, interp.views.as_deref_mut().unwrap_or(&mut ExpectViews::default()))
         })
         .collect())
 }
@@ -757,12 +821,23 @@ pub fn run_expects_budgeted(
 /// docs/functor-lang.md C3).
 pub struct Session {
     globals: Rc<HashMap<String, Value>>,
+    host_checks: HostChecks,
     brand_ops: BrandOps,
     /// [`Interp::constants`], kept from one [`Session::call`] to the next.
     constants: RefCell<Constants>,
     /// What [`Session::load_reusing`] learned, for the next reload to reuse;
     /// `None` from the other loaders.
     records: Option<Records>,
+}
+
+// The prelude has very few checked signatures. Avoid hashing every call's name.
+type HostChecks = Option<Rc<Vec<(String, Rc<crate::ir::HostCheck>)>>>;
+
+fn host_checks(module: &Module) -> HostChecks {
+    let checks: Vec<_> = module.signatures.iter().filter_map(|sig| {
+        sig.ensures.as_ref().map(|check| (sig.name.clone(), check.clone()))
+    }).collect();
+    (!checks.is_empty()).then(|| Rc::new(checks))
 }
 
 /// Declared unit operators, resolved to callable VALUES and keyed by the
@@ -865,10 +940,13 @@ impl Session {
             trace: Vec::new(),
             tracing: Tracing::Off,
             recorder: None,
+            views: None,
             depth: 0,
             call_depth: 0,
             fuel: None,
             cancel: stop.map(|flag| (flag, 0)),
+            skip_total_context: false,
+            host_checks: host_checks(module),
             brand_ops: BrandOps::default(),
             brand_ops_complete: true,
             constants: HashMap::default(),
@@ -880,6 +958,7 @@ impl Session {
             .and_then(|_| interp.settle_unit_operators(module));
         match loaded {
             Ok(()) => Ok(Session {
+                host_checks: interp.host_checks.clone(),
                 brand_ops: interp.brand_ops.clone(),
                 constants: RefCell::default(),
                 globals: interp.globals,
@@ -935,10 +1014,13 @@ impl Session {
             trace: Vec::new(),
             tracing: Tracing::Off,
             recorder: None,
+            views: None,
             depth: 0,
             call_depth: 0,
             fuel: None,
             cancel: stop.map(|flag| (flag, 0)),
+            skip_total_context: false,
+            host_checks: host_checks(module),
             brand_ops: BrandOps::default(),
             brand_ops_complete: true,
             constants: HashMap::default(),
@@ -966,6 +1048,7 @@ impl Session {
         match loaded {
             Ok(()) => Ok((
                 Session {
+                    host_checks: interp.host_checks.clone(),
                     brand_ops: interp.brand_ops.clone(),
                     constants: RefCell::default(),
                     globals: interp.globals,
@@ -997,10 +1080,13 @@ impl Session {
             trace: Vec::new(),
             tracing: Tracing::for_host(host),
             recorder: None,
+            views: None,
             depth: 0,
             call_depth: 0,
             fuel: None,
             cancel: None,
+            skip_total_context: false,
+            host_checks: host_checks(module),
             brand_ops: BrandOps::default(),
             brand_ops_complete: true,
             constants: HashMap::default(),
@@ -1020,6 +1106,7 @@ impl Session {
         };
         match adopt() {
             Ok(()) => Ok(Session {
+                host_checks: interp.host_checks.clone(),
                 brand_ops: interp.brand_ops.clone(),
                 constants: RefCell::default(),
                 globals: interp.globals,
@@ -1093,10 +1180,13 @@ impl Session {
             trace: Vec::new(),
             tracing: Tracing::for_host(host),
             recorder: None,
+            views: None,
             depth: 0,
             call_depth: 0,
             fuel: None,
             cancel: stop.map(|flag| (flag, 0)),
+            skip_total_context: false,
+            host_checks: self.host_checks.clone(),
             brand_ops: self.brand_ops.clone(),
             brand_ops_complete: true,
             constants: HashMap::default(),
@@ -1289,6 +1379,7 @@ struct Interp<'h> {
     /// The binding-site recorder, armed only by [`Session::call_recorded`];
     /// `None` (the norm) means zero recording cost on the hot path.
     recorder: Option<Recorder>,
+    views: Option<&'h mut ExpectViews>,
     depth: usize,
     call_depth: usize,
     /// The step budget, set only by [`run_expects_budgeted`]; `None` (the
@@ -1299,6 +1390,9 @@ struct Interp<'h> {
     /// [`CANCEL_POLL`] calls, with the count since. `None` (every frame path)
     /// costs one branch per call.
     cancel: Option<(&'h AtomicBool, u32)>,
+    /// A budget stop, cancellation or inner total failure already explains this unwind.
+    skip_total_context: bool,
+    host_checks: HostChecks,
     /// Declared unit operators, keyed by an operand's runtime brand tag
     /// (see [`brand_tag`]). Empty for every program that declares none, and
     /// consulted ONLY when an arithmetic operand is not a number — so plain
@@ -1421,11 +1515,15 @@ impl Interp<'_> {
     /// Evaluate one `expect`. A top-level comparison is decomposed — the two
     /// sides evaluate separately — so a failure reports both actual values.
     /// One expect's outcome, plus the failing case of a red `forall`.
-    fn eval_expect(&mut self, expect: &ExpectDef) -> (ExpectOutcome, Option<String>) {
+    fn eval_expect(&mut self, expect: &ExpectDef, max_steps: &mut Option<u64>) -> (ExpectOutcome, Option<String>) {
         if expect.binders.is_empty() {
-            return (self.eval_expect_body(&expect.expr, &Env::empty()), None);
+            let outcome = self.eval_expect_body(&expect.expr, &Env::empty());
+            if !matches!(outcome, ExpectOutcome::Pass) {
+                self.accept_view(&[]);
+            }
+            return (outcome, None);
         }
-        match self.eval_forall(expect) {
+        match self.eval_forall(expect, max_steps) {
             Ok(result) => result,
             Err(e) => (ExpectOutcome::Error(e), None),
         }
@@ -1442,6 +1540,7 @@ impl Interp<'_> {
     fn eval_forall(
         &mut self,
         expect: &ExpectDef,
+        max_steps: &mut Option<u64>,
     ) -> Result<(ExpectOutcome, Option<String>), RunError> {
         // (binder index, elements) and (binder index, edges, sampler); and
         // (binder index, simpler values).
@@ -1540,7 +1639,7 @@ combinations — draw from a Gen.t for the larger domains instead"
                 for ((i, items), pick) in lists.iter().zip(mixed_radix(combo, &list_lens)) {
                     values[*i] = items[pick].clone();
                 }
-                let outcome = self.eval_forall_case(expect, &values)?;
+                let outcome = self.eval_forall_case(expect, &values, Some(max_steps))?;
                 if matches!(outcome, ExpectOutcome::Pass) {
                     continue;
                 }
@@ -1549,6 +1648,7 @@ combinations — draw from a Gen.t for the larger domains instead"
                     return Ok((outcome, None));
                 }
                 let mut red = (outcome, self.render_case(expect, &values)?);
+                self.accept_view(&values);
                 match self.shrink(expect, &shrinkers, values, &mut red) {
                     // The failure found still stands; a bug in `shrink` is said too.
                     Err(e) if !self.out_of_budget(&e) => {
@@ -1596,13 +1696,14 @@ combinations — draw from a Gen.t for the larger domains instead"
                         }
                         cases += 1;
                         let failing = std::mem::replace(&mut values[*i], value.clone());
-                        let outcome = self.eval_forall_case(expect, &values)?;
+                        let outcome = self.eval_forall_case(expect, &values, None)?;
                         // Not this value's fault, as above.
                         if matches!(&outcome, ExpectOutcome::Error(e) if self.out_of_budget(e)) {
                             return Ok(());
                         }
                         if fails_alike(&outcome, &red.0) {
                             *red = (outcome, self.render_case(expect, &values)?);
+                            self.accept_view(&values);
                             shrunk = true;
                             continue 'simpler;
                         }
@@ -1618,16 +1719,62 @@ combinations — draw from a Gen.t for the larger domains instead"
         }
     }
 
+    // Commit a view only when the counterexample itself is accepted.
+    fn accept_view(&mut self, values: &[Value]) {
+        if let Some(views) = &mut self.views {
+            views.accepted = views.candidate.take();
+            views.endpoint = match values {
+                [Value::Number(n)] => Some(*n),
+                _ => None,
+            };
+        }
+    }
+
+    /// Temporarily count fuel in unbounded runs. A caller's existing
+    /// budget keeps every charge, even when evaluation fails.
+    fn measure<T>(&mut self, run: impl FnOnce(&mut Self) -> T) -> (T, u64) {
+        let bounded = self.fuel.is_some();
+        let before = self.fuel.get_or_insert_with(|| Fuel::new(u64::MAX)).remaining;
+        let value = run(self);
+        let after = self.fuel.expect("counter active").remaining;
+        if !bounded {
+            self.fuel = None;
+        }
+        (value, before - after)
+    }
+
     fn eval_forall_case(
         &mut self,
         expect: &ExpectDef,
         values: &[Value],
+        max_steps: Option<&mut Option<u64>>,
     ) -> Result<ExpectOutcome, RunError> {
         self.charge(1, expect.span)?;
         let env = Env::empty().child(
             expect.binders.iter().zip(values).map(|(b, v)| (b.binding, v.clone())).collect(),
         );
-        Ok(self.eval_expect_body(&expect.expr, &env))
+        let body = |this: &mut Self| this.eval_expect_body(&expect.expr, &env);
+        let outcome = if let Some(max_steps) = max_steps {
+            let (outcome, steps) = self.measure(body);
+            if !matches!(outcome, ExpectOutcome::Error(_)) {
+                *max_steps = (*max_steps).max(Some(steps));
+            }
+            outcome
+        } else {
+            body(self) // Shrinking does not extend the sample.
+        };
+        if let (Some(views), [Value::Number(n)], ExpectOutcome::Pass) = (&mut self.views, values, &outcome) {
+            // Only drawable samples should influence the sweep direction or limit.
+            if let (Some(renderable), Some(view)) = (views.renderable, views.candidate.take()) {
+                if n.is_finite() && renderable(&view) && !views.passing.iter().any(|(x, _)| x == n) {
+                    if views.passing.len() == 16 {
+                        views.passing.remove(0);
+                    }
+                    views.passing.push((*n, view));
+                }
+            }
+        }
+        Ok(outcome)
     }
 
     /// `x = 1, s = Modern`, in binder order.
@@ -1652,6 +1799,9 @@ combinations — draw from a Gen.t for the larger domains instead"
     /// Evaluate an expect's bool body in `env`, decomposing a top-level
     /// comparison so a failure reports both sides.
     fn eval_expect_body(&mut self, body: &Expr, env: &Env) -> ExpectOutcome {
+        if let Some(views) = &mut self.views {
+            views.candidate = None;
+        }
         match self.eval_predicate("expect", body, env) {
             Ok((true, _)) => ExpectOutcome::Pass,
             Ok((false, sides)) => ExpectOutcome::Fail(sides.map(|(lhs, op, rhs)| FailedCompare {
@@ -1902,7 +2052,10 @@ implementation",
         if let Some(fuel) = &mut self.fuel {
             match fuel.remaining.checked_sub(units) {
                 Some(rest) => fuel.remaining = rest,
-                None => return Err(step_budget_error(fuel.limit, span)),
+                None => {
+                    self.skip_total_context = true;
+                    return Err(step_budget_error(fuel.limit, span));
+                }
             }
         }
         Ok(())
@@ -1916,6 +2069,7 @@ implementation",
         if *calls >= CANCEL_POLL {
             *calls = 0;
             if flag.load(Ordering::Relaxed) {
+                self.skip_total_context = true;
                 return Err(RunError { message: CANCELLED.to_string(), span });
             }
         }
@@ -1925,9 +2079,10 @@ implementation",
     /// Refuse work whose conservative upper bound cannot fit, without
     /// consuming that bound. The operation charges its actual work afterward,
     /// so successful realistic inputs are not double-charged.
-    fn preflight_charge(&self, units: u64, span: Span) -> Result<(), RunError> {
+    fn preflight_charge(&mut self, units: u64, span: Span) -> Result<(), RunError> {
         if let Some(fuel) = self.fuel {
             if fuel.remaining < units {
+                self.skip_total_context = true;
                 return Err(step_budget_error(fuel.limit, span));
             }
         }
@@ -1966,7 +2121,7 @@ implementation",
     /// Refuse an over-budget key sort (and the pass that folds equal keys)
     /// before its first comparison. Returns the bound, which is conservative;
     /// charge the actual comparison work afterward.
-    fn preflight_map_sort(&self, entries: &[(MapKey, Value)], span: Span) -> Result<u64, RunError> {
+    fn preflight_map_sort(&mut self, entries: &[(MapKey, Value)], span: Span) -> Result<u64, RunError> {
         let widest = entries
             .iter()
             .map(|(key, _)| key.comparison_unit_ceiling())
@@ -2079,6 +2234,7 @@ implementation",
             remaining: fuel.remaining,
         };
         if write!(&mut writer, "{value}").is_err() {
+            self.skip_total_context = true;
             return Err(step_budget_error(fuel.limit, span));
         }
         self.fuel.as_mut().expect("fuel was present").remaining = writer.remaining;
@@ -2427,11 +2583,41 @@ implementation",
     /// Out of line, so [`Self::eval_inner`]'s recursive frame stays small.
     #[inline(never)]
     fn eval_contract(&mut self, contract: &Expr, env: &Env) -> Result<Value, RunError> {
-        let ExprKind::Contract { clauses, result, body, .. } = &contract.kind else {
+        let ExprKind::Contract { function, clauses, result, body, .. } = &contract.kind else {
             unreachable!("called with a contract");
         };
         self.check_clauses(contract, ClauseKind::Requires, env, None)?;
-        let value = self.eval(body, env)?;
+        let run = |this: &mut Self| {
+            let total = clauses.iter().any(|c| c.kind == ClauseKind::Total);
+            if total {
+                this.skip_total_context = false;
+            }
+            this.eval(body, env).map_err(|mut error| {
+                if total && !this.skip_total_context {
+                    this.skip_total_context = true;
+                    error.message = format!("contract of `{function}` failed: `total` — {}", error.message);
+                }
+                error
+            })
+        };
+        // Measure completed work. Keep the editor's independent limit and
+        // propagate a body failure before checking the cost postcondition.
+        let value = if let Some(bound) = clauses.iter().find(|c| c.kind == ClauseKind::Within) {
+            let ExprKind::Number(limit) = bound.expr.kind else {
+                unreachable!("the parser requires a literal step count");
+            };
+            let (value, steps) = self.measure(run);
+            let value = value?;
+            if steps > limit as u64 {
+                return Err(RunError {
+                    message: format!("contract of `{function}` failed: `within {}` (observed {steps} steps)", bound.text),
+                    span: bound.span,
+                });
+            }
+            value
+        } else {
+            run(self)?
+        };
         if clauses.iter().any(|clause| clause.kind == ClauseKind::Ensures) {
             let env = env.bind(*result, value.clone());
             self.check_clauses(contract, ClauseKind::Ensures, &env, Some(&value))?;
@@ -2452,12 +2638,24 @@ implementation",
         let ExprKind::Contract { function, params, clauses, .. } = &contract.kind else {
             unreachable!("called with a contract");
         };
-        for clause in clauses.iter().filter(|clause| clause.kind == kind) {
+        'clauses: for clause in clauses.iter().filter(|clause| clause.kind == kind) {
             let word = kind.word();
-            let (held, sides) = self.eval_predicate(word, &clause.expr, env)?;
-            if held {
-                continue;
-            }
+            // Walk only &&, left to right. Keep the failing comparison's
+            // values without re-running it or recursing down long chains.
+            let mut pending = Vec::new();
+            let mut expr = &clause.expr;
+            let sides = loop {
+                while let ExprKind::Logical { op: crate::ast::LogicalOp::And, lhs, rhs } = &expr.kind {
+                    pending.push(rhs.as_ref());
+                    expr = lhs;
+                }
+                let (held, sides) = self.eval_predicate(word, expr, env)?;
+                if !held {
+                    break sides;
+                }
+                let Some(next) = pending.pop() else { continue 'clauses };
+                expr = next;
+            };
             let show = |value: &Value| bounded_display(value, CONTRACT_VALUE_BYTES);
             let mut message = format!("contract of `{function}` failed: `{word} {}`", clause.text);
             if let Some((lhs, op, rhs)) = sides {
@@ -2475,7 +2673,7 @@ implementation",
             }
             return Err(RunError {
                 message,
-                span: clause.span,
+                span: if expr.span == clause.expr.span { clause.span } else { expr.span },
             });
         }
         Ok(())
@@ -2844,9 +3042,44 @@ definition (a top-level initializer may only use globals defined above it)",
                 span,
             }),
         };
+        let result = if let (Some(checks), Ok(value)) = (&self.host_checks, &result) {
+            let name = match &callee {
+                Value::HostFn(path) => Some(path.as_ref()),
+                Value::Builtin(b) => Some(builtin_name(*b)),
+                _ => None,
+            };
+            let found = name.and_then(|name| {
+                let (_, check) = checks.iter().find(|(n, _)| n == name)?;
+                Some((name, check.clone()))
+            });
+            match found {
+                Some((name, check)) => self.check_host_result(name, check, value).and(result),
+                None => result,
+            }
+        } else {
+            result
+        };
         self.call_depth -= 1;
         self.trace_exit(&callee, &result);
         result
+    }
+
+    #[inline(never)]
+    fn check_host_result(
+        &mut self,
+        name: &str,
+        check: Rc<crate::ir::HostCheck>,
+        value: &Value,
+    ) -> Result<(), RunError> {
+        let env = Env::empty().bind(check.result, value.clone());
+        if self.eval_predicate("ensures", &check.predicate, &env)?.0 {
+            return Ok(());
+        }
+        Err(RunError {
+            message: format!("contract of `{name}` failed: `ensures {}` — returned {}",
+                check.text, bounded_display(value, CONTRACT_VALUE_BYTES)),
+            span: check.span,
+        })
     }
 
     /// A closure's parameters bound to `args` (counts already match). Out of
@@ -4604,6 +4837,15 @@ got edge0 {edge0} and edge1 {edge1}"
                 }
                 _ => err("Random.range(lo, hi, seed) expects three finite numbers".to_string()),
             },
+            Builtin::DebugView => {
+                let [subject] = args.as_slice() else {
+                    return err("Debug.view expects one value".to_string());
+                };
+                if let Some(views) = &mut self.views {
+                    views.candidate = Some(subject.clone());
+                }
+                Ok(subject.clone())
+            }
             // Elm-style trace (`Debug.log : String -> a -> a`): log
             // `label: <subject>` through the process-wide trace sink and return
             // the SUBJECT unchanged — an impure observability escape hatch that
@@ -5277,6 +5519,7 @@ pub fn builtin_arity(b: Builtin) -> usize {
         | Builtin::MapFromList
         | Builtin::MapKeys
         | Builtin::MapSize
+        | Builtin::DebugView
         | Builtin::MathLog10 => 1,
         // `Math.pi` resolves straight to a number in `eval` (it's a constant,
         // never a callable value), so this arity is never consulted.
@@ -5373,6 +5616,7 @@ pub enum Builtin {
     RandomRange,
     RandomFork,
     DebugLog,
+    DebugView,
     BitsAnd,
     BitsOr,
     BitsXor,
@@ -5533,7 +5777,7 @@ const TEXT_REPEAT_MAX_BYTES: usize = 4_000_000;
 /// [`builtin`] so the members the CHECKER knows about (for its
 /// unknown-member diagnostic and its suggestions) and the ones the
 /// interpreter DISPATCHES come from one place.
-pub const ALL_BUILTINS: [Builtin; 103] = [
+pub const ALL_BUILTINS: [Builtin; 104] = [
     Builtin::ListMap,
     Builtin::ListFilter,
     Builtin::ListFold,
@@ -5617,6 +5861,7 @@ pub const ALL_BUILTINS: [Builtin; 103] = [
     Builtin::RandomRange,
     Builtin::RandomFork,
     Builtin::DebugLog,
+    Builtin::DebugView,
     Builtin::BitsAnd,
     Builtin::BitsOr,
     Builtin::BitsXor,
@@ -5748,6 +5993,7 @@ pub fn builtin(path: &[String]) -> Option<Builtin> {
         "Random.range" => Builtin::RandomRange,
         "Random.fork" => Builtin::RandomFork,
         "Debug.log" => Builtin::DebugLog,
+        "Debug.view" => Builtin::DebugView,
         "Bits.and" => Builtin::BitsAnd,
         "Bits.or" => Builtin::BitsOr,
         "Bits.xor" => Builtin::BitsXor,
@@ -5858,6 +6104,7 @@ pub fn builtin_name(b: Builtin) -> &'static str {
         Builtin::RandomRange => "Random.range",
         Builtin::RandomFork => "Random.fork",
         Builtin::DebugLog => "Debug.log",
+        Builtin::DebugView => "Debug.view",
         Builtin::BitsAnd => "Bits.and",
         Builtin::BitsOr => "Bits.or",
         Builtin::BitsXor => "Bits.xor",
@@ -6091,6 +6338,7 @@ mod builtin_registry_tests {
                 | Builtin::RandomRange
                 | Builtin::RandomFork
                 | Builtin::DebugLog
+                | Builtin::DebugView
                 | Builtin::BitsAnd
                 | Builtin::BitsOr
                 | Builtin::BitsXor
@@ -6115,7 +6363,7 @@ mod builtin_registry_tests {
         }
         assert_eq!(
             ALL_BUILTINS.len(),
-            103,
+            104,
             "ALL_BUILTINS must list every Builtin"
         );
 

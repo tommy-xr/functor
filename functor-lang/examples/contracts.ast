@@ -29,6 +29,7 @@ Program {
                         params: [
                             Param {
                                 name: "acct",
+                                pattern: None,
                                 ty: Some(
                                     TypeName {
                                         name: "Account",
@@ -40,6 +41,7 @@ Program {
                             },
                             Param {
                                 name: "amt",
+                                pattern: None,
                                 ty: Some(
                                     TypeName {
                                         name: "float",
@@ -219,6 +221,7 @@ Program {
                                     params: [
                                         Param {
                                             name: "xs",
+                                            pattern: None,
                                             ty: Some(
                                                 TypeName {
                                                     name: "List",
@@ -314,6 +317,7 @@ Program {
                                                                                             params: [
                                                                                                 Param {
                                                                                                     name: "x",
+                                                                                                    pattern: None,
                                                                                                     ty: None,
                                                                                                     span: 467..468,
                                                                                                 },
@@ -402,11 +406,13 @@ Program {
                                                                         params: [
                                                                             Param {
                                                                                 name: "a",
+                                                                                pattern: None,
                                                                                 ty: None,
                                                                                 span: 530..531,
                                                                             },
                                                                             Param {
                                                                                 name: "b",
+                                                                                pattern: None,
                                                                                 ty: None,
                                                                                 span: 533..534,
                                                                             },
@@ -505,6 +511,7 @@ Program {
                         params: [
                             Param {
                                 name: "ensures",
+                                pattern: None,
                                 ty: None,
                                 span: 641..648,
                             },

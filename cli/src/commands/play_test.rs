@@ -31,12 +31,12 @@ pub fn execute(
 ) -> Result<(), Error> {
     let replay = replay.map(read_replay).transpose()?;
     let game = load_game(project, loaded)?;
-    if let (Some(gif), Some(Replay { game: seed, acts, faults, fingerprint, step, failure, .. })) = (gif, &replay) {
-        let picture = play_test::picture(&game, *seed, acts, faults).map_err(Error::other)?;
+    if let (Some(gif), Some(r)) = (gif, &replay) {
+        let picture = play_test::picture(&game, r.game, &r.acts, &r.faults, r.host).map_err(Error::other)?;
         // Not the game that failed if its code was edited since, or a data
         // file that changes the failure. (An edited image isn't noticed.)
         let picture = picture
-            .filter(|picture| (game.fingerprint, picture.step, &picture.message) == (*fingerprint, *step, failure))
+            .filter(|picture| (game.fingerprint, picture.step, &picture.message) == (r.fingerprint, r.step, &r.failure))
             .ok_or_else(|| Error::other("the game changed after it failed"))?;
         let gif = std::env::current_dir()?.join(gif);
         // Assets resolve from the project, as in `run native`.
@@ -122,8 +122,13 @@ fn run(game: &Game, replay: Option<Replay>, games: u64, flags: &[(&str, String)]
     log::set_max_level(log::LevelFilter::Off);
     let found = match &replay {
         // To the end: an edit may only have put the failure off.
-        Some(Replay { game: seed, acts, faults, .. }) => play_test::play(game, *seed, acts, faults, STEPS)
-            .map(|failure| Some(Found { game: *seed, failure: failure?, acts: acts.clone(), faults: faults.clone() })),
+        Some(r) => play_test::play(game, r.game, &r.acts, &r.faults, r.host, STEPS)
+            .map(|failure| failure.map(|failure| Found {
+                game: r.game,
+                failure,
+                acts: r.acts.clone(),
+                faults: r.faults.clone(),
+            })),
         None => play_test::search(game, games).map(|found| {
             let found = found?;
             // Replaying a late failure many times can take a minute.
@@ -148,8 +153,34 @@ fn run(game: &Game, replay: Option<Replay>, games: u64, flags: &[(&str, String)]
     };
     let mut message = format!("at step {}: {}\n  input:{input}", found.failure.step, found.failure.message);
     let requests = &found.failure.requests;
-    if !requests.is_empty() {
+    if found.failure.host != Default::default() || !requests.is_empty() {
         message += "\n  faults:";
+    }
+    if let Some(load) = found.failure.host.missing_load {
+        message += &format!("\n    Persistence.load #{load}: simulate a missing save");
+    }
+    if let Some(delay) = found.failure.host.late_preload {
+        let unit = if delay.late == 1 { "step" } else { "steps" };
+        message += &format!("\n    Effect.preloadThen #{} callback delayed by {} {unit}", delay.request, delay.late);
+    }
+    if let Some(job) = found.failure.host.failed_job {
+        message += &format!("\n    worker job #{job} failed");
+    }
+    if let Some(attempt) = found.failure.host.refused_connection {
+        message += &format!("\n    connection attempt #{attempt} failed");
+    }
+    if let Some(conn) = found.failure.host.connection {
+        let unit = |steps| if steps == 1 { "step" } else { "steps" };
+        if conn.late > 0 {
+            message += &format!("\n    connection #{} opens {} {} late", conn.attempt, conn.late, unit(conn.late));
+        } else if conn.disconnect_after == 0 {
+            message += &format!("\n    connection #{} opens", conn.attempt);
+        }
+        if conn.disconnect_after > 0 {
+            message += &format!("\n    connection #{} disconnects after {} {}", conn.attempt, conn.disconnect_after, unit(conn.disconnect_after));
+        }
+    }
+    if !requests.is_empty() {
         // An edited game may send fewer than its replay has faults for.
         let sent: Vec<_> = found.faults.iter().filter(|f| f.request as usize <= requests.len()).collect();
         for fault in &sent {
@@ -175,11 +206,7 @@ fn run(game: &Game, replay: Option<Replay>, games: u64, flags: &[(&str, String)]
     emit(Event::Diagnostic {
         severity: Severity::Error,
         code: functor_lang::Code::PlayFailed,
-        file: None,
-        line: None,
-        col: None,
-        end_line: None,
-        end_col: None,
+        at: None,
         message,
         source_line: None,
         related: Vec::new(),

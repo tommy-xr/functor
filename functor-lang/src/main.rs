@@ -116,6 +116,9 @@ fn main() {
         for report in &reports {
             let (file, line, _col) = project.sources.resolve(report.span.start);
             let at = format!("{}:{line}", file.path.display());
+            if let Some(steps) = report.max_case_steps {
+                println!("{at}: max observed steps per case: {steps}");
+            }
             match &report.outcome {
                 functor_lang::ExpectOutcome::Pass => println!("{at}: ok"),
                 functor_lang::ExpectOutcome::Fail(detail) => {
