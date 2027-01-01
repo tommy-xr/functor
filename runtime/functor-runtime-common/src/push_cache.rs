@@ -90,7 +90,7 @@ impl PushCache {
         // Discard a retired watcher's partial data, keeping any distinct
         // replacement. An explicit unload ends every transfer.
         pushes.retain(|s| session.is_some() && Some(s.session) != *running && Some(s.session) != session);
-        self.publish_progress(&pushes);
+        self.retire_progress(&pushes);
         *running = session;
         if session.is_none() {
             *self.lifetime.lock().unwrap() = Arc::new(());
@@ -146,6 +146,14 @@ impl PushCache {
     // The frame loop reads a small snapshot without waiting on a multipart copy.
     pub fn progress(&self) -> Option<crate::load_status::Transfer> {
         *self.progress.lock().unwrap()
+    }
+
+    // Finishing one upload is not activity on a stalled sibling.
+    fn retire_progress(&self, pushes: &[Stage]) {
+        let mut shown = self.progress.lock().unwrap();
+        if shown.is_some_and(|p| !pushes.iter().any(|s| s.progress.sequence == p.sequence)) {
+            *shown = None;
+        }
     }
 
     fn publish_progress(&self, pushes: &[Stage]) {
@@ -268,7 +276,7 @@ impl PushCache {
             transfer
         };
         guard.retain(|s| s.session != session);
-        self.publish_progress(&guard);
+        self.retire_progress(&guard);
         Ok(StagedAssets { lifetime, session, live, paths, changed })
     }
 }

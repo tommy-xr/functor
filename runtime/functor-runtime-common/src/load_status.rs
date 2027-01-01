@@ -67,7 +67,7 @@ pub struct Facts {
     pub game: bool,
     /// The most recently active staged upload, if any.
     pub transfer: Option<Transfer>,
-    /// Project files and bytes received since the process started.
+    /// Legacy files and bytes received since the process started.
     pub files: u64,
     pub bytes: u64,
     /// What the push in flight will send, when it said.

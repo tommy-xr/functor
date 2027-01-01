@@ -968,7 +968,11 @@ fn handle_launch(mut stream: TcpStream, tx: &mpsc::Sender<DebugRequest>, launch:
                 respond_text(&mut stream, cors_origin, 409, "Conflict", "stale legacy upload");
                 return Some(());
             }
-            ASSET_BYTES.fetch_add(body.len() as u64, std::sync::atomic::Ordering::Relaxed);
+            // Staged uploads have their own counters. Even a rejected
+            // late part would otherwise wake the legacy progress card.
+            if stage.is_none() {
+                ASSET_BYTES.fetch_add(body.len() as u64, std::sync::atomic::Ordering::Relaxed);
+            }
             if let (None, Ok(Some(files)), Ok(Some(bytes))) =
                 (stage, query_number::<u64>(query, "push_files"), query_number::<u64>(query, "push_bytes"))
             {
@@ -1007,7 +1011,6 @@ fn handle_launch(mut stream: TcpStream, tx: &mpsc::Sender<DebugRequest>, launch:
                     .and_then(|cache| cache.upload(admission, &asset.path, asset.bytes));
                 match result {
                     Ok(()) => {
-                        ASSET_FILES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                         respond_text(&mut stream, cors_origin, 200, "OK", "staged");
                     }
                     Err(error) => respond_text(&mut stream, cors_origin, 409, "Conflict", &error),
@@ -1382,7 +1385,7 @@ const MANIFEST_BATCH_BYTES: usize = 64 * 1024 * 1024;
 
 static ASSET_FILES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
-/// Files `POST /reload-asset` has received in this process (not those a
+/// Legacy files `POST /reload-asset` has received in this process (not those a
 /// push's manifest installed from the cache).
 pub fn asset_files_received() -> u64 {
     ASSET_FILES.load(std::sync::atomic::Ordering::Relaxed)
@@ -1399,7 +1402,7 @@ pub fn push_announced() -> Option<Push> {
     *PUSH.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-/// Bytes `POST /reload-asset` has received in this process, parts of an
+/// Legacy bytes `POST /reload-asset` has received in this process, parts of an
 /// unfinished upload included: a shell's "receiving" progress.
 pub fn asset_bytes_received() -> u64 {
     ASSET_BYTES.load(std::sync::atomic::Ordering::Relaxed)

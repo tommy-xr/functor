@@ -117,6 +117,9 @@ impl Candidate {
         if self.session() != session.id {
             return Err("assets belong to another session".into());
         }
+        // Claim at start, too. A newer sync can retire this candidate
+        // between delivery to the shell and the load request.
+        let _claim = self.assets.lifetime.upgrade().ok_or("superseded before load")?;
         self.reader.begin(Some(session));
         Ok(self.reader.clone())
     }

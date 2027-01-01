@@ -3578,7 +3578,7 @@ mod tests {
         let query = format!("stage=16&upload=7&total={}&offset=0", stale.len());
         assert_eq!(super::post_asset(&addr, &stale[..14], true, &query).unwrap().0, 409);
         part(14, b"alpha", 14);
-        assert_eq!(cache.progress(), Some(replacement));
+        assert!(cache.progress().is_none(), "do not revive a stalled replacement");
         part(15, b"bravo", 14);
         assert!(cache.progress().is_none());
         drop(batch);
@@ -3649,11 +3649,19 @@ mod tests {
             assert_eq!(super::post_asset_manifest(&addr, &[], &suffix).unwrap().0, 200);
             batches.try_recv().unwrap()
         };
+        let before = functor_runtime_common::debug_http::asset_bytes_received();
+        assert_eq!(super::post_asset(&addr, &stale[..14], true, &query).unwrap().0, 409);
+        assert!(cache.progress().is_none());
+        assert_eq!(functor_runtime_common::debug_http::asset_bytes_received(), before);
         let waiting = sync(19);
         cache.set_running(None);
         assert!(Candidate::new(waiting, &active).is_err());
         // Deliver an older completed batch after the newer sync was acknowledged.
+        let ready = Candidate::new(sync(24), &active).unwrap();
         let delayed = sync(20);
+        assert!(ready.start(functor_runtime_common::debug_protocol::ProjectSession {
+            id: 24, entry_dir: String::new(),
+        }).is_err());
         // Pause another replacement before 21 takes ownership and 22 starts.
         let mut early = std::net::TcpStream::connect(other).unwrap();
         write!(early, "POST /push-manifest?stage=23 HTTP/1.1\r\nHost: localhost\r\nContent-Length: {}\r\n\r\n", body.len()).unwrap();
