@@ -361,7 +361,9 @@ pub const DEBUG_PROTOCOL_SERVICE: &str = "functor debug runtime";
 /// 77 adds bounded contact transitions to `GET /physics`.
 ///
 /// 78 adds optional XR body joints to sampled and injected input and body_tracking to XrConfig.
-pub const DEBUG_PROTOCOL_VERSION: u32 = 78;
+///
+/// 79 stages session-tagged asset manifests until the corresponding Quest load succeeds.
+pub const DEBUG_PROTOCOL_VERSION: u32 = 79;
 
 /// A launcher supplies a fresh id for its child. Public, not a credential.
 pub const LAUNCH_ID_ENV: &str = "FUNCTOR_DEBUG_LAUNCH_ID";
@@ -1797,6 +1799,8 @@ pub struct ProjectSession {
 /// What a `/load-project` declares besides its entry role.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct LoadHost {
+    /// The new game requires the uploads staged for this session.
+    pub staged: bool,
     /// The host session serving missing files (`session=N&dir=src`).
     pub session: Option<ProjectSession>,
     /// The project's name (`name=`), which a headset reports over its link.
@@ -1809,9 +1813,12 @@ pub const MAX_PROJECT_NAME_BYTES: usize = 128;
 /// Split `session`/`dir`/`name` off a `/load-project` query, returning the
 /// rest (the entry role, for [`parse_entry_role_query`]).
 pub fn take_load_host(query: &str) -> Result<(LoadHost, String), String> {
+    let mut staged = false;
     let (mut id, mut dir, mut name, mut rest) = (None, None, None, Vec::new());
     for pair in query.split('&').filter(|pair| !pair.is_empty()) {
         match pair.split_once('=') {
+            Some(("staged", "1")) if !staged => staged = true,
+            Some(("staged", _)) => return Err("expected staged=1 once".into()),
             Some(("session", value)) if id.is_none() => {
                 id = Some(
                     value
@@ -1852,7 +1859,10 @@ pub fn take_load_host(query: &str) -> Result<(LoadHost, String), String> {
         }
         None => None,
     };
-    Ok((LoadHost { session, name }, rest.join("&")))
+    if staged && session.is_none() {
+        return Err("staged assets need a session".into());
+    }
+    Ok((LoadHost { session, name, staged }, rest.join("&")))
 }
 
 /// `value` for a query string: everything but unreserved ASCII
@@ -2149,10 +2159,11 @@ pub enum DebugRequest {
     /// `POST /reset`: start the running program over from its `init`.
     Reset(Sender<Result<String, String>>),
     /// `Err` (409) on runtimes that read the project from disk.
-    ProjectFileRequests(Sender<Result<ProjectFileRequests, String>>),
+    ProjectFileRequests(Option<u64>, Sender<Result<ProjectFileRequests, String>>),
     /// `Err` (409) for a stale session or an unrequested path.
     ProjectFileReply(ProjectFileReply, Sender<Result<String, String>>),
     ReloadAsset(ProjectAsset, Sender<Result<String, String>>),
+    StageAssets(crate::push_cache::StagedAssets, Sender<Result<String, String>>),
     SyncAssets(ProjectAssetPaths, Sender<Result<String, String>>),
     Rewind(u64, Sender<Result<String, String>>),
     /// `POST /seek`: show this recorded state frame, paused, keeping the future.
@@ -2215,7 +2226,7 @@ impl DebugRequest {
             DebugRequest::ProjectFileRequests(..) => "GET /project-files",
             DebugRequest::ProjectFileReply(..) => "POST /project-files",
             DebugRequest::ReloadAsset(..) => "POST /reload-asset",
-            DebugRequest::SyncAssets(..) => "POST /sync-assets",
+            DebugRequest::StageAssets(..) | DebugRequest::SyncAssets(..) => "POST /sync-assets",
             DebugRequest::Rewind(..) => "POST /rewind",
             DebugRequest::Seek(..) => "POST /seek",
             DebugRequest::Camera(..) => "POST /camera",
@@ -2281,6 +2292,7 @@ mod tests {
             take_load_host("prefix=&session=7&dir=src"),
             Ok((
                 LoadHost {
+                    staged: false,
                     session: session(7, "src/"),
                     name: None
                 },
@@ -2291,6 +2303,7 @@ mod tests {
             take_load_host("session=7&dir="),
             Ok((
                 LoadHost {
+                    staged: false,
                     session: session(7, ""),
                     name: None
                 },
@@ -2311,6 +2324,7 @@ mod tests {
             take_load_host(&named),
             Ok((
                 LoadHost {
+                    staged: false,
                     session: None,
                     name: Some("my game & co/vé".to_string())
                 },

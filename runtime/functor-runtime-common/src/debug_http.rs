@@ -235,6 +235,13 @@ fn handle_launch(mut stream: TcpStream, tx: &mpsc::Sender<DebugRequest>, launch:
         path
     };
 
+    let stage = match query_number::<u64>(query, "stage") {
+        Ok(id) => id,
+        Err(error) => {
+            respond_text(&mut stream, cors_origin, 400, "Bad Request", &error);
+            return Some(());
+        }
+    };
     match (method, path) {
         ("OPTIONS", path) if is_protocol_path(path) => respond_bytes(
             &mut stream,
@@ -963,6 +970,18 @@ fn handle_launch(mut stream: TcpStream, tx: &mpsc::Sender<DebugRequest>, launch:
                     return Some(());
                 }
             };
+            if let Some(id) = stage {
+                let result = crate::push_cache::installed().ok_or_else(|| "no push cache".to_string())
+                    .and_then(|cache| cache.upload(id, &asset.path, asset.bytes));
+                match result {
+                    Ok(()) => {
+                        ASSET_FILES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        respond_text(&mut stream, cors_origin, 200, "OK", "staged");
+                    }
+                    Err(error) => respond_text(&mut stream, cors_origin, 409, "Conflict", &error),
+                }
+                return Some(());
+            }
             // Kept by content when the push named it and its bytes are the
             // ones named.
             if let Some(cache) = crate::push_cache::installed() {
@@ -977,7 +996,8 @@ fn handle_launch(mut stream: TcpStream, tx: &mpsc::Sender<DebugRequest>, launch:
         }
         ("GET", "/project-files") => {
             let (resp_tx, resp_rx) = mpsc::channel();
-            if tx.send(DebugRequest::ProjectFileRequests(resp_tx)).is_err() {
+            let session = query_number::<u64>(query, "session").ok().flatten();
+            if tx.send(DebugRequest::ProjectFileRequests(session, resp_tx)).is_err() {
                 return runtime_gone(&mut stream, cors_origin);
             }
             match recv(resp_rx) {
@@ -1077,6 +1097,16 @@ fn handle_launch(mut stream: TcpStream, tx: &mpsc::Sender<DebugRequest>, launch:
             }
             // Without a cache (desktop), everything is asked for.
             let cache = crate::push_cache::installed();
+            if let Some(id) = stage {
+                let result = cache.ok_or_else(|| "no push cache".to_string())
+                    .and_then(|cache| cache.stage(id, manifest));
+                match result {
+                    Ok(answer) => respond_bytes(&mut stream, cors_origin, 200, "OK", "application/json",
+                        &serde_json::to_vec(&answer).unwrap()),
+                    Err(error) => respond_text(&mut stream, cors_origin, 409, "Conflict", &error),
+                }
+                return Some(());
+            }
             let (held, mut answer) = match &cache {
                 Some(cache) => cache.begin(&manifest),
                 None => (Vec::new(), Default::default()),
@@ -1170,7 +1200,21 @@ fn handle_launch(mut stream: TcpStream, tx: &mpsc::Sender<DebugRequest>, launch:
                 return Some(());
             }
             let (resp_tx, resp_rx) = mpsc::channel();
-            if tx.send(DebugRequest::SyncAssets(paths, resp_tx)).is_err() {
+            let request = if let Some(id) = stage {
+                let live = query.split('&').any(|p| p == "live=1");
+                let result = crate::push_cache::installed().ok_or_else(|| "no push cache".to_string())
+                    .and_then(|cache| cache.finish(id, live, paths));
+                match result {
+                    Ok(assets) => DebugRequest::StageAssets(assets, resp_tx),
+                    Err(error) => {
+                        respond_text(&mut stream, cors_origin, 409, "Conflict", &error);
+                        return Some(());
+                    }
+                }
+            } else {
+                DebugRequest::SyncAssets(paths, resp_tx)
+            };
+            if tx.send(request).is_err() {
                 return runtime_gone(&mut stream, cors_origin);
             }
             respond_result(&mut stream, cors_origin, recv(resp_rx), "asset sync")
@@ -2080,7 +2124,7 @@ Content-Length: {}\r\n\r\n{body}",
         let (client, server, rx) =
             serve("GET /project-files HTTP/1.1\r\nHost: localhost\r\n\r\n".into());
         match rx.recv().unwrap() {
-            DebugRequest::ProjectFileRequests(response) => response
+            DebugRequest::ProjectFileRequests(_, response) => response
                 .send(Ok(ProjectFileRequests {
                     session: 5,
                     requests: vec![ProjectFileRequest {

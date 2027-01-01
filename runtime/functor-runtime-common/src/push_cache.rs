@@ -52,10 +52,93 @@ fn is_hash(name: &str) -> bool {
     name.len() == 64 && name.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
+/// One in-flight manifest. A path is private to the push, while identical
+/// bytes can be shared by any path in any project.
+struct Stage {
+    session: u64,
+    files: HashMap<String, (String, u64)>,
+    blobs: HashMap<String, Arc<[u8]>>,
+}
+
+/// All changed files plus the complete set of paths to keep.
+#[derive(Debug)]
+pub struct StagedAssets {
+    pub session: u64,
+    pub live: bool,
+    pub paths: HashSet<String>,
+    pub changed: HashMap<String, Arc<[u8]>>,
+}
+
+impl PushCache {
+    pub fn stage(&self, session: u64, manifest: Manifest) -> Result<ManifestAnswer, String> {
+        // A rapid project switch can reuse uploads still queued for disk.
+        self.settle();
+        let mut stage = Stage { session, files: HashMap::new(), blobs: HashMap::new() };
+        let mut missing = Vec::new();
+        let mut sizes = HashMap::new();
+        for file in manifest.files {
+            if !is_hash(&file.hash) || stage.files.insert(file.path, (file.hash.clone(), file.size)).is_some() {
+                return Err("invalid hash or duplicate asset path".into());
+            }
+            if let Some(size) = sizes.insert(file.hash.clone(), file.size) {
+                if size != file.size {
+                    return Err("inconsistent sizes for shared content".into());
+                }
+                continue;
+            }
+            if let Some(bytes) = self.get(&file.hash, file.size) {
+                stage.blobs.insert(file.hash, bytes.into());
+            } else {
+                missing.push(file.hash);
+            }
+        }
+        *self.staged.lock().unwrap() = Some(stage);
+        Ok(ManifestAnswer { missing })
+    }
+
+    pub fn upload(self: &Arc<Self>, session: u64, path: &str, bytes: Vec<u8>) -> Result<(), String> {
+        // Hash off the frame thread, before either the live project or the
+        // persistent cache can see bytes changed since the manifest.
+        let hash = sha256_hex(&bytes);
+        let mut guard = self.staged.lock().unwrap();
+        let stage = guard.as_mut().filter(|s| s.session == session).ok_or("stale upload")?;
+        if !matches!(stage.files.get(path), Some((expected, size)) if expected == &hash && *size == bytes.len() as u64) {
+            return Err(format!("unexpected asset or content changed during push: {path}"));
+        }
+        let bytes: Arc<[u8]> = bytes.into();
+        stage.blobs.insert(hash.clone(), bytes.clone());
+        drop(guard);
+        let cache = self.clone();
+        self.later(Box::new(move || {
+            if let Err(error) = cache.write_verified(&hash, &bytes) {
+                log::warn!("push cache: {error}");
+            }
+        }));
+        Ok(())
+    }
+
+    pub fn finish(&self, session: u64, live: bool, paths: Vec<String>) -> Result<StagedAssets, String> {
+        let mut guard = self.staged.lock().unwrap();
+        let stage = guard.as_ref().filter(|s| s.session == session).ok_or("stale manifest")?;
+        let paths: HashSet<_> = paths.into_iter().collect();
+        if (!live && paths.len() != stage.files.len()) || !stage.files.keys().all(|p| paths.contains(p)) {
+            return Err("asset manifest changed during push".into());
+        }
+        let mut changed = HashMap::new();
+        for (path, (hash, _)) in &stage.files {
+            let bytes = stage.blobs.get(hash).ok_or_else(|| format!("missing upload for {path}"))?;
+            changed.insert(path.clone(), bytes.clone());
+        }
+        *guard = None;
+        Ok(StagedAssets { session, live, paths, changed })
+    }
+}
+
 pub struct PushCache {
     dir: PathBuf,
     cap: u64,
     /// Path → hash for the push in flight: what an upload must hash to.
+    staged: Mutex<Option<Stage>>,
     expected: Mutex<HashMap<String, String>>,
     writer: Mutex<Option<std::sync::mpsc::Sender<Box<dyn FnOnce() + Send>>>>,
     /// Bytes held, once counted.
@@ -64,7 +147,7 @@ pub struct PushCache {
 
 impl PushCache {
     pub fn new(dir: PathBuf, cap: u64) -> PushCache {
-        PushCache { dir, cap, expected: Mutex::new(HashMap::new()), writer: Mutex::new(None), held: Mutex::new(None) }
+        PushCache { dir, cap, staged: Mutex::new(None), expected: Mutex::new(HashMap::new()), writer: Mutex::new(None), held: Mutex::new(None) }
     }
 
     fn entry(&self, hash: &str) -> Option<PathBuf> {
@@ -91,11 +174,15 @@ impl PushCache {
     /// Keep `bytes` under `hash`. Refused, with nothing written, unless they
     /// hash to it.
     pub fn put(&self, hash: &str, bytes: &[u8]) -> Result<(), String> {
-        let path = self.entry(hash).ok_or_else(|| format!("not a sha256: {hash:?}"))?;
         let actual = sha256_hex(bytes);
         if actual != hash {
             return Err(format!("the file hashes to {actual}, not the {hash} its push named"));
         }
+        self.write_verified(hash, bytes)
+    }
+
+    fn write_verified(&self, hash: &str, bytes: &[u8]) -> Result<(), String> {
+        let path = self.entry(hash).ok_or_else(|| format!("not a sha256: {hash:?}"))?;
         let write = || -> std::io::Result<()> {
             std::fs::create_dir_all(&self.dir)?;
             let partial = self.dir.join(format!("{hash}.partial"));

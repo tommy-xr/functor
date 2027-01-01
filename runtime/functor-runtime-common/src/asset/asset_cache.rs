@@ -165,12 +165,16 @@ impl AssetCache {
     /// decodes from this warm byte cache instead of touching Android's
     /// filesystem.
     pub fn replace_uploaded(&self, path: &str, bytes: Vec<u8>) -> bool {
+        self.replace_shared_upload(path, bytes.into())
+    }
+
+    pub(crate) fn replace_shared_upload(&self, path: &str, bytes: Arc<[u8]>) -> bool {
         let changed = {
             let mut cache = self.bytes_cache.lock().unwrap();
             if cache.get(path).is_some_and(|current| **current == *bytes) {
                 false
             } else {
-                cache.insert(path.to_string(), bytes.into());
+                cache.insert(path.to_string(), bytes);
                 true
             }
         };

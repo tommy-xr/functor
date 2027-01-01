@@ -1422,7 +1422,7 @@ fn leaves_picture(req: &debug_server::DebugRequest) -> bool {
             | Spikes(_)
             | InputLog(..)
             | Project(_)
-            | ProjectFileRequests(_)
+            | ProjectFileRequests(..)
             | NetOutbound(_)
     )
 }
@@ -1762,6 +1762,9 @@ fn service_debug_request(
             let status = if changed { "reloaded" } else { "unchanged" };
             let _ = resp.send(Ok(format!("{status} asset {}", asset.path)));
         }
+        debug_server::DebugRequest::StageAssets(_, resp) => {
+            let _ = resp.send(Err("staging requires the Quest runtime".into()));
+        }
         debug_server::DebugRequest::SyncAssets(paths, resp) => {
             let current: HashSet<String> = paths.into_iter().collect();
             let removed = asset_cache.retain_uploaded(&current);
@@ -1808,7 +1811,7 @@ fn service_debug_request(
             }
             let _ = resp.send(result);
         }
-        debug_server::DebugRequest::ProjectFileRequests(resp) => {
+        debug_server::DebugRequest::ProjectFileRequests(_, resp) => {
             let _ = resp.send(Err(DESKTOP_READS_FILES.to_string()));
         }
         debug_server::DebugRequest::ProjectFileReply(_, resp) => {

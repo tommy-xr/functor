@@ -36,7 +36,7 @@ use functor_runtime_common::debug_protocol::{
     CaptureError, Captured, DebugRequest, DisplayRefreshRate, InputCommand, MirrorSnapshot, RuntimeState,
     RuntimeView, RuntimeViewport, PickCommand, PickHand, ProjectSession,
 };
-use functor_runtime_common::device_files::DeviceFiles;
+use functor_runtime_common::device_files::{Candidate, DeviceFiles};
 use functor_runtime_common::environment_depth::EnvironmentDepthSource;
 use functor_runtime_common::frame_telemetry::{us, FrameRecord, FrameTelemetry};
 use functor_runtime_common::functor_lang_game_embedded::{FunctorLangEmbeddedGame, NativePlatform};
@@ -962,6 +962,8 @@ struct DebugLoopState {
     loading_game: bool,
     /// Keep the current voices if a replacement fails to load.
     audio_session_changed: bool,
+    candidate: Option<Candidate>,
+    loading_staged: bool,
     running_session: Option<ProjectSession>,
     failed_load_at: Option<Instant>,
     fetched_for_retry: bool,
@@ -1012,7 +1014,12 @@ impl DebugLoopState {
     }
 
     /// A `/load-project` ended: which program runs now, or why it failed.
-    fn loaded(&mut self, result: &Result<String, String>, name: Option<String>, audio: &mut audio::Audio, sim: &mut SimDriver, files: &DeviceFiles) {
+    fn loaded(&mut self, result: &Result<String, String>, name: Option<String>, audio: &mut audio::Audio, sim: &mut SimDriver, files: &DeviceFiles, scene: &SceneContext) {
+        if std::mem::take(&mut self.loading_staged) && result.is_ok() {
+            for path in self.candidate.take().expect("staged load").commit(files) {
+                scene.evict_asset(&path);
+            }
+        }
         match result {
             Ok(_) => {
                 link::set_project(name);
@@ -1545,6 +1552,20 @@ desktop runtime's --headless/--debug-port path"
             });
         }
         DebugRequest::LoadProject(files, role, host, response) => {
+            let candidate = if host.staged {
+                let reader = debug.candidate.as_ref().ok_or_else(|| "no staged assets".to_string())
+                    .and_then(|c| c.start(host.session.clone().expect("validated staged session")));
+                match reader {
+                    Ok(reader) => Some(reader),
+                    Err(error) => {
+                        let _ = response.send(Err(error));
+                        return;
+                    }
+                }
+            } else {
+                None
+            };
+            debug.loading_staged = candidate.is_some();
             // An empty load unloads: the boot scene, under the plain
             // contract, and no uploads (a desktop app stopping the game here).
             // Reported over the link once the load lands.
@@ -1566,17 +1587,25 @@ desktop runtime's --headless/--debug-port path"
             let already_changed = debug.audio_session_changed;
             debug.failed_load_at = None;
             // Cancel queued reads before the reader can see the next host.
-            if previous != host.session || host.session.is_none() {
-                audio.player.retry_reads();
-                debug.audio_session_changed = true;
+            if !debug.loading_staged {
+                debug.candidate = None;
+                if previous != host.session || host.session.is_none() {
+                    audio.player.retry_reads();
+                    debug.audio_session_changed = true;
+                }
+                device_files.begin(host.session);
+            } else if debug.audio_session_changed {
+                debug.resume_project(audio, device_files);
             }
-            device_files.begin(host.session);
             // The load job evaluates off the frame: the loading screen draws
             // until it lands, and the request is answered then.
             let (done, landed) = mpsc::channel();
             let begun = sim.call(move |g| {
                 functor_runtime_common::protocol::load_with_role(g, role, |g| {
-                    g.begin_load_project(&files)
+                    match candidate {
+                        Some(reader) => reader.during_load(|| g.begin_load_project(&files)),
+                        None => g.begin_load_project(&files),
+                    }
                 })
                 .map(|status| {
                     let pending = g.load_pending();
@@ -1602,7 +1631,7 @@ desktop runtime's --headless/--debug-port path"
                 }
                 done => {
                     let result = launch(done.map(|(status, _)| status), Start::Load, session, sim, clock, debug, asset_cache, scene_context, passthrough, environment_depth);
-                    debug.loaded(&result, name, audio, sim, device_files);
+                    debug.loaded(&result, name, audio, sim, device_files, scene_context);
                     let _ = response.send(result);
                 }
             }
@@ -1621,10 +1650,32 @@ desktop runtime's --headless/--debug-port path"
             log::info!("{status} project asset '{}'", asset.path);
             let _ = response.send(Ok(format!("{status} asset {}", asset.path)));
         }
-        DebugRequest::ProjectFileRequests(response) => {
-            let _ = response.send(Ok(device_files.requests()));
+        DebugRequest::StageAssets(assets, response) => {
+            let result = if debug.pending_load.is_some() {
+                Err("a project is loading".to_string())
+            } else if assets.live {
+                device_files.apply_edit(assets).map(|paths| {
+                    for path in paths {
+                        evict_upload(&path);
+                    }
+                    "synced live assets".to_string()
+                })
+            } else {
+                debug.candidate = Some(Candidate::new(assets));
+                Ok("staged project assets".to_string())
+            };
+            let _ = response.send(result);
+        }
+        DebugRequest::ProjectFileRequests(session, response) => {
+            let reader = debug.candidate.as_ref().filter(|c| Some(c.session()) == session)
+                .map_or(device_files, |c| c.reader.as_ref());
+            let _ = response.send(Ok(reader.requests()));
         }
         DebugRequest::ProjectFileReply(reply, response) => {
+            if let Some(candidate) = debug.candidate.as_ref().filter(|c| c.session() == reply.session) {
+                let _ = response.send(candidate.reader.accept(reply).map(|(status, _)| status));
+                return;
+            }
             let path = reply.path.clone();
             let missing = matches!(reply.status, functor_runtime_common::debug_protocol::ProjectFileStatus::Missing { .. });
             let result = device_files.accept(reply).map(|(status, locator)| {
@@ -2360,7 +2411,7 @@ pub fn android_main(app: AndroidApp) {
                 // A second host must not change the reader under a load job.
                 // Keep only the newest waiting push and service other routes.
                 if let DebugRequest::LoadProject(_, _, host, _) = &request {
-                    if deferred_load.is_some() || (debug.pending_load.is_some() && host.session != device_files.session()) {
+                    if deferred_load.is_some() || (debug.pending_load.is_some() && (host.staged || debug.loading_staged || host.session != device_files.session())) {
                         if let Some((DebugRequest::LoadProject(_, _, _, reply), _)) =
                             deferred_load.replace((request, via_link))
                         {
@@ -2401,7 +2452,7 @@ pub fn android_main(app: AndroidApp) {
         if let Some(result) = landed {
             let result = launch(result, Start::Load, &session, &mut sim, &mut clock, &mut debug, &asset_cache, &scene_context, &passthrough, &environment_depth);
             if let Some((response, _, name)) = debug.pending_load.take() {
-                debug.loaded(&result, name, &mut audio, &mut sim, &device_files);
+                debug.loaded(&result, name, &mut audio, &mut sim, &device_files, &scene_context);
                 let _ = response.send(result);
             }
         }
