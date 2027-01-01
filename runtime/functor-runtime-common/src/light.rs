@@ -281,7 +281,8 @@ pub fn pack_lights(lights: &[Light]) -> LightUniforms {
         }
         u.baked[i] = light.is_baked() as i32;
         // Skip only a dark suffix so the shadow index and light cap stay stable.
-        if u.colors[c3..c3 + 3] != [0.0; 3] {
+        // Static materials treat an empty light list as unlit. Keep one dark slot.
+        if i == 0 || u.colors[c3..c3 + 3] != [0.0; 3] {
             u.count = (i + 1) as i32;
         }
     }
@@ -639,7 +640,9 @@ mod tests {
 
         let mut lights = vec![off; MAX_LIGHTS];
         lights.push(dim);
-        assert_eq!(pack_lights(&lights).count, 0);
+        let dark = pack_lights(&lights);
+        assert_eq!(dark.count, 1);
+        assert_eq!(dark.colors, [0.0; 3 * MAX_LIGHTS]);
     }
 
     #[test]
