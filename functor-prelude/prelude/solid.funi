@@ -203,7 +203,7 @@ let toScene : (t) => Scene.t
 
 /// The enclosed volume in cubic millimetres: the sum of a group's pieces, so
 /// overlaps count twice.
-let volume : (t) => float
+let volume : (t) => float ensures result >= 0.0
 /// The bounding box of the exported mesh.
 let bounds : (t) => bounds
 /// Where a ray first meets a solid: the point, the surface's outward unit

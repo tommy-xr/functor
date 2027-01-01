@@ -8894,6 +8894,31 @@ in this file (they quote `90deg` / `1.5rad` / `0.5s` / `500ms`) and this list to
         );
     }
 
+    #[test]
+    fn nonnegative_measurements_check_the_real_host() {
+        for (module, name, call, expected) in [
+            ("Vec3", "length", "Vec3.length(Vec3.make(3.0, 4.0, 0.0))", 5.0),
+            ("Vec3", "distance", "Vec3.distance(Vec3.make(1.0, 2.0, 3.0), Vec3.make(1.0, 2.0, 3.0))", 0.0),
+            ("Solid", "volume", "Solid.volume(Solid.box(2.0, 3.0, 4.0))", 24.0),
+        ] {
+            let src = format!("let main = () => {call}");
+            let value = eval_with_prelude(&src).unwrap();
+            assert!(matches!(value, Value::Number(n) if n == expected), "{call}: {value}");
+
+            // Invert only this declaration to prove the host call runs the check.
+            let mut modules = functor_prelude::modules();
+            let (_, interface) = modules.iter_mut().find(|(m, _)| m == module).unwrap();
+            let line = interface.lines().find(|s| s.starts_with(&format!("let {name} :"))).unwrap();
+            *interface = interface.replace(line, &line.replace("result >= 0.0", "result < 0.0"));
+            let project = functor_lang::project::load_sources_with_prelude(
+                vec![("game.fun".into(), src)], &modules,
+            ).unwrap_or_else(|e| panic!("{}", e.message));
+            let failure = functor_lang::run_with_host(&project.module, Tracing::Off, &mut FunctorHost)
+                .err().unwrap_or_else(|| panic!("{call} missed its inverted check"));
+            assert!(failure.error.message.contains(&format!("contract of `{module}.{name}` failed")));
+        }
+    }
+
     /// Evaluate a `main` under the prelude WITH the engine's `.funi`
     /// interfaces linked, so unit suffixes and their operators resolve —
     /// `eval` above lowers one bare source, where no `unit` is declared.
