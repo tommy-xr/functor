@@ -46,6 +46,8 @@ pub struct ExpectCase {
     pub cause: Option<ProjectError>,
     /// The final failing view, preceded by any numeric sweep.
     pub frames: Vec<crate::Frame>,
+    /// Worst completed property body in evaluator steps.
+    pub max_case_steps: Option<u64>,
 }
 
 /// Every expect in the project, in source order.
@@ -181,6 +183,7 @@ pub fn run_with_media(project: &functor_lang::project::Project, media: bool) -> 
                 failure,
                 cause,
                 frames: view_frames(views),
+                max_case_steps: report.max_case_steps,
             }
         })
         .collect();

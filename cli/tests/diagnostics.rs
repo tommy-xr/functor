@@ -54,6 +54,16 @@ const ONE: &str = r#"{"language": "functor-lang", "entry": "game.fun"}"#;
 const GAME: &str = "let init = 0.0\nlet tick = (m, dt, tts) => m\nlet draw = (m, tts) => 0.0\n";
 
 #[test]
+fn test_reports_the_largest_completed_property_body() {
+    let src = "let inc = (n) => n + 1.0\n\
+        expect forall (x in [1.0]) => inc(inc(x)) > x\n\
+        expect false\n";
+    let events = json_events("test", ONE, &[("game.fun", src)]);
+    assert!(events.iter().any(|event| event["type"] == "info" && event["message"].as_str()
+        .is_some_and(|s| s.ends_with("game.fun:2: max observed steps per case: 2"))));
+}
+
+#[test]
 fn build_reports_a_code_and_a_range() {
     let build = |src: &str| events("build", ONE, &[("game.fun", src)]);
     assert_eq!(build("let = 3\n"), ["diagnostic parse.unexpected-token 1:5 1:6", "error"]);
