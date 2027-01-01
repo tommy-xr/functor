@@ -247,7 +247,7 @@ fn handle_launch(mut stream: TcpStream, tx: &mpsc::Sender<DebugRequest>, launch:
         let owner = crate::push_cache::installed().and_then(|cache| cache.running());
         let error = if stage.is_none() && owner.is_some() {
             Some("unload the staged project before using an older sender")
-        } else if live && (stage.is_none() || (path != "/push-manifest" && stage != owner)) {
+        } else if stage.is_some() && path != "/push-manifest" && live != (stage == owner) {
             Some("stale asset edit")
         } else {
             None
@@ -952,6 +952,12 @@ fn handle_launch(mut stream: TcpStream, tx: &mpsc::Sender<DebugRequest>, launch:
                     return Some(());
                 }
             };
+            let legacy = crate::push_cache::installed().filter(|_| stage.is_none());
+            let admission = legacy.as_ref().map(|cache| cache.legacy_guard());
+            if matches!(admission, Some(None)) {
+                respond_text(&mut stream, cors_origin, 409, "Conflict", "stale legacy upload");
+                return Some(());
+            }
             ASSET_BYTES.fetch_add(body.len() as u64, std::sync::atomic::Ordering::Relaxed);
             if let (None, Ok(Some(files)), Ok(Some(bytes))) =
                 (stage, query_number::<u64>(query, "push_files"), query_number::<u64>(query, "push_bytes"))
@@ -973,6 +979,7 @@ fn handle_launch(mut stream: TcpStream, tx: &mpsc::Sender<DebugRequest>, launch:
                     return Some(());
                 }
             };
+            drop(admission);
             let asset = match debug_protocol::decode_project_asset(body) {
                 Ok(asset) => asset,
                 Err(error) => {
@@ -1130,7 +1137,13 @@ fn handle_launch(mut stream: TcpStream, tx: &mpsc::Sender<DebugRequest>, launch:
                 return Some(());
             }
             let (held, mut answer) = match &cache {
-                Some(cache) => cache.begin(&manifest),
+                Some(cache) => {
+                    let Some(_guard) = cache.legacy_guard() else {
+                        respond_text(&mut stream, cors_origin, 409, "Conflict", "stale legacy manifest");
+                        return Some(());
+                    };
+                    cache.begin(&manifest)
+                }
                 None => (Vec::new(), Default::default()),
             };
             // What it holds installs as an upload would, without counting as

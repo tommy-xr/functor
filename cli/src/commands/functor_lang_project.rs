@@ -3539,13 +3539,14 @@ mod tests {
         // Both hosts use the same upload ID, path and size. Finishing one
         // must leave the other host's partial envelope intact.
         let part = |id, data: &[u8], offset| {
-            let suffix = format!("?stage={id}");
+            let live = if id == 14 { "&live=1" } else { "" };
+            let suffix = format!("?stage={id}{live}");
             if offset == 0 {
                 let hash = push_cache::sha256_hex(data);
                 super::post_push_manifest(&addr, &[&a[0]], &[hash], &suffix).unwrap();
             }
             let body = encode_project_asset("loop.wav", data).unwrap();
-            let query = format!("stage={id}&upload=7&total={}&offset={offset}", body.len());
+            let query = format!("stage={id}{live}&upload=7&total={}&offset={offset}", body.len());
             let slice = if offset == 0 { &body[..14] } else { &body[offset..] };
             assert_eq!(super::post_asset(&addr, slice, true, &query).unwrap().0, 200);
             if offset != 0 {
@@ -3557,6 +3558,8 @@ mod tests {
         };
         cache.set_running(Some(14));
         part(14, b"alpha", 0);
+        let conflict = super::post_push_manifest(&addr, &[], &[], "?stage=14");
+        assert!(conflict.is_err(), "replacement cannot reuse the watcher ID");
         part(16, b"abort", 0); // replacement disconnects mid-file
         part(15, b"bravo", 0);
         // A delayed first part cannot evict the winning replacement.
@@ -3587,6 +3590,34 @@ mod tests {
         assert_eq!(super::post_asset_manifest(&addr, &[], "").unwrap().0, 409);
         cache.set_running(None);
         assert_eq!(legacy_part(14), 409);
+        // A completed HTTP batch can still be waiting in the shell queue.
+        use functor_runtime_common::{asset::AssetCache, device_files::{Candidate, DeviceFiles}};
+        let active = DeviceFiles::new(std::sync::Arc::new(AssetCache::new()), None, 0);
+        let sync = || {
+            super::post_push_manifest(&addr, &[], &[], "?stage=19").unwrap();
+            assert_eq!(super::post_asset_manifest(&addr, &[], "?stage=19").unwrap().0, 200);
+            batches.try_recv().unwrap()
+        };
+        let waiting = sync();
+        cache.set_running(None);
+        assert!(Candidate::new(waiting, &active).is_err());
+        assert!(Candidate::new(sync(), &active).is_ok());
+
+        // Legacy requests sent just before the new game took ownership.
+        for (route, body) in [
+            ("push-manifest", br#"{"files":[]}"#.as_slice()),
+            ("reload-asset?upload=17&total=100&offset=0", b"abcd".as_slice()),
+        ] {
+            let mut pending = std::net::TcpStream::connect(other).unwrap();
+            write!(pending, "POST /{route} HTTP/1.1\r\nHost: localhost\r\nContent-Length: {}\r\n\r\n", body.len()).unwrap();
+            pending.write_all(&body[..1]).unwrap();
+            cache.set_running(Some(19));
+            pending.write_all(&body[1..]).unwrap();
+            let mut response = String::new();
+            pending.read_to_string(&mut response).unwrap();
+            assert!(response.starts_with("HTTP/1.1 409"), "{response}");
+            cache.set_running(None);
+        }
         let query = format!("stage=17&upload=7&total={}&offset=14", stale.len());
         assert_eq!(super::post_asset(&addr, &stale[14..], true, &query).unwrap().0, 409);
         assert_eq!(super::post_asset(&addr, &stale, true, "").unwrap().0, 200);

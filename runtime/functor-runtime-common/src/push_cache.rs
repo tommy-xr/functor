@@ -66,6 +66,8 @@ struct Stage {
 /// All changed files plus the complete set of paths to keep.
 #[derive(Debug)]
 pub struct StagedAssets {
+    // A completed batch may still be queued on the way to the Quest loop.
+    pub(crate) lifetime: std::sync::Weak<()>,
     pub session: u64,
     pub live: bool,
     pub paths: HashSet<String>,
@@ -80,9 +82,19 @@ impl PushCache {
         // replacement. An explicit unload ends every transfer.
         pushes.retain(|s| session.is_some() && Some(s.session) != *running);
         *running = session;
+        if session.is_none() {
+            *self.lifetime.lock().unwrap() = Arc::new(());
+        }
         self.end();
         #[cfg(not(target_arch = "wasm32"))]
         crate::debug_http::clear_legacy_push();
+    }
+
+    // Keep legacy admission and mutation together. Never wait for a
+    // frame-thread response while holding this guard.
+    pub(crate) fn legacy_guard(&self) -> Option<std::sync::MutexGuard<'_, Option<u64>>> {
+        let guard = self.running.lock().unwrap();
+        guard.is_none().then_some(guard)
     }
 
     pub fn running(&self) -> Option<u64> {
@@ -127,8 +139,8 @@ impl PushCache {
         // supersede an abandoned replacement, never the watcher's push.
         let running = self.running();
         // Ownership can change while the listener reads the body or disk.
-        if live && Some(session) != running {
-            return Err("stale asset edit".into());
+        if live != (Some(session) == running) {
+            return Err("stale edit or replacement needs a fresh session".into());
         }
         pushes.retain(|s| s.session != session && (Some(session) == running || Some(s.session) == running));
         pushes.push(stage);
@@ -158,6 +170,9 @@ impl PushCache {
 
     pub fn finish(&self, session: u64, live: bool, paths: Vec<String>) -> Result<StagedAssets, String> {
         let mut guard = self.staged.lock().unwrap();
+        if live != (self.running() == Some(session)) {
+            return Err("stale asset manifest".into());
+        }
         let stage = guard.iter().find(|s| s.session == session).ok_or("stale manifest")?;
         let paths: HashSet<_> = paths.into_iter().collect();
         if (!live && paths.len() != stage.files.len()) || !stage.files.keys().all(|p| paths.contains(p)) {
@@ -169,7 +184,8 @@ impl PushCache {
             changed.insert(path.clone(), bytes.clone());
         }
         guard.retain(|s| s.session != session);
-        Ok(StagedAssets { session, live, paths, changed })
+        let lifetime = Arc::downgrade(&self.lifetime.lock().unwrap());
+        Ok(StagedAssets { lifetime, session, live, paths, changed })
     }
 }
 
@@ -177,6 +193,7 @@ pub struct PushCache {
     dir: PathBuf,
     cap: u64,
     running: Mutex<Option<u64>>,
+    lifetime: Mutex<Arc<()>>,
     staged: Mutex<Vec<Stage>>,
     /// Path → hash for a legacy push.
     expected: Mutex<HashMap<String, String>>,
@@ -187,7 +204,7 @@ pub struct PushCache {
 
 impl PushCache {
     pub fn new(dir: PathBuf, cap: u64) -> PushCache {
-        PushCache { dir, cap, running: Mutex::new(None), staged: Mutex::new(Vec::new()), expected: Mutex::new(HashMap::new()), writer: Mutex::new(None), held: Mutex::new(None) }
+        PushCache { dir, cap, running: Mutex::new(None), lifetime: Mutex::new(Arc::new(())), staged: Mutex::new(Vec::new()), expected: Mutex::new(HashMap::new()), writer: Mutex::new(None), held: Mutex::new(None) }
     }
 
     fn entry(&self, hash: &str) -> Option<PathBuf> {

@@ -94,6 +94,9 @@ pub struct Candidate {
 
 impl Candidate {
     pub fn new(assets: StagedAssets, active: &DeviceFiles) -> Result<Self, String> {
+        if assets.lifetime.upgrade().is_none() {
+            return Err("project unloaded before asset delivery".into());
+        }
         // One file proxy serves one session. A replacement must not intercept
         // the running project's requests, even if the replacement fails.
         if active.session().is_some_and(|s| s.id == assets.session) {
@@ -145,7 +148,7 @@ impl StagedAssets {
 impl DeviceFiles {
     pub fn apply_edit(&self, assets: StagedAssets) -> Result<Vec<String>, String> {
         let state = self.lock();
-        if !assets.live || state.session.as_ref().map(|s| s.id) != Some(assets.session) {
+        if assets.lifetime.upgrade().is_none() || !assets.live || state.session.as_ref().map(|s| s.id) != Some(assets.session) {
             return Err("asset edit belongs to another session".into());
         }
         Ok(assets.install(&self.pushed))
@@ -585,8 +588,7 @@ mod tests {
         cache.set_running(Some(1));
 
         assert!(read(&active, "pending").is_err());
-        cache.stage(1, false, a()).unwrap();
-        assert!(Candidate::new(cache.finish(1, false, paths()).unwrap(), &active).is_err());
+        assert!(cache.stage(1, false, a()).is_err());
         assert_eq!(active.requests().requests[0].path, "pending");
 
         // B has a different loop but reuses A's content under a third name.
@@ -618,8 +620,8 @@ mod tests {
         let again = Candidate::new(cache.finish(3, false, paths()).unwrap(), &active).unwrap();
         again.start(session(3, "")).unwrap();
         again.commit(&active);
-        cache.stage(2, false, Manifest::default()).unwrap();
-        assert!(active.apply_edit(cache.finish(2, true, vec![]).unwrap()).is_err());
+        cache.set_running(Some(3));
+        assert!(cache.stage(2, true, Manifest::default()).is_err());
         assert_eq!(read(&active, "loop.wav").unwrap(), b"a");
         assert_eq!(read(&active, "copy.wav").unwrap(), b"a");
     }
