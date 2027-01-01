@@ -78,8 +78,16 @@ impl Mesh {
             i
         }
 
-        // Join shared indices so even interleaved faces use one origin per shell.
-        let mut parent: Vec<_> = (0..self.vertices.len() as u32).collect();
+        // Triangle soup can repeat a vertex under different indices.
+        // Match exact positions, treating negative and positive zero alike.
+        let mut positions = HashMap::new();
+        let mut parent = Vec::with_capacity(self.vertices.len());
+        for (i, vertex) in self.vertices.iter().enumerate() {
+            let key = vertex.map(|x| (x + 0.0).to_bits());
+            parent.push(*positions.entry(key).or_insert(i as u32));
+        }
+
+        // Join each face's vertices, regardless of triangle order.
         for &[a, b, c] in &self.triangles {
             let [a, b, c] = [a, b, c].map(|i| root(&mut parent, i));
             let first = a.min(b).min(c);

@@ -657,6 +657,19 @@ mod tests {
     }
 
     #[test]
+    fn signed_volume_accepts_unshared_triangle_vertices() {
+        let cube = Solid::Box { size: [1.0; 3] }.mesh().unwrap();
+        let mut soup = Mesh::default();
+        for face in cube.triangles {
+            let base = soup.vertices.len() as u32;
+            soup.vertices
+                .extend(face.map(|i| cube.vertices[i as usize]));
+            soup.triangles.push([base, base + 1, base + 2]);
+        }
+        assert_eq!(soup.volume(), 1.0);
+    }
+
+    #[test]
     fn disconnected_shells_keep_their_own_volume_origin() {
         let mut pair = arc(Solid::Box {
             size: [1024.0, 0.03125, 0.03125],
