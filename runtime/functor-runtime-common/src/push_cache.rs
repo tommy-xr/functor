@@ -92,6 +92,7 @@ impl PushCache {
         *running = session;
         if session.is_none() {
             *self.lifetime.lock().unwrap() = Arc::new(());
+            *self.last_replacement.lock().unwrap() = None;
         }
         self.end();
         #[cfg(not(target_arch = "wasm32"))]
@@ -206,8 +207,15 @@ impl PushCache {
             let bytes = stage.blobs.get(hash).ok_or_else(|| format!("missing upload for {path}"))?;
             changed.insert(path.clone(), bytes.clone());
         }
+        // A later complete replacement supersedes even a batch waiting
+        // for delivery on the other listener. Live edits are incremental.
+        let lifetime = if live {
+            self.lifetime()
+        } else {
+            *self.last_replacement.lock().unwrap() = Some(stage.identity.clone());
+            transfer
+        };
         guard.retain(|s| s.session != session);
-        let lifetime = self.lifetime();
         Ok(StagedAssets { lifetime, session, live, paths, changed })
     }
 }
@@ -217,6 +225,7 @@ pub struct PushCache {
     cap: u64,
     running: Mutex<Option<u64>>,
     lifetime: Mutex<Arc<()>>,
+    last_replacement: Mutex<Option<Arc<()>>>,
     staged: Mutex<Vec<Stage>>,
     /// Path → hash for a legacy push.
     expected: Mutex<HashMap<String, String>>,
@@ -227,7 +236,16 @@ pub struct PushCache {
 
 impl PushCache {
     pub fn new(dir: PathBuf, cap: u64) -> PushCache {
-        PushCache { dir, cap, running: Mutex::new(None), lifetime: Mutex::new(Arc::new(())), staged: Mutex::new(Vec::new()), expected: Mutex::new(HashMap::new()), writer: Mutex::new(None), held: Mutex::new(None) }
+        PushCache {
+            dir, cap,
+            running: Mutex::new(None),
+            lifetime: Mutex::new(Arc::new(())),
+            last_replacement: Mutex::new(None),
+            staged: Mutex::new(Vec::new()),
+            expected: Mutex::new(HashMap::new()),
+            writer: Mutex::new(None),
+            held: Mutex::new(None),
+        }
     }
 
     fn entry(&self, hash: &str) -> Option<PathBuf> {

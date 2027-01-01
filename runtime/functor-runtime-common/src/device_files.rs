@@ -95,7 +95,7 @@ pub struct Candidate {
 impl Candidate {
     pub fn new(assets: StagedAssets, active: &DeviceFiles) -> Result<Self, String> {
         if assets.lifetime.upgrade().is_none() {
-            return Err("project unloaded before asset delivery".into());
+            return Err("project unloaded or superseded before asset delivery".into());
         }
         // One file proxy serves one session. A replacement must not intercept
         // the running project's requests, even if the replacement fails.

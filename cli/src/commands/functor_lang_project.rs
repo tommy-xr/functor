@@ -3634,15 +3634,24 @@ mod tests {
         // A completed HTTP batch can still be waiting in the shell queue.
         use functor_runtime_common::{asset::AssetCache, device_files::{Candidate, DeviceFiles}};
         let active = DeviceFiles::new(std::sync::Arc::new(AssetCache::new()), None, 0);
-        let sync = || {
-            super::post_push_manifest(&addr, &[], &[], "?stage=19").unwrap();
-            assert_eq!(super::post_asset_manifest(&addr, &[], "?stage=19").unwrap().0, 200);
+        let sync = |id| {
+            let suffix = format!("?stage={id}");
+            super::post_push_manifest(&addr, &[], &[], &suffix).unwrap();
+            assert_eq!(super::post_asset_manifest(&addr, &[], &suffix).unwrap().0, 200);
             batches.try_recv().unwrap()
         };
-        let waiting = sync();
+        let waiting = sync(19);
         cache.set_running(None);
         assert!(Candidate::new(waiting, &active).is_err());
-        assert!(Candidate::new(sync(), &active).is_ok());
+        // Deliver an older completed batch after the newer sync was acknowledged.
+        let delayed = sync(20);
+        let winner = Candidate::new(sync(21), &active).unwrap();
+        assert!(Candidate::new(delayed, &active).is_err());
+        winner.start(functor_runtime_common::debug_protocol::ProjectSession {
+            id: 21, entry_dir: String::new(),
+        }).unwrap();
+        winner.commit(&active);
+        assert_eq!(active.session().unwrap().id, 21);
 
         // Legacy requests sent just before the new game took ownership.
         for (route, body) in [
