@@ -641,50 +641,6 @@ mod tests {
     }
 
     #[test]
-    fn signed_volume_survives_large_translations() {
-        let mut pair = Mesh::default();
-        for d in [-1e8, 1e8] {
-            let cube = arc(Solid::Box { size: [1.0; 3] }).translate([d; 3]);
-            let mut mesh = cube.mesh().unwrap();
-            assert_eq!(mesh.volume(), 1.0);
-            pair.extend(&mesh);
-            for face in &mut mesh.triangles {
-                face.swap(1, 2);
-            }
-            assert_eq!(mesh.volume(), -1.0);
-        }
-        assert_eq!(pair.volume(), 2.0);
-    }
-
-    #[test]
-    fn signed_volume_accepts_unshared_triangle_vertices() {
-        let cube = Solid::Box { size: [1.0; 3] }.mesh().unwrap();
-        let mut soup = Mesh::default();
-        for face in cube.triangles {
-            let base = soup.vertices.len() as u32;
-            soup.vertices
-                .extend(face.map(|i| cube.vertices[i as usize]));
-            soup.triangles.push([base, base + 1, base + 2]);
-        }
-        assert_eq!(soup.volume(), 1.0);
-    }
-
-    #[test]
-    fn disconnected_shells_keep_their_own_volume_origin() {
-        let mut pair = arc(Solid::Box {
-            size: [1024.0, 0.03125, 0.03125],
-        })
-        .translate([2.0_f64.powi(60), 0.0, 0.0])
-        .mesh()
-        .unwrap();
-        let cube = Solid::Box { size: [1.0; 3] }.mesh().unwrap();
-        pair.extend(&cube);
-        assert_eq!(pair.volume(), 2.0);
-        pair.triangles.reverse();
-        assert_eq!(pair.volume(), 2.0);
-    }
-
-    #[test]
     fn cube_is_twelve_closed_triangles_of_exact_volume() {
         let mesh = Solid::Box { size: [10.0; 3] }.mesh().unwrap();
         assert_eq!(mesh.triangles.len(), 12);

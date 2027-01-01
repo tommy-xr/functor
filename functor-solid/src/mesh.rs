@@ -67,40 +67,11 @@ impl Mesh {
 
     /// Signed volume (divergence theorem); positive when facing outward.
     pub fn volume(&self) -> f64 {
-        // Each closed shell needs a nearby origin. A distant shell's origin
-        // can round two distinct faces onto the same plane.
-        fn root(parent: &mut [u32], mut i: u32) -> u32 {
-            while parent[i as usize] != i {
-                let next = parent[i as usize];
-                parent[i as usize] = parent[next as usize];
-                i = parent[i as usize];
-            }
-            i
-        }
-
-        // Triangle soup can repeat a vertex under different indices.
-        // Match exact positions, treating negative and positive zero alike.
-        let mut positions = HashMap::new();
-        let mut parent = Vec::with_capacity(self.vertices.len());
-        for (i, vertex) in self.vertices.iter().enumerate() {
-            let key = vertex.map(|x| (x + 0.0).to_bits());
-            parent.push(*positions.entry(key).or_insert(i as u32));
-        }
-
-        // Join each face's vertices, regardless of triangle order.
-        for &[a, b, c] in &self.triangles {
-            let [a, b, c] = [a, b, c].map(|i| root(&mut parent, i));
-            let first = a.min(b).min(c);
-            for i in [a, b, c] {
-                parent[i as usize] = first;
-            }
-        }
         self.triangles
             .iter()
             .map(|&[a, b, c]| {
-                let origin = Vector3::from(self.vertices[root(&mut parent, a) as usize]);
                 let [a, b, c] = [a, b, c].map(|i| Vector3::from(self.vertices[i as usize]));
-                (a - origin).dot((b - a).cross(c - a))
+                a.dot(b.cross(c))
             })
             .sum::<f64>()
             / 6.0
