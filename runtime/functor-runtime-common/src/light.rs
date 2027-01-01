@@ -230,8 +230,7 @@ pub fn pack_lights(lights: &[Light]) -> LightUniforms {
         baked: [0; MAX_LIGHTS],
     };
 
-    for light in lights.iter().take(MAX_LIGHTS) {
-        let i = u.count as usize;
+    for (i, light) in lights.iter().take(MAX_LIGHTS).enumerate() {
         let c3 = i * 3;
         let mut set_color = |col: &[f32; 3], intensity: f32| {
             u.colors[c3..c3 + 3].copy_from_slice(&radiance(*col, intensity));
@@ -281,7 +280,10 @@ pub fn pack_lights(lights: &[Light]) -> LightUniforms {
             }
         }
         u.baked[i] = light.is_baked() as i32;
-        u.count += 1;
+        // Skip only a dark suffix so the shadow index and light cap stay stable.
+        if u.colors[c3..c3 + 3] != [0.0; 3] {
+            u.count = (i + 1) as i32;
+        }
     }
 
     u
@@ -624,6 +626,20 @@ mod tests {
     #[test]
     fn empty_is_zero_count() {
         assert_eq!(pack_lights(&[]).count, 0);
+    }
+
+    #[test]
+    fn trims_dark_tail_without_moving_active_lights() {
+        let off = Light::point(1.0, 2.0, 3.0, 1.0, 1.0, 1.0, 0.0, 10.0);
+        let dim = Light::directional(0.0, -1.0, 0.0, 0.0, 0.0, 1.0, 0.0001);
+        let u = pack_lights(&[off.clone(), dim.clone(), off.clone()]);
+        assert_eq!(u.count, 2);
+        assert_eq!(u.types[1], super::TYPE_DIRECTIONAL);
+        assert!(u.colors[5] > 0.0);
+
+        let mut lights = vec![off; MAX_LIGHTS];
+        lights.push(dim);
+        assert_eq!(pack_lights(&lights).count, 0);
     }
 
     #[test]
