@@ -527,7 +527,7 @@ pub fn run_with_host(
         call_depth: 0,
         fuel: None,
         cancel: None,
-        reported_total: false,
+        skip_total_context: false,
         host_checks: host_checks(module),
         brand_ops: BrandOps::default(),
         brand_ops_complete: true,
@@ -782,7 +782,7 @@ fn eval_expects<T>(
         call_depth: 0,
         fuel: budget.map(Fuel::new),
         cancel: None,
-        reported_total: false,
+        skip_total_context: false,
         host_checks: host_checks(module),
         brand_ops: BrandOps::default(),
         brand_ops_complete: true,
@@ -945,7 +945,7 @@ impl Session {
             call_depth: 0,
             fuel: None,
             cancel: stop.map(|flag| (flag, 0)),
-            reported_total: false,
+            skip_total_context: false,
             host_checks: host_checks(module),
             brand_ops: BrandOps::default(),
             brand_ops_complete: true,
@@ -1019,7 +1019,7 @@ impl Session {
             call_depth: 0,
             fuel: None,
             cancel: stop.map(|flag| (flag, 0)),
-            reported_total: false,
+            skip_total_context: false,
             host_checks: host_checks(module),
             brand_ops: BrandOps::default(),
             brand_ops_complete: true,
@@ -1085,7 +1085,7 @@ impl Session {
             call_depth: 0,
             fuel: None,
             cancel: None,
-            reported_total: false,
+            skip_total_context: false,
             host_checks: host_checks(module),
             brand_ops: BrandOps::default(),
             brand_ops_complete: true,
@@ -1185,7 +1185,7 @@ impl Session {
             call_depth: 0,
             fuel: None,
             cancel: stop.map(|flag| (flag, 0)),
-            reported_total: false,
+            skip_total_context: false,
             host_checks: self.host_checks.clone(),
             brand_ops: self.brand_ops.clone(),
             brand_ops_complete: true,
@@ -1390,8 +1390,8 @@ struct Interp<'h> {
     /// [`CANCEL_POLL`] calls, with the count since. `None` (every frame path)
     /// costs one branch per call.
     cancel: Option<(&'h AtomicBool, u32)>,
-    /// On error, only the innermost total function annotates the cause.
-    reported_total: bool,
+    /// A budget stop, cancellation or inner total failure already explains this unwind.
+    skip_total_context: bool,
     host_checks: HostChecks,
     /// Declared unit operators, keyed by an operand's runtime brand tag
     /// (see [`brand_tag`]). Empty for every program that declares none, and
@@ -2052,7 +2052,10 @@ implementation",
         if let Some(fuel) = &mut self.fuel {
             match fuel.remaining.checked_sub(units) {
                 Some(rest) => fuel.remaining = rest,
-                None => return Err(step_budget_error(fuel.limit, span)),
+                None => {
+                    self.skip_total_context = true;
+                    return Err(step_budget_error(fuel.limit, span));
+                }
             }
         }
         Ok(())
@@ -2066,6 +2069,7 @@ implementation",
         if *calls >= CANCEL_POLL {
             *calls = 0;
             if flag.load(Ordering::Relaxed) {
+                self.skip_total_context = true;
                 return Err(RunError { message: CANCELLED.to_string(), span });
             }
         }
@@ -2075,9 +2079,10 @@ implementation",
     /// Refuse work whose conservative upper bound cannot fit, without
     /// consuming that bound. The operation charges its actual work afterward,
     /// so successful realistic inputs are not double-charged.
-    fn preflight_charge(&self, units: u64, span: Span) -> Result<(), RunError> {
+    fn preflight_charge(&mut self, units: u64, span: Span) -> Result<(), RunError> {
         if let Some(fuel) = self.fuel {
             if fuel.remaining < units {
+                self.skip_total_context = true;
                 return Err(step_budget_error(fuel.limit, span));
             }
         }
@@ -2116,7 +2121,7 @@ implementation",
     /// Refuse an over-budget key sort (and the pass that folds equal keys)
     /// before its first comparison. Returns the bound, which is conservative;
     /// charge the actual comparison work afterward.
-    fn preflight_map_sort(&self, entries: &[(MapKey, Value)], span: Span) -> Result<u64, RunError> {
+    fn preflight_map_sort(&mut self, entries: &[(MapKey, Value)], span: Span) -> Result<u64, RunError> {
         let widest = entries
             .iter()
             .map(|(key, _)| key.comparison_unit_ceiling())
@@ -2229,6 +2234,7 @@ implementation",
             remaining: fuel.remaining,
         };
         if write!(&mut writer, "{value}").is_err() {
+            self.skip_total_context = true;
             return Err(step_budget_error(fuel.limit, span));
         }
         self.fuel.as_mut().expect("fuel was present").remaining = writer.remaining;
@@ -2584,13 +2590,11 @@ implementation",
         let run = |this: &mut Self| {
             let total = clauses.iter().any(|c| c.kind == ClauseKind::Total);
             if total {
-                this.reported_total = false;
+                this.skip_total_context = false;
             }
             this.eval(body, env).map_err(|mut error| {
-                if total && !this.reported_total && !this.out_of_budget(&error)
-                    && !(this.cancel.is_some() && error.message == CANCELLED)
-                {
-                    this.reported_total = true;
+                if total && !this.skip_total_context {
+                    this.skip_total_context = true;
                     error.message = format!("contract of `{function}` failed: `total` — {}", error.message);
                 }
                 error

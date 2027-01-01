@@ -654,16 +654,21 @@ fn total_keeps_an_inner_failure_and_cancellation_distinct() {
 
 #[test]
 fn a_host_message_cannot_suppress_total() {
-    struct Broken;
+    struct Broken(&'static str);
     impl functor_lang::Host for Broken {
         fn provides(&self, path: &str) -> bool { path == "T.fail" }
         fn call(&mut self, _: &str, _: Vec<Value>, span: functor_lang::Span)
             -> Result<functor_lang::HostReturn, functor_lang::RunError>
         {
-            Err(functor_lang::RunError { span, message: "contract of `host` expired".into() })
+            Err(functor_lang::RunError { span, message: self.0.into() })
         }
     }
     let m = module("let main = () total => T.fail(1.0)");
-    let err = functor_lang::run_with_host(&m, Tracing::Off, &mut Broken).err().unwrap();
-    assert!(err.error.message.contains("contract of `main` failed: `total`"), "{}", err.error.message);
+    let stop = std::sync::atomic::AtomicBool::new(false);
+    for msg in ["contract of `host` expired", functor_lang::eval::CANCELLED] {
+        let mut host = Broken(msg);
+        let session = Session::load(&m, &mut host).unwrap_or_else(|f| panic!("{}", f.error.message));
+        let err = session.call_cancellable("main", vec![], &mut host, &stop).err().unwrap();
+        assert!(err.message.contains("contract of `main` failed: `total`"), "{}", err.message);
+    }
 }
