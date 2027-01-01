@@ -85,14 +85,13 @@ required = false
 [[package.metadata.android.uses_permission]]
 name = "com.oculus.permission.HAND_TRACKING"
 
-# Optional native body mirror (debug.functor.body).
+# Optional body input requires both debug.functor.body_input and Xr.bodyTracking.
 [[package.metadata.android.uses_feature]]
 name = "com.oculus.software.body_tracking"
 required = false
 
 [[package.metadata.android.uses_permission]]
 name = "com.oculus.permission.BODY_TRACKING"
-
 
 # Spatial data (`config`'s `Xr.scene`): Horizon exposes
 # XR_META_environment_depth only to apps that declare it.

@@ -6,7 +6,7 @@
 // Use 1 for default fidelity. FIDELITY shows what the runtime delivers.
 // adb shell am force-stop dev.functor.runner
 // Set 0 and restart to return to the baseline.
-// Enable only for trusted games. Debug state and replay include body input.
+// Use a trusted development headset. Local apps can read samples and replay via the unauthenticated debug server.
 // Use USB. Paired desktops require debug.functor.body_link=1 at startup.
 // The XR IK baseline uses head and grips only. Its feet slide with the head.
 let config = Config.create() |> Config.xr(Xr.create() |> Xr.floorLocked(true) |> Xr.bodyTracking(true) |> Xr.refreshRate(120.0))

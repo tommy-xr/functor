@@ -426,7 +426,8 @@ let grab = (s) =>
   when its tracking flag is false. Quest legs are estimates.
   Enable only for trusted games with `adb shell setprop debug.functor.body_input 1`
   and restart the runner (use `high` to request high fidelity, `0` to disable).
-  Samples are visible to game code, debug inspection and replay. The paired
+  Use a trusted development headset. Local apps can read samples and replay
+  through the unauthenticated debug server. The paired
   desktop link stays off unless you also set `debug.functor.body_link` to `1`.
   See `examples/body-mirror`.
   `Camera3D.mapTrackedPose(camera, pose)` maps one into the world as
