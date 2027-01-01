@@ -32,7 +32,7 @@ pub fn execute(
     let replay = replay.map(read_replay).transpose()?;
     let game = load_game(project, loaded)?;
     if let (Some(gif), Some(r)) = (gif, &replay) {
-        let picture = play_test::picture(&game, r.game, &r.acts, &r.faults, r.missing_load).map_err(Error::other)?;
+        let picture = play_test::picture(&game, r.game, &r.acts, &r.faults, r.host).map_err(Error::other)?;
         // Not the game that failed if its code was edited since, or a data
         // file that changes the failure. (An edited image isn't noticed.)
         let picture = picture
@@ -122,7 +122,7 @@ fn run(game: &Game, replay: Option<Replay>, games: u64, flags: &[(&str, String)]
     log::set_max_level(log::LevelFilter::Off);
     let found = match &replay {
         // To the end: an edit may only have put the failure off.
-        Some(r) => play_test::play(game, r.game, &r.acts, &r.faults, r.missing_load, STEPS)
+        Some(r) => play_test::play(game, r.game, &r.acts, &r.faults, r.host, STEPS)
             .map(|failure| failure.map(|failure| Found {
                 game: r.game,
                 failure,
@@ -153,11 +153,15 @@ fn run(game: &Game, replay: Option<Replay>, games: u64, flags: &[(&str, String)]
     };
     let mut message = format!("at step {}: {}\n  input:{input}", found.failure.step, found.failure.message);
     let requests = &found.failure.requests;
-    if found.failure.missing_load.is_some() || !requests.is_empty() {
+    if found.failure.host != Default::default() || !requests.is_empty() {
         message += "\n  faults:";
     }
-    if let Some(load) = found.failure.missing_load {
+    if let Some(load) = found.failure.host.missing_load {
         message += &format!("\n    Persistence.load #{load}: simulate a missing save");
+    }
+    if let Some(delay) = found.failure.host.late_preload {
+        let unit = if delay.late == 1 { "step" } else { "steps" };
+        message += &format!("\n    Effect.preloadThen #{} callback delayed by {} {unit}", delay.request, delay.late);
     }
     if !requests.is_empty() {
         // An edited game may send fewer than its replay has faults for.

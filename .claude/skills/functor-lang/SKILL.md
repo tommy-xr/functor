@@ -871,6 +871,10 @@ at step 5: `invariant` failed — model: { …, health: -5 }
   `Persistence.load` return `Option.None`, game 4 the second, and so on
   across all slots. The next load can still read the saved value. Replays
   that need this fault use version 3 and record the call in `missing_load`.
+- Game 3 delays the first `Effect.preloadThen` callback by 30 extra steps,
+  game 5 the second, and so on. Plain `Effect.preload` has no callback and
+  doesn't count. Shrinking tries shorter delays. Version 4 replays store
+  the callback number and extra steps in `late_preload`.
 - Each of the first 1,800 HTTP requests gets a random fault (later ones fail on
   the next step): a `Net.Failure`, or a `Net.Response` with an error status (HTML
   body), a 200 with an empty body, or a 200 with a garbled one, on the next step
