@@ -982,6 +982,15 @@ measured, but moving it off the render thread does not change FPS. Tagging
 trades the untagged 85–120 FPS swing for a steady 97 FPS; neither holds the
 rate.
 
+### Measuring pixel cost on Quest
+
+Set `adb shell setprop debug.functor.eye_percent 80` and restart the runner
+to use 80% of each recommended eye dimension (64% of the pixels). The same
+scale applies to multiview, two-pass rendering and captures. This also affects
+screen-space terrain LOD. The field of view stays fixed. Use a whole percent
+from 50 to 100. Unset or invalid values use the recommended resolution.
+Restore the previous value and restart after measuring.
+
 ### Both eyes at once (multiview, experimental)
 
 The APK can draw a frame for both eyes with one set of draw calls
@@ -994,7 +1003,8 @@ adb shell am force-stop dev.functor.runner         # then launch / `functor run 
 ```
 
 Shapes, models, materials, instances, text, lights, shadows, fog, skies and terrain
-draw this way. With `Scene.cells`, a portal, a render target,
+draw this way. `Scene.cells` draws the union of rooms visible to either eye.
+With a frame portal, a render target,
 passthrough, environment depth, a close-up (`Frame.withCloseUp`) or one of the shell's own overlays, the whole
 frame draws once per eye as before; the first such frame compiles that way's
 shaders, which can hitch. A pinned foveation level keeps the outer

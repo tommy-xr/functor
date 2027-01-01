@@ -107,6 +107,7 @@ fn supports_scene(scene: &Scene3D) -> bool {
     match scene.obj.resolved() {
         SceneObject::Geometry(_) | SceneObject::Model(_) | SceneObject::Terrain(_) => true,
         SceneObject::Group(children)
+        | SceneObject::Cells(_, children)
         | SceneObject::CastShadows(_, children)
         | SceneObject::Material(_, children)
         | SceneObject::Opacity(_, children)
@@ -114,8 +115,6 @@ fn supports_scene(scene: &Scene3D) -> bool {
         SceneObject::Instanced { template, .. } => supports_scene(template),
         // Draws nothing, whatever it holds.
         SceneObject::Resident(_) => true,
-        // Cells are walked from one eye.
-        SceneObject::Cells(..) => false,
         SceneObject::Shared(_) => unreachable!("resolved above"),
     }
 }
@@ -214,6 +213,48 @@ mod tests {
         assert!(culled(-1.2) && culled(1.2) && culled(3.0));
     }
 
+    #[test]
+    fn cells_draw_the_union_of_both_eyes() {
+        use crate::cells::{tests::room, Cells, CellsData};
+        let cells = Cells::new(CellsData {
+            cells: vec![
+                room([-1.0; 3], [0.0, 1.0, 1.0]),
+                room([0.0, -1.0, -1.0], [1.0; 3]),
+                room([2.0; 3], [3.0; 3]),
+            ],
+            ..Default::default()
+        })
+        .unwrap();
+        let [left, right] = eyes();
+        let context = crate::SceneContext::new();
+        let visible = |x| {
+            let world = Matrix4::from_translation(cgmath::vec3(x, 1.6, -50.0)) * Matrix4::from_scale(2.0);
+            context.walk_cells(&cells, &left[0], &left[1], &world)
+        };
+        assert_eq!(visible(100.0), Some(vec![true, false, false]));
+        context.set_other_eye(OtherEye::new(left, right));
+        assert_eq!(visible(100.0), Some(vec![true, true, false]));
+        assert_eq!(visible(99.95), Some(vec![false, true, false]));
+        assert_eq!(visible(100.04), Some(vec![true, false, false]));
+        assert_eq!(visible(98.0), None); // Right eye outside, no exterior portals.
+    }
+
+    #[test]
+    fn a_doorway_only_in_the_right_frustum_stays_open() {
+        let cells = crate::cells::tests::three_rooms();
+        let context = crate::SceneContext::new();
+        let camera = Camera::look_at([1.0, 1.0, 1.5], [2.0, 1.0, 1.5], [0.0, 1.0, 0.0], Angle::from_degrees(90.0));
+        let view = camera.view_matrix();
+        let left = camera.projection_matrix_from_fov_angles(-0.2, 0.2, -0.8, 0.8);
+        let right = camera.projection_matrix_from_fov_angles(-0.8, 0.8, -0.8, 0.8);
+        let visible = |projection| context.walk_cells(&cells, &projection, &view, &Matrix4::identity()).unwrap();
+        assert!(!visible(left)[1]);
+        let wide = visible(right);
+        assert!(wide[1]);
+        context.set_other_eye(OtherEye::new([left, view], [right, view]));
+        assert_eq!(visible(left), wide);
+    }
+
     fn frame(objects: Vec<SceneObject>) -> Frame {
         let node = |obj| Scene3D { obj, xform: Matrix4::from_scale(1.0) };
         Frame::new(Camera::default(), node(SceneObject::Group(objects.into_iter().map(node).collect())))
@@ -235,8 +276,8 @@ mod tests {
 
         let cells = || SceneObject::Cells(crate::CellsNode::In(vec![0]), vec![cube()]);
         let node = |obj| Scene3D { obj, xform: Matrix4::from_scale(1.0) };
-        assert!(!drawn(cells()));
-        assert!(!drawn(SceneObject::Shared(SceneObject::Group(vec![cube(), node(cells())]).into())));
+        assert!(drawn(cells()));
+        assert!(drawn(SceneObject::Shared(SceneObject::Group(vec![cube(), node(cells())]).into())));
         assert!(drawn(SceneObject::Resident(vec![node(cells())])));
 
         let mut other = frame(vec![cube().obj]);

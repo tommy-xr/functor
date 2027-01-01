@@ -1908,9 +1908,20 @@ pub fn android_main(app: AndroidApp) {
         };
     let xr_actions = XrActions::create(&instance, &session);
 
-    let view_config_views = instance
+    let mut view_config_views = instance
         .enumerate_view_configuration_views(system, xr::ViewConfigurationType::PRIMARY_STEREO)
         .expect("view config views");
+    // Scale both the shared and fallback swapchains for pixel-cost comparisons.
+    if let Some(percent) = system_property("debug.functor.eye_percent")
+        .and_then(|s| s.parse::<u32>().ok())
+        .filter(|p| (50..=100).contains(p))
+    {
+        for view in &mut view_config_views {
+            view.recommended_image_rect_width = view.recommended_image_rect_width * percent / 100;
+            view.recommended_image_rect_height = view.recommended_image_rect_height * percent / 100;
+        }
+        log::info!("eye dimensions at {percent}% of the OpenXR recommendation");
+    }
     // Fail with a clear message rather than XR_ERROR_SWAPCHAIN_FORMAT_UNSUPPORTED.
     let formats = session.enumerate_swapchain_formats().expect("formats");
     assert!(
