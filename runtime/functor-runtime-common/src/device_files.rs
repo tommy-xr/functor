@@ -118,12 +118,17 @@ impl DeviceFiles {
         self.state.lock().unwrap_or_else(|e| e.into_inner())
     }
 
+    pub fn session(&self) -> Option<ProjectSession> {
+        self.lock().session.clone()
+    }
+
     /// A load, from a host session (`run vr`) or none (pushed files only).
     /// Another session forgets what the last one fetched, confirmed or ruled
-    /// missing; the store stays.
-    pub fn begin(&self, session: Option<ProjectSession>) {
+    /// missing; the store stays. Whether it was another.
+    pub fn begin(&self, session: Option<ProjectSession>) -> bool {
         let mut state = self.lock();
-        if state.session.as_ref().map(|s| s.id) != session.as_ref().map(|s| s.id) {
+        let another = state.session != session;
+        if another {
             state.pending.clear();
             state.ready.clear();
             state.confirmed.clear();
@@ -131,6 +136,19 @@ impl DeviceFiles {
             state.missing.clear();
         }
         state.session = session;
+        another
+    }
+
+    /// A failed top-level file read needs the host to answer before retrying.
+    pub fn has_pending_requests(&self) -> bool {
+        !self.lock().pending.is_empty()
+    }
+
+    /// The entry-relative alias used by read() for a nested project's upload.
+    pub fn entry_alias<'a>(&self, locator: &'a str) -> Option<&'a str> {
+        let state = self.lock();
+        let dir = &state.session.as_ref()?.entry_dir;
+        locator.strip_prefix(dir.as_str()).filter(|_| !dir.is_empty())
     }
 
     /// `GET /project-files`; also marks the host as connected.
@@ -345,13 +363,25 @@ fn write_atomically(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()>
 }
 
 impl ProjectReader for DeviceFiles {
+    fn pending(&self, path: &str) -> bool {
+        self.lock().pending.contains_key(path)
+    }
+
     /// What the renderer loads from, under the path it uses.
     fn peek(&self, path: &str) -> Option<Arc<[u8]>> {
         self.pushed.cached_bytes(path)
     }
 
     fn read(&self, path: &str) -> Result<Arc<[u8]>, ProjectReadError> {
+        self.read_if_current(path, &|| true)
+    }
+
+    fn read_if_current(&self, path: &str, current: &dyn Fn() -> bool) -> Result<Arc<[u8]>, ProjectReadError> {
         let mut state = self.lock();
+        // begin() takes the same lock. A retired job cannot ask a new host.
+        if !current() {
+            return Err(ProjectReadError::Unreadable("project changed".into()));
+        }
         let entry_dir = state.session.as_ref().map_or("", |s| &s.entry_dir);
         let pushed = format!("{entry_dir}{path}");
         if self.pushed.exists(&pushed) {
@@ -389,7 +419,7 @@ impl ProjectReader for DeviceFiles {
                     }
                     return Ok(bytes);
                 }
-                Err(_) if still => {
+                Err(_) if still && current() => {
                     // Gone from the store: fetch it again.
                     state.confirmed.remove(path);
                     state.index.files.remove(path);
@@ -460,6 +490,38 @@ mod tests {
             .collect()
     }
 
+    #[test]
+    fn a_retired_sound_cannot_queue_a_read_on_the_next_host() {
+        let cache = Arc::new(AssetCache::new());
+        let files = DeviceFiles::new(cache.clone(), None, DEFAULT_STORE_BYTES);
+        files.begin(Some(session(1, "")));
+        let owner = Arc::new(());
+        let ticket = Arc::downgrade(&owner);
+        drop(owner);
+        files.begin(Some(session(2, "")));
+        let read = |live: &dyn Fn() -> bool| crate::audio::sound_bytes_if_current(&cache, Some(&files), "absent.wav", live);
+        assert!(read(&|| ticket.strong_count() != 0).is_err());
+        assert!(!files.has_pending_requests());
+        assert!(read(&|| true).is_err());
+        assert!(files.has_pending_requests());
+    }
+
+    #[test]
+    fn sounds_use_exact_uploads_then_entry_relative_files() {
+        let pushed = Arc::new(AssetCache::new());
+        let files = DeviceFiles::new(pushed.clone(), None, DEFAULT_STORE_BYTES);
+        files.begin(Some(session(42, "src/")));
+        let sound = |path| crate::audio::sound_bytes(&pushed, Some(&files), path).unwrap();
+        pushed.replace_uploaded("shot.wav", vec![1]);
+        assert_eq!(sound("shot.wav"), vec![1]);
+        pushed.replace_uploaded("src/shot.wav", vec![2]);
+        assert_eq!(sound("shot.wav"), vec![1]);
+        assert_eq!(sound("src/shot.wav"), vec![2]);
+        pushed.replace_uploaded("src/loop.wav", vec![3]);
+        assert_eq!(sound("loop.wav"), vec![3]);
+        assert!(!files.has_pending_requests());
+    }
+
     /// Without a host session it's the pushed files only, as before.
     #[test]
     fn without_a_session_only_pushed_files_read() {
@@ -484,9 +546,12 @@ mod tests {
         pushed.replace_uploaded("src/data.bin", vec![1]);
         let files = DeviceFiles::new(pushed, Some(store.path().into()), DEFAULT_STORE_BYTES);
         files.begin(Some(session(7, "src/")));
+        assert_eq!(files.entry_alias("src/data.bin"), Some("data.bin"));
+        assert_eq!(files.entry_alias("other/data.bin"), None);
         assert_eq!(read(&files, "data.bin"), Ok(vec![1]));
 
         let err = read(&files, "ss2/a.bin").unwrap_err();
+        assert!(files.pending("ss2/a.bin"));
         assert!(err.contains("no `functor run vr` is connected"), "{err}");
         assert!(!files.exists("ss2/b.bin"));
         assert_eq!(

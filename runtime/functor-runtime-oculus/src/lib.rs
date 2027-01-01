@@ -31,9 +31,10 @@ use std::time::Instant;
 
 use android_activity::{AndroidApp, InputStatus, MainEvent, PollEvent};
 use functor_runtime_common::asset::AssetCache;
+use functor_runtime_common::audio::Listener;
 use functor_runtime_common::debug_protocol::{
     CaptureError, Captured, DebugRequest, DisplayRefreshRate, InputCommand, MirrorSnapshot, RuntimeState,
-    RuntimeView, RuntimeViewport, PickCommand, PickHand,
+    RuntimeView, RuntimeViewport, PickCommand, PickHand, ProjectSession,
 };
 use functor_runtime_common::device_files::DeviceFiles;
 use functor_runtime_common::environment_depth::EnvironmentDepthSource;
@@ -54,6 +55,8 @@ use cgmath::{Matrix4, SquareMatrix};
 use khronos_egl as egl;
 use openxr as xr;
 
+mod aaudio;
+mod audio;
 mod battery;
 mod link;
 mod multiview;
@@ -957,6 +960,11 @@ struct DebugLoopState {
     status_follow: functor_runtime_common::link_overlay::Follow,
     /// The load in flight is a game (not the boot scene), and one is running.
     loading_game: bool,
+    /// Keep the current voices if a replacement fails to load.
+    audio_session_changed: bool,
+    running_session: Option<ProjectSession>,
+    failed_load_at: Option<Instant>,
+    fetched_for_retry: bool,
     game: bool,
 }
 
@@ -992,11 +1000,28 @@ impl DebugLoopState {
         self.tell_desktop(Vec::new(), Instant::now());
     }
 
+    fn resume_project(&mut self, audio: &mut audio::Audio, files: &DeviceFiles) {
+        self.failed_load_at = None;
+        self.audio_session_changed = false;
+        // Before the first game there is no reader to restore. Session
+        // zero would make run vr report a restart instead of the load error.
+        if self.game || self.running_session.is_some() {
+            files.begin(self.running_session.clone());
+        }
+        audio.player.retry_reads();
+    }
+
     /// A `/load-project` ended: which program runs now, or why it failed.
-    fn loaded(&mut self, result: &Result<String, String>, name: Option<String>) {
+    fn loaded(&mut self, result: &Result<String, String>, name: Option<String>, audio: &mut audio::Audio, sim: &mut SimDriver, files: &DeviceFiles) {
         match result {
             Ok(_) => {
                 link::set_project(name);
+                self.running_session = files.session();
+                // A full load replaces the model and its completion tokens,
+                // even when the same host retries. Hot reload keeps both.
+                self.audio_session_changed = false;
+                audio.player.resumed(sim.take_one_shots());
+                audio.player.evict_all();
                 self.game = self.loading_game;
                 // Its spot was in the game before.
                 self.visitor = Default::default();
@@ -1006,7 +1031,19 @@ impl DebugLoopState {
                     false => self.load_status.succeeded(),
                 }
             }
-            Err(message) => self.load_status.fail(message.clone(), Instant::now()),
+            Err(message) => {
+                // Keep the failed load's file queue available to run vr. A
+                // compile error with no file requests can roll back immediately.
+                if self.audio_session_changed {
+                    if files.has_pending_requests() {
+                        self.failed_load_at = Some(Instant::now());
+                        self.fetched_for_retry = false;
+                    } else {
+                        self.resume_project(audio, files);
+                    }
+                }
+                self.load_status.fail(message.clone(), Instant::now());
+            }
         }
     }
 
@@ -1182,6 +1219,7 @@ fn service_debug_request(
     eyes: &[EyeTarget],
     session_running: bool,
     asset_cache: &Arc<AssetCache>,
+    audio: &mut audio::Audio,
     device_files: &DeviceFiles,
     scene_context: &SceneContext,
     passthrough: &passthrough::Passthrough,
@@ -1189,6 +1227,13 @@ fn service_debug_request(
     // Arrived through the device link's tunnel.
     via_link: bool,
 ) {
+    let mut evict_upload = |path: &str| {
+        scene_context.evict_asset(path);
+        audio.player.evict_asset(path);
+        if let Some(alias) = device_files.entry_alias(path) {
+            audio.player.evict_asset(alias);
+        }
+    };
     match request {
         DebugRequest::Capture(frame, response) => {
             if !session_running {
@@ -1307,8 +1352,7 @@ fn service_debug_request(
                         xr.mesh = xr.mesh.with_colliders();
                         xr
                     }),
-                    // No audio host on device yet.
-                    audio: None,
+                    audio: Some(functor_runtime_common::audio::one_shot_counts()),
                     load_status,
                     haptics: Some(functor_runtime_common::haptics::counts()),
                     frame_stats,
@@ -1508,7 +1552,7 @@ desktop runtime's --headless/--debug-port path"
             let (files, role, name) = if files.is_empty() {
                 let removed = asset_cache.retain_uploaded(&HashSet::new());
                 for path in &removed {
-                    scene_context.evict_asset(path);
+                    evict_upload(path);
                 }
                 let boot = vec![("boot.fun".to_string(), BOOT_SCENE.to_string())];
                 let plain = functor_runtime_common::functor_lang_producer::EntryRole::Prefix(String::new());
@@ -1518,6 +1562,14 @@ desktop runtime's --headless/--debug-port path"
             };
             // Files the device lacks are asked of this host, if any (before
             // the load reads them).
+            let previous = device_files.session();
+            let already_changed = debug.audio_session_changed;
+            debug.failed_load_at = None;
+            // Cancel queued reads before the reader can see the next host.
+            if previous != host.session || host.session.is_none() {
+                audio.player.retry_reads();
+                debug.audio_session_changed = true;
+            }
             device_files.begin(host.session);
             // The load job evaluates off the frame: the loading screen draws
             // until it lands, and the request is answered then.
@@ -1542,9 +1594,15 @@ desktop runtime's --headless/--debug-port path"
                         let _ = superseded.send(Err("superseded by a newer /load-project".to_string()));
                     }
                 }
+                // A compile error does not supersede the earlier load.
+                Err(message) if debug.pending_load.is_some() => {
+                    device_files.begin(previous);
+                    debug.audio_session_changed = already_changed;
+                    let _ = response.send(Err(message));
+                }
                 done => {
                     let result = launch(done.map(|(status, _)| status), Start::Load, session, sim, clock, debug, asset_cache, scene_context, passthrough, environment_depth);
-                    debug.loaded(&result, name);
+                    debug.loaded(&result, name, audio, sim, device_files);
                     let _ = response.send(result);
                 }
             }
@@ -1557,7 +1615,7 @@ desktop runtime's --headless/--debug-port path"
         DebugRequest::ReloadAsset(asset, response) => {
             let changed = asset_cache.replace_uploaded(&asset.path, asset.bytes);
             if changed {
-                scene_context.evict_asset(&asset.path);
+                evict_upload(&asset.path);
             }
             let status = if changed { "reloaded" } else { "unchanged" };
             log::info!("{status} project asset '{}'", asset.path);
@@ -1567,21 +1625,42 @@ desktop runtime's --headless/--debug-port path"
             let _ = response.send(Ok(device_files.requests()));
         }
         DebugRequest::ProjectFileReply(reply, response) => {
+            let path = reply.path.clone();
+            let missing = matches!(reply.status, functor_runtime_common::debug_protocol::ProjectFileStatus::Missing { .. });
             let result = device_files.accept(reply).map(|(status, locator)| {
-                // A texture that failed to load retries with the new bytes.
+                // Wake the original entry-relative request even on a missing
+                // reply. Uploaded assets also have a project-root locator.
+                // A candidate project's files must not stop running loops.
+                // A successful switch evicts all of them together.
+                if !debug.audio_session_changed {
+                    audio.player.evict_asset(&path);
+                }
                 if let Some(locator) = locator {
                     asset_cache.evict(&locator);
                     scene_context.evict_asset(&locator);
+                    if !debug.audio_session_changed && locator != path {
+                        audio.player.evict_asset(&locator);
+                    }
                 }
                 status
             });
+            if result.is_ok() && debug.failed_load_at.is_some() {
+                // run vr retries if any file arrived, even when the
+                // final reply in the batch was a missing optional file.
+                debug.fetched_for_retry |= !missing;
+                if !debug.fetched_for_retry && !device_files.has_pending_requests() {
+                    debug.resume_project(audio, device_files);
+                } else {
+                    debug.failed_load_at = Some(Instant::now());
+                }
+            }
             let _ = response.send(result);
         }
         DebugRequest::SyncAssets(paths, response) => {
             let current: HashSet<String> = paths.into_iter().collect();
             let removed = asset_cache.retain_uploaded(&current);
             for path in &removed {
-                scene_context.evict_asset(path);
+                evict_upload(path);
                 log::info!("removed project asset '{path}'");
             }
             let _ = response.send(Ok(format!(
@@ -1963,6 +2042,8 @@ pub fn android_main(app: AndroidApp) {
     // A model takes seconds to decode here: off the frame, the headset
     // keeps rendering meanwhile.
     let asset_cache = Arc::new(AssetCache::new().decode_in_background());
+    // Outlives every reload, so its loops play through them.
+    let mut audio = audio::Audio::new(asset_cache.clone());
     // `File.bytes` reads the files `functor run vr` pushed, then those it
     // fetched from the host, kept in app storage across launches.
     let device_files = Arc::new(DeviceFiles::new(
@@ -2102,6 +2183,7 @@ pub fn android_main(app: AndroidApp) {
     // The last rendered frame's predicted display time, for `/frames`'
     // `display_periods`.
     let mut last_display_ns: Option<i64> = None;
+    let mut deferred_load: Option<(DebugRequest, bool)> = None;
     let mut debug = DebugLoopState {
         display_refresh_rate,
         link: debug_link,
@@ -2111,6 +2193,8 @@ pub fn android_main(app: AndroidApp) {
     let mut session_focused = false;
     // The next snapshot's pulses predate a session stop.
     let mut haptics_stale = false;
+    // Frames went by unrendered: the next snapshot's one-shots are old.
+    let mut one_shots_stale = false;
     // The first valid center-eye pose becomes the tracking origin for the
     // authored `Frame.camera`. It survives source reload and session doze so
     // model-driven locomotion and physical room-scale motion remain additive.
@@ -2185,7 +2269,14 @@ pub fn android_main(app: AndroidApp) {
                 }
                 SessionStateChanged(e) => {
                     log::info!("session state: {:?}", e.state());
-                    session_focused = e.state() == xr::SessionState::FOCUSED;
+                    let focused = e.state() == xr::SessionState::FOCUSED;
+                    if focused != session_focused {
+                        if focused {
+                            audio.player.resumed(sim.take_one_shots());
+                        }
+                        audio.set_running(focused);
+                    }
+                    session_focused = focused;
                     if session_focused {
                         passthrough.retry();
                         environment_depth.retry();
@@ -2254,11 +2345,30 @@ pub fn android_main(app: AndroidApp) {
         if !session_running || !session_focused {
             debug.input.xr = None;
         }
+        // A host can disconnect without answering or retrying the load.
+        if debug.failed_load_at.is_some_and(|at| at.elapsed().as_secs() >= 30) {
+            debug.resume_project(&mut audio, &device_files);
+        }
         let mut debug_active = false;
         let receivers = [(debug_rx.as_ref(), false), (link_rx.as_ref(), true)];
         for (rx, via_link) in receivers {
             let Some(rx) = rx else { continue };
-            while let Ok(request) = rx.try_recv() {
+            let ready = debug.pending_load.is_none()
+                && deferred_load.as_ref().is_some_and(|(_, link)| *link == via_link);
+            let first = if ready { deferred_load.take().map(|(load, _)| load) } else { None };
+            for request in first.into_iter().chain(rx.try_iter()) {
+                // A second host must not change the reader under a load job.
+                // Keep only the newest waiting push and service other routes.
+                if let DebugRequest::LoadProject(_, _, host, _) = &request {
+                    if deferred_load.is_some() || (debug.pending_load.is_some() && host.session != device_files.session()) {
+                        if let Some((DebugRequest::LoadProject(_, _, _, reply), _)) =
+                            deferred_load.replace((request, via_link))
+                        {
+                            let _ = reply.send(Err("superseded by a newer /load-project".into()));
+                        }
+                        continue;
+                    }
+                }
                 // A mirror's snapshot is self-contained: no lockstep for it.
                 debug_active |= !matches!(request, DebugRequest::Mirror(_));
                 debug.telemetry.note(request.route());
@@ -2272,6 +2382,7 @@ pub fn android_main(app: AndroidApp) {
                     &eyes,
                     session_running,
                     &asset_cache,
+                    &mut audio,
                     &device_files,
                     &scene_context,
                     &passthrough,
@@ -2290,7 +2401,7 @@ pub fn android_main(app: AndroidApp) {
         if let Some(result) = landed {
             let result = launch(result, Start::Load, &session, &mut sim, &mut clock, &mut debug, &asset_cache, &scene_context, &passthrough, &environment_depth);
             if let Some((response, _, name)) = debug.pending_load.take() {
-                debug.loaded(&result, name);
+                debug.loaded(&result, name, &mut audio, &mut sim, &device_files);
                 let _ = response.send(result);
             }
         }
@@ -2317,6 +2428,10 @@ pub fn android_main(app: AndroidApp) {
         while let Ok(event) = ws_rx.try_recv() {
             functor_runtime_common::net::note_inbound_delivered();
             sim.post(move |g| ws_host::deliver(g, event));
+        }
+        audio.frame(Instant::now());
+        for token in audio.player.finished() {
+            sim.post(move |g| g.audio_push_finished(token as i32));
         }
         // The game's microphone: its recording, and the permission prompt's
         // answer (`Mic.Allowed`).
@@ -2377,6 +2492,7 @@ pub fn android_main(app: AndroidApp) {
         let tracking_valid = view_state.contains(xr::ViewStateFlags::POSITION_VALID)
             && view_state.contains(xr::ViewStateFlags::ORIENTATION_VALID);
         if !tracking_valid {
+            one_shots_stale = true;
             debug.input.xr = None;
             if let Some(client) = &debug.link {
                 debug.voice.pause(client, Instant::now());
@@ -2540,6 +2656,7 @@ pub fn android_main(app: AndroidApp) {
         }
 
         if !xr_frame_state.should_render {
+            one_shots_stale = true;
             if let Some(pages) = &mut web_pages {
                 pages.pause(true);
             }
@@ -2570,6 +2687,10 @@ pub fn android_main(app: AndroidApp) {
         }
 
         let now = Instant::now();
+        // Discard stale shots before the first fresh ticks can add their own.
+        if std::mem::take(&mut one_shots_stale) {
+            audio.player.resumed(sim.take_one_shots());
+        }
         let real_delta = last_frame_at
             .replace(now)
             .map_or(0.0, |last| now.duration_since(last).as_secs_f32());
@@ -2645,7 +2766,7 @@ pub fn android_main(app: AndroidApp) {
                 paused: clock.is_paused(),
                 ui: false,
                 webview: false,
-                audio_scene: false,
+                audio_scene: true,
                 physics_lines: false,
                 conn_commands: true,
             },
@@ -2658,6 +2779,7 @@ pub fn android_main(app: AndroidApp) {
             assets_us: us(assets_ns),
             ..FrameRecord::default()
         };
+        let mut one_shots = Vec::new();
         if let Some(mut fresh) = fresh {
             clock.pause_on_invariant(fresh.invariant_failures);
             for cmd in std::mem::take(&mut fresh.net_commands) {
@@ -2678,6 +2800,7 @@ pub fn android_main(app: AndroidApp) {
             functor_runtime_common::haptics::record(&fresh.haptics, fresh.state_frame(), |pulse| {
                 live && session_focused && xr_actions.pulse(&session, pulse)
             });
+            one_shots = std::mem::take(&mut fresh.audio_commands);
             let foveation = fresh.settings.as_ref().and_then(|settings| settings.xr.foveation);
             if foveation_available && foveation != applied_foveation {
                 apply_foveation(&instance, &session, &eyes, shared.as_ref(), foveation);
@@ -2838,11 +2961,6 @@ images cannot be posed"
             let hz = debug.display_refresh_rate.as_ref().map_or(72.0, |display| display.current);
             pages.render(&scene_context, &frame.web_pages, hz);
         }
-        // No audio host on device yet: its commands were drained into the
-        // snapshot and are dropped with it, so the queue doesn't grow.
-        // Preloads and physics terrain requests are driven above through the
-        // shared asset cache.
-
         let mut captured_eyes = capture_due.then(Vec::new);
         let mut capture_error = None;
 
@@ -2857,18 +2975,20 @@ images cannot be posed"
                 .and_then(|right| TrackingPose::midpoint(left, tracking_pose_from_view(right)))
                 .or_else(|| TrackingPose::midpoint(left, left))
         });
-        let lod_camera = match (tracking_reference, tracked_center) {
-            (Some(reference), Some(center)) => frame.camera.compose_tracked_view(reference, center),
-            _ => frame.camera.clone(),
-        };
+        let lod_camera = frame.camera.at_head(tracking_reference, tracked_center);
+        // Heard from the head, as it is seen.
+        // A loading snapshot may still carry the previous game's loops.
+        if debug.pending_load.is_none() && !debug.audio_session_changed && session_focused {
+            audio.player.frame(
+                Listener::from_camera(&lod_camera),
+                one_shots,
+                snapshot.audio_scene.as_ref(),
+            );
+        } else {
+            audio.player.resumed(one_shots);
+        }
         let eye_camera = |view: &xr::View| {
-            let camera = tracking_reference
-                .map(|reference| {
-                    frame
-                        .camera
-                        .compose_tracked_view(reference, tracking_pose_from_view(view))
-                })
-                .unwrap_or_else(|| frame.camera.clone());
+            let camera = frame.camera.at_head(tracking_reference, Some(tracking_pose_from_view(view)));
             let projection = camera.projection_matrix_from_fov_angles(
                 view.fov.angle_left,
                 view.fov.angle_right,
@@ -3284,6 +3404,7 @@ images cannot be posed"
                 timings.render_ms,
                 timings.sim_wait_ms
             );
+            audio.log();
             if shared.is_some() {
                 log::info!("multiview: {shared_frames} frames drew both eyes at once");
                 shared_frames = 0;

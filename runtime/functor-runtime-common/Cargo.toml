@@ -62,6 +62,9 @@ ts-rs = { version = "12", optional = true, features = ["serde-json-impl"] }
 [dev-dependencies]
 # Throwaway project directories for the headless `expect`-runner tests.
 tempfile = "3"
+# As the Android dependencies below: `audio_mixer`'s tests run on the host.
+rtrb = "0.3"
+symphonia = { version = "0.5", default-features = false, features = ["wav", "pcm", "adpcm", "ogg", "vorbis"] }
 # A localhost server for the remote-asset test.
 tiny_http = "0.12"
 
@@ -77,6 +80,12 @@ reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"
 # Job workers run at utility QoS on macOS, nice 10 on Android (`jobs::Pool`).
 [target.'cfg(any(target_os = "macos", target_os = "android"))'.dependencies]
 libc = "0.2"
+
+# The Quest's sounds (`audio_mixer`): wait-free queues to its audio callback,
+# and decoders for the formats desktop plays.
+[target.'cfg(target_os = "android")'.dependencies]
+rtrb = "0.3"
+symphonia = { version = "0.5", default-features = false, features = ["wav", "pcm", "adpcm", "ogg", "vorbis"] }
 
 # `GET /stream`'s JPEG frames on Apple Silicon: libjpeg-turbo's NEON code takes
 # under half the time of `jpeg-encoder`, which has none. Linked in statically:

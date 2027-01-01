@@ -260,7 +260,17 @@ pub use backend::{project_dir, set_project_root};
 /// stricter: `functor_lang_prelude::path`). Desktop reads the
 /// project directory; the Quest shell installs its pushed-file cache.
 pub trait ProjectReader: Send + Sync {
+    /// A failed read can be waiting for a host reply.
+    fn pending(&self, _path: &str) -> bool {
+        false
+    }
+
     fn read(&self, path: &str) -> Result<std::sync::Arc<[u8]>, ProjectReadError>;
+    /// A background job may expire while waiting for a host reader's lock.
+    /// Readers that queue requests check this before touching the queue.
+    fn read_if_current(&self, path: &str, _current: &dyn Fn() -> bool) -> Result<std::sync::Arc<[u8]>, ProjectReadError> {
+        self.read(path)
+    }
     /// Without reading the file.
     fn exists(&self, path: &str) -> bool;
     /// A renderer path's bytes if at hand; unlike [`Self::read`], never asks

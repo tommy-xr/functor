@@ -117,7 +117,16 @@ pub fn read_local_asset(
     path: &str,
     reader: Option<&dyn crate::storage::ProjectReader>,
 ) -> Result<Vec<u8>, String> {
-    std::fs::read(path).or_else(|e| read_through_project(reader, path, e))
+    read_local_asset_if_current(path, reader, &|| true)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn read_local_asset_if_current(
+    path: &str,
+    reader: Option<&dyn crate::storage::ProjectReader>,
+    current: &dyn Fn() -> bool,
+) -> Result<Vec<u8>, String> {
+    std::fs::read(path).or_else(|e| read_through_project(reader, path, e, current))
 }
 
 /// A project-relative asset missing on disk, read through the project reader
@@ -129,13 +138,14 @@ fn read_through_project(
     reader: Option<&dyn crate::storage::ProjectReader>,
     path: &str,
     disk_error: std::io::Error,
+    current: &dyn Fn() -> bool,
 ) -> Result<Vec<u8>, String> {
     use crate::storage::ProjectReadError;
     let reader = reader
         .filter(|_| crate::debug_protocol::validate_project_asset_path(path).is_ok())
         .ok_or_else(|| format!("{path}: {disk_error}"))?;
     reader
-        .read(path)
+        .read_if_current(path, current)
         .map(|bytes| bytes.to_vec())
         .map_err(|e| match e {
             ProjectReadError::Outside => format!("{path}: resolves outside the project"),
