@@ -850,6 +850,7 @@ impl XrActions {
         };
 
         XrInputSnapshot {
+            body: None,
             head: head.relative_to(reference),
             left: controller(self.left_path, &self.left_grip_space, &self.left_aim_space),
             right: controller(
@@ -883,8 +884,7 @@ const BUILD_LABEL: &str = match option_env!("FUNCTOR_BUILD_LABEL") {
 #[derive(Default)]
 struct DebugLoopState {
     start_body: bool,
-    body_probe: Option<body::Probe>,
-    capture_via_link: bool,
+    body_tracker: Option<body::BodyTracker>,
     /// Preloads from the last pipelined snapshot, for the next frame.
     preloads: Vec<functor_runtime_common::asset::preload::PreloadCommand>,
     frame_count: u64,
@@ -996,8 +996,9 @@ impl DebugLoopState {
     fn loaded(&mut self, result: &Result<String, String>, name: Option<String>) {
         match result {
             Ok(_) => {
-                self.body_probe = None;
-                self.start_body = name.as_deref() == Some("body-mirror");
+                self.body_tracker = None;
+                self.start_body = self.config.is_some_and(|config| config.xr.body_tracking);
+                self.input.xr = None;
                 link::set_project(name);
                 self.game = self.loading_game;
                 // Its spot was in the game before.
@@ -1202,7 +1203,6 @@ fn service_debug_request(
             {
                 let _ = response.send(Err(CaptureError::Busy));
             } else {
-                debug.capture_via_link = via_link;
                 debug.pending_capture = Some((frame, response));
             }
         }
@@ -2424,18 +2424,26 @@ pub fn android_main(app: AndroidApp) {
                 stage_type == xr::ReferenceSpaceType::STAGE,
             )
         });
+        // Both the device owner and the game must opt in. Try once per load.
+        if session_focused && std::mem::take(&mut debug.start_body) && extensions.fb_body_tracking {
+            debug.body_tracker = body::BodyTracker::new(&instance, system, &session, body_mode.as_deref() == Some("high"));
+        }
         debug.input.xr = session_focused
             .then(|| {
                 tracking_reference
                     .zip(center_pose)
                     .map(|(reference, head)| {
-                        xr_actions.sample(
+                        let mut sample = xr_actions.sample(
                             &session,
                             &stage,
                             xr_frame_state.predicted_display_time,
                             reference,
                             head,
-                        )
+                        );
+                        if let Some(tracker) = &mut debug.body_tracker {
+                            sample.body = tracker.sample(&stage, xr_frame_state.predicted_display_time, reference);
+                        }
+                        sample
                     })
             })
             .flatten();
@@ -2691,22 +2699,6 @@ pub fn android_main(app: AndroidApp) {
             .take_if(|(wanted, _)| wanted.is_some_and(|wanted| shown_frame < wanted))
         {
             let _ = response.send(Err(CaptureError::NotYet(shown_frame)));
-        }
-        // Attempt once per sample launch. Never attach a live body to a requested
-        // historical frame or send it through the paired desktop's tunnel.
-        if std::mem::take(&mut debug.start_body) && extensions.fb_body_tracking
-            && functor_runtime_common::runtime_settings::floor_locked_requested(debug.config)
-        {
-            debug.body_probe = body::Probe::new(&instance, system, &session, body_mode.as_deref() == Some("high"));
-        }
-        if debug.body_probe.is_some() {
-            if let Some((_, response)) = debug.pending_capture.take_if(|(frame, _)| {
-                debug.capture_via_link || frame.is_some()
-            }) {
-                let _ = response.send(Err(CaptureError::Unavailable(
-                    "body mirror captures require a local live request".into(),
-                )));
-            }
         }
         let capture_due = debug.pending_capture.is_some();
         // Run the camera feed while `config` asks and `settings` allows; a
@@ -3028,10 +3020,6 @@ images cannot be posed"
         };
 
         let overlaid = reload_look.is_some() || panel.is_some() || wrist.is_some() || ring.is_some() || mark.is_some();
-        // Keep joints out of the game and debug.last_frame.
-        let mirror = debug.body_probe.as_mut().zip(tracking_reference)
-            .filter(|_| session_focused)
-            .map(|(probe, reference)| probe.mirror(&stage, xr_frame_state.predicted_display_time, reference, &frame));
         let render_eye = |camera: &functor_runtime_common::Camera, projection: &Matrix4<f32>, width, height| {
             functor_runtime_common::render_frame_with_projection(
                 &gl,
@@ -3039,7 +3027,7 @@ images cannot be posed"
                 asset_cache.clone(),
                 &scene_context,
                 &shadow_map,
-                mirror.as_ref().unwrap_or(&frame),
+                &frame,
                 camera,
                 projection,
                 &lod_camera,
@@ -3062,7 +3050,6 @@ images cannot be posed"
                 views.len() == 2
                     && shared.matches(eyes[0].samples)
                     && (captured_eyes.is_none() || shared.capture_supported)
-                    && mirror.is_none()
                     && !overlaid
                     && visitor.is_none()
                     && depth_image.is_none()

@@ -1,13 +1,12 @@
-//! Local full-body experiment. Only the eye render receives the joints.
-use cgmath::{InnerSpace, Matrix4, Quaternion, Rotation, Vector3};
+//! Acquire body joints in the same rig space as the head and grips.
 use functor_runtime_common::{
-    text_layout::TextLayout, Frame, MaterialDescription, Scene3D, SceneObject, TrackingPose,
+    BodyFidelity, TrackingPose, XrBodyJoint, XrBodyJoints, XrBodySnapshot,
 };
 use openxr::{self as xr, sys, sys::FullBodyJointMETA as J, sys::Handle as _};
 use std::ptr;
 use sys::BodyTrackingFidelityMETA as Fidelity;
 
-pub struct Probe {
+pub struct BodyTracker {
     ext: xr::raw::BodyTrackingFB,
     tracker: sys::BodyTrackerFB,
     report_fidelity: bool,
@@ -15,7 +14,7 @@ pub struct Probe {
     joints: Vec<sys::BodyJointLocationFB>,
 }
 
-impl Drop for Probe {
+impl Drop for BodyTracker {
     fn drop(&mut self) {
         unsafe {
             (self.ext.destroy_body_tracker)(self.tracker);
@@ -23,7 +22,7 @@ impl Drop for Probe {
     }
 }
 
-impl Probe {
+impl BodyTracker {
     pub fn new(
         instance: &xr::Instance,
         system: xr::SystemId,
@@ -99,13 +98,12 @@ impl Probe {
         }
     }
 
-    pub fn mirror(
+    pub fn sample(
         &mut self,
         stage: &xr::Space,
         time: xr::Time,
         reference: TrackingPose,
-        frame: &Frame,
-    ) -> Frame {
+    ) -> Option<Box<XrBodySnapshot>> {
         let info = sys::BodyJointsLocateInfoFB {
             ty: sys::BodyJointsLocateInfoFB::TYPE,
             next: ptr::null(),
@@ -138,11 +136,6 @@ impl Probe {
         let active = result == sys::Result::SUCCESS
             && bool::from(data.is_active)
             && data.joint_count as usize == joints.len();
-        let mode = match status.fidelity {
-            Fidelity::HIGH => "HIGH",
-            Fidelity::LOW => "LOW",
-            _ => "UNKNOWN",
-        };
         let state = (result, active, status.fidelity);
         if self.last != Some(state) {
             let legs = &joints[J::LEFT_UPPER_LEG.into_raw() as usize..];
@@ -151,175 +144,136 @@ impl Probe {
                     .filter(|j| j.location_flags.contains(flag))
                     .count()
             };
-            log::info!("body: locate {result:?}, active={active}, fidelity={mode}, confidence={}, leg positions valid={} tracked={}",
-                data.confidence, count(xr::SpaceLocationFlags::POSITION_VALID), count(xr::SpaceLocationFlags::POSITION_TRACKED));
+            log::info!("body: locate {result:?}, active={active}, fidelity={:?}, confidence={}, leg positions valid={} tracked={}",
+                status.fidelity, data.confidence, count(xr::SpaceLocationFlags::POSITION_VALID), count(xr::SpaceLocationFlags::POSITION_TRACKED));
             self.last = Some(state);
         }
-        let mut nodes = Vec::with_capacity(45);
-        if active && draw(&mut nodes, joints, reference, data.confidence) {
-            label(&mut nodes, 1.76, format!("FIDELITY {mode}"), CYAN);
-            nodes.push(paint(
-                Scene3D::plane().transform(Matrix4::from_scale(12.0)),
-                [0.075, 0.11, 0.17],
-            ));
-        } else {
-            nodes.push(frame.scene.clone());
-            label(&mut nodes, 1.34, "META   NO BODY SIGNAL".into(), PINK);
+        if !active {
+            return None;
         }
-        Frame {
-            scene: Scene3D {
-                obj: SceneObject::Group(nodes),
-                xform: Matrix4::from_scale(1.0),
+
+        // Map by semantic joint, keeping the vendor's numeric order private.
+        let joint = |id: J| relative_joint(joints[id.into_raw() as usize], reference);
+        Some(Box::new(XrBodySnapshot {
+            confidence: data.confidence,
+            fidelity: match status.fidelity {
+                Fidelity::HIGH => BodyFidelity::High,
+                Fidelity::LOW => BodyFidelity::Low,
+                _ => BodyFidelity::Unknown,
             },
-            ..frame.clone()
-        }
+            joints: XrBodyJoints {
+                root: joint(J::ROOT),
+                hips: joint(J::HIPS),
+                spine_lower: joint(J::SPINE_LOWER),
+                spine_middle: joint(J::SPINE_MIDDLE),
+                spine_upper: joint(J::SPINE_UPPER),
+                chest: joint(J::CHEST),
+                neck: joint(J::NECK),
+                head: joint(J::HEAD),
+                left_shoulder: joint(J::LEFT_SHOULDER),
+                left_scapula: joint(J::LEFT_SCAPULA),
+                left_upper_arm: joint(J::LEFT_ARM_UPPER),
+                left_elbow: joint(J::LEFT_ARM_LOWER),
+                left_wrist_twist: joint(J::LEFT_HAND_WRIST_TWIST),
+                right_shoulder: joint(J::RIGHT_SHOULDER),
+                right_scapula: joint(J::RIGHT_SCAPULA),
+                right_upper_arm: joint(J::RIGHT_ARM_UPPER),
+                right_elbow: joint(J::RIGHT_ARM_LOWER),
+                right_wrist_twist: joint(J::RIGHT_HAND_WRIST_TWIST),
+                left_palm: joint(J::LEFT_HAND_PALM),
+                left_wrist: joint(J::LEFT_HAND_WRIST),
+                left_thumb_metacarpal: joint(J::LEFT_HAND_THUMB_METACARPAL),
+                left_thumb_proximal: joint(J::LEFT_HAND_THUMB_PROXIMAL),
+                left_thumb_distal: joint(J::LEFT_HAND_THUMB_DISTAL),
+                left_thumb_tip: joint(J::LEFT_HAND_THUMB_TIP),
+                left_index_metacarpal: joint(J::LEFT_HAND_INDEX_METACARPAL),
+                left_index_proximal: joint(J::LEFT_HAND_INDEX_PROXIMAL),
+                left_index_intermediate: joint(J::LEFT_HAND_INDEX_INTERMEDIATE),
+                left_index_distal: joint(J::LEFT_HAND_INDEX_DISTAL),
+                left_index_tip: joint(J::LEFT_HAND_INDEX_TIP),
+                left_middle_metacarpal: joint(J::LEFT_HAND_MIDDLE_METACARPAL),
+                left_middle_proximal: joint(J::LEFT_HAND_MIDDLE_PROXIMAL),
+                left_middle_intermediate: joint(J::LEFT_HAND_MIDDLE_INTERMEDIATE),
+                left_middle_distal: joint(J::LEFT_HAND_MIDDLE_DISTAL),
+                left_middle_tip: joint(J::LEFT_HAND_MIDDLE_TIP),
+                left_ring_metacarpal: joint(J::LEFT_HAND_RING_METACARPAL),
+                left_ring_proximal: joint(J::LEFT_HAND_RING_PROXIMAL),
+                left_ring_intermediate: joint(J::LEFT_HAND_RING_INTERMEDIATE),
+                left_ring_distal: joint(J::LEFT_HAND_RING_DISTAL),
+                left_ring_tip: joint(J::LEFT_HAND_RING_TIP),
+                left_little_metacarpal: joint(J::LEFT_HAND_LITTLE_METACARPAL),
+                left_little_proximal: joint(J::LEFT_HAND_LITTLE_PROXIMAL),
+                left_little_intermediate: joint(J::LEFT_HAND_LITTLE_INTERMEDIATE),
+                left_little_distal: joint(J::LEFT_HAND_LITTLE_DISTAL),
+                left_little_tip: joint(J::LEFT_HAND_LITTLE_TIP),
+                right_palm: joint(J::RIGHT_HAND_PALM),
+                right_wrist: joint(J::RIGHT_HAND_WRIST),
+                right_thumb_metacarpal: joint(J::RIGHT_HAND_THUMB_METACARPAL),
+                right_thumb_proximal: joint(J::RIGHT_HAND_THUMB_PROXIMAL),
+                right_thumb_distal: joint(J::RIGHT_HAND_THUMB_DISTAL),
+                right_thumb_tip: joint(J::RIGHT_HAND_THUMB_TIP),
+                right_index_metacarpal: joint(J::RIGHT_HAND_INDEX_METACARPAL),
+                right_index_proximal: joint(J::RIGHT_HAND_INDEX_PROXIMAL),
+                right_index_intermediate: joint(J::RIGHT_HAND_INDEX_INTERMEDIATE),
+                right_index_distal: joint(J::RIGHT_HAND_INDEX_DISTAL),
+                right_index_tip: joint(J::RIGHT_HAND_INDEX_TIP),
+                right_middle_metacarpal: joint(J::RIGHT_HAND_MIDDLE_METACARPAL),
+                right_middle_proximal: joint(J::RIGHT_HAND_MIDDLE_PROXIMAL),
+                right_middle_intermediate: joint(J::RIGHT_HAND_MIDDLE_INTERMEDIATE),
+                right_middle_distal: joint(J::RIGHT_HAND_MIDDLE_DISTAL),
+                right_middle_tip: joint(J::RIGHT_HAND_MIDDLE_TIP),
+                right_ring_metacarpal: joint(J::RIGHT_HAND_RING_METACARPAL),
+                right_ring_proximal: joint(J::RIGHT_HAND_RING_PROXIMAL),
+                right_ring_intermediate: joint(J::RIGHT_HAND_RING_INTERMEDIATE),
+                right_ring_distal: joint(J::RIGHT_HAND_RING_DISTAL),
+                right_ring_tip: joint(J::RIGHT_HAND_RING_TIP),
+                right_little_metacarpal: joint(J::RIGHT_HAND_LITTLE_METACARPAL),
+                right_little_proximal: joint(J::RIGHT_HAND_LITTLE_PROXIMAL),
+                right_little_intermediate: joint(J::RIGHT_HAND_LITTLE_INTERMEDIATE),
+                right_little_distal: joint(J::RIGHT_HAND_LITTLE_DISTAL),
+                right_little_tip: joint(J::RIGHT_HAND_LITTLE_TIP),
+                left_hip: joint(J::LEFT_UPPER_LEG),
+                left_knee: joint(J::LEFT_LOWER_LEG),
+                left_ankle_twist: joint(J::LEFT_FOOT_ANKLE_TWIST),
+                left_ankle: joint(J::LEFT_FOOT_ANKLE),
+                left_foot_subtalar: joint(J::LEFT_FOOT_SUBTALAR),
+                left_foot_transverse: joint(J::LEFT_FOOT_TRANSVERSE),
+                left_foot_ball: joint(J::LEFT_FOOT_BALL),
+                right_hip: joint(J::RIGHT_UPPER_LEG),
+                right_knee: joint(J::RIGHT_LOWER_LEG),
+                right_ankle_twist: joint(J::RIGHT_FOOT_ANKLE_TWIST),
+                right_ankle: joint(J::RIGHT_FOOT_ANKLE),
+                right_foot_subtalar: joint(J::RIGHT_FOOT_SUBTALAR),
+                right_foot_transverse: joint(J::RIGHT_FOOT_TRANSVERSE),
+                right_foot_ball: joint(J::RIGHT_FOOT_BALL),
+            },
+        }))
     }
 }
 
-const CYAN: [f32; 3] = [0.14, 0.95, 1.0];
-const GOLD: [f32; 3] = [1.0, 0.66, 0.21];
-const PINK: [f32; 3] = [1.0, 0.28, 0.52];
-
-fn paint(shape: Scene3D, [r, g, b]: [f32; 3]) -> Scene3D {
-    Scene3D {
-        obj: SceneObject::Material(MaterialDescription::emissive(r, g, b, 1.0), vec![shape]),
-        xform: Matrix4::from_scale(1.0),
+// Only read components OpenXR marked valid. A missing rotation must not
+// hide a valid position, or vice versa.
+fn relative_joint(joint: sys::BodyJointLocationFB, reference: TrackingPose) -> XrBodyJoint {
+    use xr::SpaceLocationFlags as Flags;
+    let flags = joint.location_flags;
+    let mut pose = TrackingPose::IDENTITY;
+    let position = flags.contains(Flags::POSITION_VALID);
+    let orientation = flags.contains(Flags::ORIENTATION_VALID);
+    if position {
+        let p = joint.pose.position;
+        pose.position = [p.x, p.y, p.z];
     }
-}
-
-fn label(nodes: &mut Vec<Scene3D>, y: f32, text: String, color: [f32; 3]) {
-    nodes.push(paint(
-        Scene3D::text(text, TextLayout::MONO).transform(
-            Matrix4::from_translation(Vector3::new(1.65, y, 2.5))
-                * Matrix4::from_angle_y(cgmath::Deg(180.0))
-                * Matrix4::from_scale(0.052),
-        ),
-        color,
-    ));
-}
-
-fn draw(
-    nodes: &mut Vec<Scene3D>,
-    joints: &[sys::BodyJointLocationFB],
-    reference: TrackingPose,
-    confidence: f32,
-) -> bool {
-    let mut valid = 0;
-    let mut tracked = 0;
-    #[rustfmt::skip]
-    let chains: &[&[J]] = &[
-        &[J::HEAD, J::NECK, J::CHEST, J::SPINE_MIDDLE, J::HIPS],
-        &[J::CHEST, J::LEFT_ARM_UPPER, J::LEFT_ARM_LOWER, J::LEFT_HAND_WRIST, J::LEFT_HAND_PALM],
-        &[J::CHEST, J::RIGHT_ARM_UPPER, J::RIGHT_ARM_LOWER, J::RIGHT_HAND_WRIST, J::RIGHT_HAND_PALM],
-        &[J::HIPS, J::LEFT_UPPER_LEG, J::LEFT_LOWER_LEG, J::LEFT_FOOT_ANKLE, J::LEFT_FOOT_BALL],
-        &[J::HIPS, J::RIGHT_UPPER_LEG, J::RIGHT_LOWER_LEG, J::RIGHT_FOOT_ANKLE, J::RIGHT_FOOT_BALL],
-    ];
-    for chain in chains {
-        let mut prev = None;
-        for (k, &id) in chain.iter().enumerate() {
-            let joint = joints[id.into_raw() as usize];
-            // A position can be valid without a usable orientation. Break the chain on loss.
-            let p = joint.pose.position;
-            let pose = TrackingPose {
-                position: [p.x, p.y, p.z],
-                ..TrackingPose::IDENTITY
-            };
-            let Some(relative) = pose.relative_to(reference).filter(|_| {
-                joint
-                    .location_flags
-                    .contains(xr::SpaceLocationFlags::POSITION_VALID)
-            }) else {
-                prev = None;
-                continue;
-            };
-            let [x, y, z] = relative.position;
-            let at = Vector3::new(-x, y, 2.4 + z);
-            if let Some(start) = prev {
-                let d: Vector3<f32> = at - start;
-                let len = d.magnitude();
-                if len > 0.001 {
-                    let rot = Quaternion::between_vectors(Vector3::unit_y(), d / len);
-                    let transform = Matrix4::from_translation((at + start) * 0.5)
-                        * Matrix4::from(rot)
-                        * Matrix4::from_nonuniform_scale(0.028, len, 0.028);
-                    nodes.push(paint(
-                        Scene3D::cylinder().transform(transform),
-                        [0.63, 0.73, 0.87],
-                    ));
-                }
-            }
-            prev = Some(at);
-            // The spine already drew the root of each limb.
-            if k == 0 && id != J::HEAD {
-                continue;
-            }
-            let flag = joint
-                .location_flags
-                .contains(xr::SpaceLocationFlags::POSITION_TRACKED);
-            valid += 1;
-            tracked += usize::from(flag);
-            let color = if !flag {
-                PINK
-            } else if id.into_raw() >= J::LEFT_UPPER_LEG.into_raw() {
-                GOLD
-            } else {
-                CYAN
-            };
-            let radius = if id == J::HEAD { 0.105 } else { 0.045 };
-            nodes.push(paint(
-                Scene3D::sphere()
-                    .transform(Matrix4::from_translation(at) * Matrix4::from_scale(radius)),
-                color,
-            ));
-        }
+    if orientation {
+        let q = joint.pose.orientation;
+        pose.orientation = [q.x, q.y, q.z, q.w];
     }
-    if valid == 0 {
-        return false;
-    }
-    label(
-        nodes,
-        1.66,
-        format!("META   CONF {:.0}%", confidence * 100.0),
-        CYAN,
-    );
-    label(
-        nodes,
-        1.56,
-        format!("VALID {valid}/21   TRACKED {tracked}"),
-        CYAN,
-    );
-    label(nodes, 1.46, "LEGS ALWAYS INFERRED".into(), GOLD);
-    label(nodes, 1.36, "VALID ONLY".into(), PINK);
-    true
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn mirror_preserves_side_and_breaks_the_chain_at_a_missing_knee() {
-        let mut joints = vec![sys::BodyJointLocationFB::default(); J::COUNT.into_raw() as usize];
-        let mut nodes = vec![];
-        assert!(!draw(&mut nodes, &joints, TrackingPose::IDENTITY, 0.0));
-        assert!(nodes.is_empty());
-
-        for (id, y) in [(J::LEFT_UPPER_LEG, 0.9), (J::LEFT_FOOT_ANKLE, 0.1)] {
-            let joint = &mut joints[id.into_raw() as usize];
-            joint.location_flags = xr::SpaceLocationFlags::POSITION_VALID;
-            joint.pose.position = xr::Vector3f {
-                x: -0.2,
-                y,
-                z: -0.5,
-            };
-        }
-        assert!(draw(&mut nodes, &joints, TrackingPose::IDENTITY, 1.0));
-        // Two dots, no connecting bone, then the four status lines.
-        assert_eq!(nodes.len(), 6);
-        let SceneObject::Material(_, shapes) = &nodes[0].obj else {
-            panic!("missing hip")
-        };
-        let hip = shapes[0].xform.w.truncate();
-        assert!((hip - Vector3::new(0.2, 0.9, 1.9)).magnitude() < 1e-5);
+    let Some(local) = pose.relative_to(reference) else {
+        return XrBodyJoint::default();
+    };
+    XrBodyJoint {
+        position: position.then_some(local.position),
+        orientation: orientation.then_some(local.orientation),
+        position_tracked: position && flags.contains(Flags::POSITION_TRACKED),
+        orientation_tracked: orientation && flags.contains(Flags::ORIENTATION_TRACKED),
     }
 }

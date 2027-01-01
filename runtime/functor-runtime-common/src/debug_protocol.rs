@@ -355,7 +355,9 @@ pub const DEBUG_PROTOCOL_SERVICE: &str = "functor debug runtime";
 /// 74 adds optional `launch_id` discovery and launch-scoped routes.
 ///
 /// 75 adds top-level record projection via `GET /state?fields=score,lives`.
-pub const DEBUG_PROTOCOL_VERSION: u32 = 75;
+///
+/// 76 adds optional XR body joints to sampled and injected input and body_tracking to XrConfig.
+pub const DEBUG_PROTOCOL_VERSION: u32 = 76;
 
 /// A launcher supplies a fresh id for its child. Public, not a credential.
 pub const LAUNCH_ID_ENV: &str = "FUNCTOR_DEBUG_LAUNCH_ID";

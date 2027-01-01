@@ -445,7 +445,7 @@ expect (
   let c = { active: true, grip: Option.Some(grip), aim: Option.Some(aim), trigger: 0.0, squeeze: 0.0, thumbstick: { x: 0.0, y: 0.0 },
             primaryPressed: false, secondaryPressed: false, thumbstickPressed: false, menuPressed: false } in
   let off = { c with active: false } in
-  gripOf(Option.Some({ head: Option.None, left: off, right: c }), Hold.Right) == Option.Some(Hold.at(grip.position, aim.orientation))
+  gripOf(Option.Some({ body: Option.None, head: Option.None, left: off, right: c }), Hold.Right) == Option.Some(Hold.at(grip.position, aim.orientation))
 )
 
 let squeezeOf = (xr: Option.t<Input.xr>, side: Hold.Side): float =>
@@ -1283,7 +1283,7 @@ let turnedHand = (p: Input.point3, q: Input.quaternion, squeeze: float): Input.c
   { hand(p, squeeze) with grip: Option.Some({ position: p, orientation: q }) }
 let away: Input.controller = { hand(zero, 0.0) with active: false, grip: Option.None }
 let withHands = (m: Model, l: Input.controller, r: Input.controller): Model =>
-  { m with xr: Option.Some({ head: Option.None, left: l, right: r }) }
+  { m with xr: Option.Some({ body: Option.None, head: Option.None, left: l, right: r }) }
 let both = (m: Model, l: Input.controller, r: Input.controller, t: float) =>
   let (next, _) = step(withHands(m, l, r), Stations.grabTable, noWorld, (p) => p, t, 1.0 / 60.0) in
   next
@@ -1491,7 +1491,7 @@ let snapshotOf = (pressed: List<Key.t>, xr: Option.t<Input.xr>): Input.snapshot 
 // click, once per press.
 expect (
   let keys = snapshotOf in
-  let clicked = Option.Some({ head: Option.None, left: away, right: { hand(zero, 0.0) with thumbstickPressed: true } }) in
+  let clicked = Option.Some({ body: Option.None, head: Option.None, left: away, right: { hand(zero, 0.0) with thumbstickPressed: true } }) in
   let once = sampledInput(init, keys([Key.H], Option.None)) in
   let held = sampledInput(sampledInput(init, keys([], clicked)), keys([], clicked)) in
   init.handView == Accepted && once.handView == Tracked && sampledInput(once, keys([Key.H], Option.None)).handView == Accepted
@@ -1501,7 +1501,7 @@ expect (
 // thumbstick click, once per press; it leaves the hand view alone.
 expect (
   let keys = snapshotOf in
-  let pushed = Option.Some({ head: Option.None, left: { hand(zero, 0.0) with thumbstickPressed: true }, right: away }) in
+  let pushed = Option.Some({ body: Option.None, head: Option.None, left: { hand(zero, 0.0) with thumbstickPressed: true }, right: away }) in
   let once = sampledInput(init, keys([Key.G], Option.None)) in
   let held = sampledInput(sampledInput(init, keys([], pushed)), keys([], pushed)) in
   init.glove == Skinned && once.glove == Capsule && sampledInput(once, keys([Key.G], Option.None)).glove == Skinned
@@ -1875,7 +1875,7 @@ expect (
   let st = Stations.armory in
   let w = { offset: Point.v3(0.4, 0.0, 0.0 - 1.2), yaw: 0.7 } in
   let p = Hold.at(Point.v3(0.2, 1.5, -0.3), Quat.identity) in
-  let m = { init with walk: w, xr: Option.Some({ head: Option.None, left: away, right: away }) } in
+  let m = { init with walk: w, xr: Option.Some({ body: Option.None, head: Option.None, left: away, right: away }) } in
   Hold.near3((Camera3D.mapTrackedPose(camera(m, st), p)).position, Stations.toWorld(st, (walkPose(w, p)).position))
 )
 
