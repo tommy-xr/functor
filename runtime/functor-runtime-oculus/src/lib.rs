@@ -29,6 +29,7 @@ use std::collections::HashSet;
 use std::sync::{mpsc, Arc};
 use std::time::Instant;
 
+use android_activity::input::{InputEvent, Keycode};
 use android_activity::{AndroidApp, InputStatus, MainEvent, PollEvent};
 use functor_runtime_common::asset::AssetCache;
 use functor_runtime_common::debug_protocol::{
@@ -2159,12 +2160,16 @@ pub fn android_main(app: AndroidApp) {
 
         // Drain Android input events: real input arrives via OpenXR actions,
         // but an undrained queue is an "isn't responding" ANR — the
-        // dispatcher times out waiting on the unread events. Key events are
-        // consumed (Handled): default-handling an unhandled BACK would
-        // finish the activity.
+        // dispatcher times out waiting on the unread events. Let Android
+        // adjust the volume, but keep consuming Back so it can't exit the game.
         if let Ok(mut input_iter) = app.input_events_iter() {
             while input_iter.next(|event| match event {
-                android_activity::input::InputEvent::KeyEvent(_) => InputStatus::Handled,
+                InputEvent::KeyEvent(key) => match key.key_code() {
+                    Keycode::VolumeUp | Keycode::VolumeDown | Keycode::VolumeMute => {
+                        InputStatus::Unhandled
+                    }
+                    _ => InputStatus::Handled,
+                },
                 _ => InputStatus::Unhandled,
             }) {}
         }
