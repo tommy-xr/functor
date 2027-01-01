@@ -485,20 +485,9 @@ fn error_match_requires_leading_bar() {
     );
 }
 
-/// Sub-patterns are bindings, `_`, or literals — constructor patterns don't
-/// nest another constructor/tuple.
 #[test]
-fn error_nested_constructor_pattern() {
-    assert_eq!(
-        parse_err("let f = (s) => match s with | Circle(Point) => 1.0 | _ => 0.0"),
-        (
-            "expected a binding name, `_`, or a literal (constructor/tuple patterns do not nest), \
-             found `Point`"
-                .to_string(),
-            1,
-            38
-        )
-    );
+fn nested_ctor_accepts_nullary_patterns() {
+    functor_lang::parse("let f = (s) => match s with | Circle(Point) => 1.0 | _ => 0.0").unwrap();
 }
 
 /// Literals ARE allowed as tuple/ctor sub-patterns (`("Enter", true)`) — the
@@ -550,15 +539,13 @@ fn ctor_pattern_allows_literal_sub_pattern() {
     assert!(matches!(args[0].kind, PatternKind::Number(n) if n == 0.0));
 }
 
-/// A nested tuple sub-pattern is still refused (only literal leaves, no
-/// deeper structure).
+/// Tuples themselves still cannot nest.
 #[test]
 fn error_nested_tuple_sub_pattern() {
     let (message, _, _) = parse_err("let f = (p) => match p with | ((a, b), c) => a | _ => 0.0");
     assert_eq!(
         message,
-        "expected a binding name, `_`, or a literal (constructor/tuple patterns do not nest), \
-         found `(`"
+        "expected a binding name, `_`, a literal, or a constructor, found `(`"
     );
 }
 
@@ -952,4 +939,10 @@ fn impure_header_errors() {
 #[test]
 fn impure_stays_an_identifier() {
     functor_lang::parse("let impure = 1.0\nlet f = (impure) => impure + 1.0\n").expect("parses");
+}
+
+#[test]
+fn nested_ctor_patterns_obey_the_depth_limit() {
+    let deep = format!("let f = (x) => match x with | {}_{} => true", "Box(".repeat(1000), ")".repeat(1000));
+    assert!(parse_err(&deep).0.contains("too deeply"));
 }

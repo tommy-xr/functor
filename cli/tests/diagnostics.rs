@@ -211,3 +211,16 @@ expect false
     assert!(!dir.path().join("assets.fun").exists());
     assert!(String::from_utf8(run.stdout).unwrap().contains("functor_lang_loaded"));
 }
+
+#[test]
+fn a_contract_error_locates_the_false_conjunct() {
+    let src = "let f = (x: float) requires x > 0.0 && x < 2.0 => x\nexpect f(2.0) == 2.0\n";
+    let events = json_events("test", ONE, &[("game.fun", src)]);
+    let event = events.iter().find(|e| e["code"] == "expect.error").unwrap();
+    let cause = &event["related"][0];
+    assert_eq!(cause["line"], 1);
+    assert_eq!(cause["end_line"], 1);
+    assert_eq!(cause["col"], 40);
+    assert_eq!(cause["end_col"], 47);
+    assert!(cause["message"].as_str().unwrap().contains("(2 < 2)"), "{cause}");
+}
