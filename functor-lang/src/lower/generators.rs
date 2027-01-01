@@ -76,33 +76,91 @@ impl Lowerer<'_> {
                 if let ast::TypeBody::Variants(variants) = &decl.body {
                     *left = left.checked_sub(variants.len()).ok_or_else(unsupported)?;
                 }
+                // A recursive constructor takes its children from the preceding
+                // level. Only the first child extends the deterministic edge.
+                let spine = self.variable("spine", None, span);
+                let sibling = self.variable("sibling", None, span);
+                let mut payloads = Vec::new();
                 let mut derive = |this: &mut Self, fields: &[ast::FieldTy], ctor: Option<&str>| {
                     if fields.len() > *left {
                         return Err(unsupported());
                     }
                     let mut sources = Vec::new();
+                    let recursive = ctor.is_some() && fields.iter().any(|f| f.ty.name == ty.name);
+                    let mut children = 0;
                     for field in fields {
+                        if recursive && field.ty.name == ty.name {
+                            // Only a regular recursive occurrence can share the same generator.
+                            if field.ty.args.len() != decl.params.len()
+                                || field.ty.args.iter().zip(&decl.params).any(|(arg, param)| arg.name != *param)
+                            {
+                                return Err(unsupported());
+                            }
+                            sources.push(this.local(if children == 0 { &spine } else { &sibling }));
+                            *left = left.checked_sub(1).ok_or_else(unsupported)?;
+                            children += 1;
+                            continue;
+                        }
                         let field_ty = substitute(&field.ty, &decl.params, ty, &mut 64).ok_or_else(unsupported)?;
-                        sources.push(this.generator(&field_ty, list_limit, left)?);
+                        let source = this.generator(&field_ty, list_limit, left)?;
+                        // Bind fixed payload generators once outside grow. Rebuilding
+                        // a nested Chain generator per level multiplies the work.
+                        if recursive {
+                            let var = this.variable(&field.name, None, span);
+                            sources.push(this.local(&var));
+                            payloads.push((var, source));
+                        } else {
+                            sources.push(source);
+                        }
                     }
-                    Ok(this.product(ty, fields, sources, ctor))
+                    Ok((this.product(ty, fields, sources, ctor), children))
                 };
                 match &decl.body {
-                    ast::TypeBody::Record(fields) => return derive(self, fields, None),
+                    ast::TypeBody::Record(fields) => return derive(self, fields, None).map(|(source, _)| source),
                     ast::TypeBody::Variants(variants) => {
-                        let mut choices = Vec::new();
+                        let mut base = Vec::new();
+                        let mut recursive = Vec::new();
+                        let mut width = 0;
                         for variant in variants {
-                            choices.push(derive(self, &variant.fields, Some(&variant.name))?);
+                            let (source, children) = derive(self, &variant.fields, Some(&variant.name))?;
+                            width = width.max(children);
+                            if children == 0 {
+                                base.push(source)
+                            } else {
+                                recursive.push(source)
+                            }
                         }
-                        let first = choices.remove(0);
-                        let rest = self.node(ExprKind::List(choices), span);
-                        ("Gen.oneOf", vec![first, rest])
+                        if base.is_empty() {
+                            return Err(unsupported());
+                        }
+                        let base = self.choices(base, recursive.is_empty(), span);
+                        if recursive.is_empty() {
+                            return Ok(base);
+                        }
+                        let body = Rc::new(self.choices(recursive, false, span));
+                        let params = Rc::new(vec![spine, sibling]);
+                        let grow = self.node(ExprKind::Lambda { params, ret: None, body }, span);
+                        let width = self.node(ExprKind::Number(width as f64), span);
+                        let mut result = self.gen_call("Gen.recursive", vec![width, base, grow], span);
+                        for (var, source) in payloads.into_iter().rev() {
+                            result = self.bind(var, source, result);
+                        }
+                        return Ok(result);
                     }
                     _ => return Err(unsupported()),
                 }
             }
         };
         Ok(self.gen_call(name, args, span))
+    }
+
+    fn choices(&mut self, mut sources: Vec<Expr>, shrink_to_first: bool, span: Span) -> Expr {
+        let first = sources.remove(0);
+        let rest = self.node(ExprKind::List(sources), span);
+        // Only the entire type can shrink to its first edge. A recursive
+        // branch's first edge can be deeper than the value being shrunk.
+        let name = if shrink_to_first { "Gen.oneOf" } else { "Gen.alternatives" };
+        self.gen_call(name, vec![first, rest], span)
     }
 
     fn node(&mut self, kind: ExprKind, span: Span) -> Expr {
@@ -195,11 +253,17 @@ impl Lowerer<'_> {
     fn typed(&mut self, kind: ExprKind, ty: &ast::TypeName) -> Expr {
         let span = ty.span;
         let typed = self.variable("value", Some(ty.clone()), span);
-        let value = Box::new(self.node(kind, span));
-        let body = Box::new(self.local(&typed));
+        let value = self.node(kind, span);
+        let body = self.local(&typed);
+        self.bind(typed, value, body)
+    }
+
+    fn bind(&mut self, var: Param, value: Expr, body: Expr) -> Expr {
+        let value = Box::new(value);
+        let body = Box::new(body);
         self.node(
-            ExprKind::Let { binding: typed.binding, name: typed.name, ty: typed.ty, mutable: false, value, body },
-            span,
+            ExprKind::Let { binding: var.binding, name: var.name, ty: var.ty, mutable: false, value, body },
+            var.span,
         )
     }
 }
