@@ -785,6 +785,13 @@ a still. Passing tests and failures without a renderable view write nothing.
 
 ### Function contracts (`requires` / `ensures` / `within`)
 
+`let label = (n) requires n >= 0.0 total => Text.fixed(1.0, n)`
+marks a function whose body must return successfully after its preconditions
+pass. A body error names the total function and keeps the failing source
+location. Only the innermost failing total body adds this context. Checked runs
+only exercise the inputs supplied. This does not prove termination or impose
+a timeout. Cancellation and editor step limits remain separate.
+
 `let make = (n) within 501 steps => List.range(n)` checks the cost of
 each completed body when contracts are enabled. Write the limit in decimal
 digits from 0 to 9007199254740991. Meeting the limit exactly passes. The function's own call,
