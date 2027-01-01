@@ -147,7 +147,7 @@ fn compiled<'c>(cache: &'c mut Option<Compiled>, call: &RunCall) -> Result<&'c m
         *cache = None;
         let started = now_ms();
         let files = call.program.files.iter().map(|(p, s)| (std::path::PathBuf::from(p), s.clone()));
-        let project = functor_lang::project::load_sources_with_bundled_modules(
+        let mut project = functor_lang::project::load_sources_with_bundled_modules(
             files.collect(),
             &functor_prelude::bundled_modules(),
         )
@@ -156,6 +156,9 @@ fn compiled<'c>(cache: &'c mut Option<Compiled>, call: &RunCall) -> Result<&'c m
             "[functor-lang] job worker compiled the project in {:.1} ms",
             now_ms() - started
         );
+        if call.program.release {
+            project.module.erase_contracts();
+        }
         let index = CodeIndex::new(&project.module);
         *cache = Some(Compiled {
             program: call.program.id,

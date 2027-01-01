@@ -156,10 +156,10 @@ enum Command {
     /// against the selected entry. Any failure exits non-zero.
     Test {
         /// Then play the game headlessly with random input (the keys and
-        /// mouse it reads), missing saves and HTTP requests that fail,
-        /// answer nonsense or answer late, until its `invariant` fails or an entry point
-        /// raises an error. A failure prints the shortest input found that
-        /// causes it, and writes a GIF of the steps up to it. The same games are played every time.
+        /// mouse it reads), missing saves, delayed preloads, worker failures,
+        /// connection refusals and faulty HTTP responses. Stop when an invariant
+        /// fails or an entry point raises an error. Print the shortest input found that
+        /// causes the failure and write a GIF of the steps up to it. The same games are played every time.
         #[arg(long)]
         play: bool,
         /// Games to play, of 30 seconds each.
@@ -169,6 +169,10 @@ enum Command {
         /// random input: does it still fail?
         #[arg(long, value_name = "FILE", requires = "play", conflicts_with = "games")]
         replay: Option<PathBuf>,
+        /// Save PNG and GIF views of failing inline expects that call Debug.view.
+        /// Requires a graphics display. Paths are relative to the calling directory.
+        #[arg(long, value_name = "DIR", conflicts_with = "play")]
+        media: Option<PathBuf>,
         /// Only draw the replay's failure, to this path plus `.gif` and
         /// `.png`: how a failure's GIF is made, in a process of its own.
         #[arg(long, hide = true, requires = "replay")]
@@ -792,7 +796,7 @@ async fn run(args: &Args) -> io::Result<()> {
             Command::Check => project.check_only(&working_directory_str),
             // The typecheck gate runs first so an `expect` failure is
             // unambiguously a RUNTIME failure, never a type error in disguise.
-            Command::Test { play, games, replay, gif } => {
+            Command::Test { play, games, replay, gif, media } => {
                 // Playing, like fuzzing, never writes the project or goes online.
                 let loaded = match play {
                     true => project.build_without_refresh(&working_directory_str, false)?,
@@ -800,7 +804,7 @@ async fn run(args: &Args) -> io::Result<()> {
                 };
                 // A replay's exit code is about the replay alone.
                 if replay.is_none() {
-                    project.test(&loaded)?;
+                    project.test(&loaded, &working_directory_str, media.as_deref())?;
                 }
                 match play {
                     true => commands::play_test::execute(

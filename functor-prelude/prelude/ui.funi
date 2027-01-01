@@ -22,6 +22,12 @@ let textColor : (Color.t, string) => view
 let column : (List<view>) => view
 /// Arrange views horizontally.
 let row : (List<view>) => view
+/// Inset a view on all sides by 0–127 points, rounded to whole points.
+/// Apply before Ui.panel so the inset is inside the anchored area.
+let padding : (float, view) => view
+/// Set item spacing in rows and columns in this subtree (0–127 points).
+/// An inner gap overrides it. A panel starts a separate layout.
+let gap : (float, view) => view
 /// Pin a view to an anchor; the view is last for piping.
 let panel : (anchor, view) => view
 /// Anchor a panel to the top-left corner.
