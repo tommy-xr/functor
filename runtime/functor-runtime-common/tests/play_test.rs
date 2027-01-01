@@ -697,3 +697,39 @@ let invariant = (m) => m.seen != [First, Second]
     assert!(!fails(HostFaults::default()));
     assert!(!fails(HostFaults { late_preload: Some(LatePreload { request: 2, late: 1 }), ..kept.host }));
 }
+
+#[test]
+fn a_failed_worker_job_skips_cancelled_and_duplicate_requests() {
+    let source = r#"
+type Msg = | Done(r: Result.t<float, Job.error>)
+let twice = (x) => x * 2.0
+let init = { started: false, seen: [] }
+let tick = (m, dt, tts) =>
+  if m.started || dt == 0.0 then m else
+    ({ m with started: true }, Effect.batch([
+      Job.run("a", twice, 7.0, Done), Job.cancel("a"),
+      Job.run("a", twice, 1.0, Done), Job.run("a", twice, 9.0, Done),
+      Job.run("b", twice, 2.0, Done), Job.run("c", twice, 3.0, Done)]))
+let update = (m, msg) =>
+  match msg with
+  | Done(result) =>
+    let n = match result with
+      | Result.Ok(value) => value
+      | Result.Error(e) => (match e with | Job.Failed(_) => -1.0 | _ => -2.0)
+    in { m with seen: List.cons(n, m.seen) }
+let invariant = (m) => m.seen != [6.0, -1.0, 2.0]
+"#;
+    let (game, found) = find(source, 7);
+    let found = found.expect("only the second live worker job failed");
+    assert_eq!(found.game, 7);
+    let text = Replay::new(game.fingerprint, &found).to_json();
+    let kept = Replay::parse(&text).expect("parses");
+    assert_eq!(kept.host, HostFaults { failed_job: Some(2), ..Default::default() });
+    assert!(Replay::parse(&text.replace("\"version\": 5", "\"version\": 4")).is_err());
+    assert!(Replay::parse(&text.replace("\"failed_job\": 2", "\"failed_job\": 0")).is_err());
+    let _playing = PLAYING.lock().unwrap_or_else(|e| e.into_inner());
+    let fails = |host| play(&game, kept.game, &kept.acts, &kept.faults, host, 10).unwrap().is_some();
+    assert!(fails(kept.host));
+    assert!(!fails(HostFaults::default()));
+    assert!(!fails(HostFaults { failed_job: Some(1), ..kept.host }));
+}

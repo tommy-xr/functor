@@ -875,6 +875,10 @@ at step 5: `invariant` failed — model: { …, health: -5 }
   game 5 the second, and so on. Plain `Effect.preload` has no callback and
   doesn't count. Shrinking tries shorter delays. Version 4 replays store
   the callback number and extra steps in `late_preload`.
+- Starting with game 6, the runner also fails one worker job before it runs.
+  Game 6 fails the first job, game 7 the second, and so on across `File.load`,
+  `Job.run` and `Nav.path`. Cancelled jobs and dropped duplicates don't count.
+  Version 5 replays record this number in `failed_job`.
 - Each of the first 1,800 HTTP requests gets a random fault (later ones fail on
   the next step): a `Net.Failure`, or a `Net.Response` with an error status (HTML
   body), a 200 with an empty body, or a 200 with a garbled one, on the next step

@@ -293,3 +293,31 @@ let draw = (m, tts) => Frame.create2D(Camera2D.create(20.0, 12.0), Sprite.circle
     let (passed, text) = test(dir.path(), &[]);
     assert!(passed, "{text}");
 }
+
+#[test]
+fn a_failed_file_job_replays_from_the_project() {
+    let source = r#"
+type Msg = | Loaded(r: Result.t<Bytes.t, File.error>)
+let init = 0.0
+let tick = (m, dt, tts) =>
+  if dt > 0.0 && m == 0.0 then (1.0, File.load(Path.of("level.bin"), Loaded)) else m
+let update = (m, msg) =>
+  match msg with
+  | Loaded(result) =>
+    (match result with
+     | Result.Ok(_) => 2.0
+     | Result.Error(e) => (match e with | File.Failed(_) => -1.0 | _ => -2.0))
+let invariant = (m) => m >= 0.0
+let draw = (m, tts) => Frame.create2D(Camera2D.create(20.0, 12.0), Sprite.circle(Color.rgb(1.0, 0.4, 0.7), 1.0))
+"#;
+    let (dir, project) = project(source);
+    std::fs::write(project.join("level.bin"), b"level").unwrap();
+    let (passed, text) = test_play(dir.path(), &["--games", "6"]);
+    assert!(!passed && text.contains("worker job #1"), "{text}");
+    keep_replay(&project, &text, "level.json");
+    let (passed, text) = test(dir.path(), &[]);
+    assert!(!passed && text.contains("level.json") && text.contains("worker job #1"), "{text}");
+    std::fs::write(project.join("game.fun"), source.replace("-1.0", "2.0")).unwrap();
+    let (passed, text) = test(dir.path(), &[]);
+    assert!(passed, "{text}");
+}

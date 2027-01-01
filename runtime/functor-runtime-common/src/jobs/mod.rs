@@ -385,6 +385,20 @@ impl FakeJobs {
         true
     }
 
+    /// Finish this step's jobs in dispatch order. Only live jobs draw a fault.
+    pub(crate) fn finish_held(&self, mut failure: impl FnMut() -> Option<JobError>) {
+        for job in self.held.take() {
+            if job.stop.load(Ordering::Relaxed) {
+                continue;
+            }
+            if let Some(error) = failure() {
+                job.refuse(error);
+            } else {
+                job.run();
+            }
+        }
+    }
+
     /// Run the held job `ticket` now, posting its result unless it was
     /// stopped. `false` if it isn't held.
     pub fn complete(&self, ticket: Ticket) -> bool {

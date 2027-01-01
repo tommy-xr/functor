@@ -258,6 +258,9 @@ pub struct HostFaults {
     pub missing_load: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub late_preload: Option<LatePreload>,
+    /// One-based across live File.load, Job.run and Nav.path jobs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failed_job: Option<u64>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -271,7 +274,17 @@ pub struct LatePreload {
 
 /// Use the oldest version that can play every fault in this file.
 fn replay_version(faults: &[Fault], host: HostFaults) -> u32 {
-    if host.late_preload.is_some() { 4 } else if host.missing_load.is_some() { 3 } else if faults.is_empty() { 1 } else { 2 }
+    if host.failed_job.is_some() {
+        5
+    } else if host.late_preload.is_some() {
+        4
+    } else if host.missing_load.is_some() {
+        3
+    } else if faults.is_empty() {
+        1
+    } else {
+        2
+    }
 }
 
 /// A failure's file (`functor test --play --replay`): what [`play`] needs to
@@ -318,6 +331,9 @@ impl Replay {
         if replay.host.missing_load == Some(0) {
             return Err("missing_load counts from 1".into());
         }
+        if replay.host.failed_job == Some(0) {
+            return Err("failed_job counts from 1".into());
+        }
         if let Some(delay) = replay.host.late_preload {
             if delay.request == 0 || !(1..=STEPS).contains(&delay.late) {
                 return Err(format!("late_preload needs a request from 1 and a delay of 1 to {STEPS} steps"));
@@ -357,6 +373,8 @@ pub fn search(game: &Game, games: u64) -> Result<Option<Found>, String> {
         let faults = random_faults(n);
         // After game one, miss load 1, delay preload 1, miss load 2, and so on.
         let host = HostFaults {
+            // Exercise the first two saves and preloads before adding worker failures.
+            failed_job: (n > 5).then(|| n - 5),
             missing_load: (n % 2 == 0).then_some(n / 2),
             late_preload: (n > 1 && n % 2 == 1).then_some(LatePreload { request: n / 2, late: 30 }),
         };
@@ -546,7 +564,8 @@ struct Player<'a> {
     clock: GameClock,
     now: Rc<Cell<f64>>,
     jobs: Rc<crate::jobs::FakeJobs>,
-    late_preload: Option<LatePreload>,
+    jobs_seen: u64,
+    host: HostFaults,
     /// Completions, and the step each arrives in.
     due: Vec<(u32, Completion)>,
     input: InputSnapshot,
@@ -590,7 +609,8 @@ impl<'a> Player<'a> {
             clock: GameClock::new(None),
             now,
             jobs,
-            late_preload: host.late_preload,
+            jobs_seen: 0,
+            host,
             due: Vec::new(),
             input,
             edges: InputEdges::default(),
@@ -611,7 +631,7 @@ impl<'a> Player<'a> {
         for step in 0..=steps {
             progress.lock().expect("this thread's own").step = step;
             if step > 0 {
-                self.deliver(step);
+                self.deliver(step, progress);
                 self.feed(acts, step);
                 self.tick(FIXED_DT);
             }
@@ -725,10 +745,15 @@ impl<'a> Player<'a> {
     }
 
     /// Finish the jobs dispatched before this step, and what else is due.
-    fn deliver(&mut self, step: u32) {
-        for ticket in self.jobs.held() {
-            self.jobs.complete(ticket);
-        }
+    fn deliver(&mut self, step: u32, progress: &Mutex<Progress>) {
+        self.jobs.finish_held(|| {
+            self.jobs_seen += 1;
+            if self.host.failed_job != Some(self.jobs_seen) {
+                return None;
+            }
+            progress.lock().expect("this thread's own").host.failed_job = self.host.failed_job;
+            Some(crate::jobs::JobError::Failed("simulated worker failure".into()))
+        });
         let (due, later) = std::mem::take(&mut self.due).into_iter().partition(|(at, _)| *at <= step);
         self.due = later;
         let due: Vec<(u32, Completion)> = due;
@@ -761,7 +786,7 @@ impl<'a> Player<'a> {
             Completion::Sound(_) => (step + SOUND_STEPS, c),
             Completion::Preload(_) => {
                 progress.preloads += 1;
-                let delay = self.late_preload.filter(|d| d.request == progress.preloads);
+                let delay = self.host.late_preload.filter(|d| d.request == progress.preloads);
                 if delay.is_some() {
                     progress.host.late_preload = delay;
                 }
@@ -860,6 +885,11 @@ pub fn shrink(game: &Game, mut found: Found) -> Found {
     // so each index is checked again.
     loop {
         let before = (found.acts.clone(), found.faults.clone(), found.failure.host);
+        if found.failure.host.failed_job.is_some() {
+            let mut candidate = found.clone();
+            candidate.failure.host.failed_job = None;
+            attempt(&mut found, candidate);
+        }
         if found.failure.host.missing_load.is_some() {
             let mut candidate = found.clone();
             candidate.failure.host.missing_load = None;
