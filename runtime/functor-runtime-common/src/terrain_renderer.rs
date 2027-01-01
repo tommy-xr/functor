@@ -267,7 +267,7 @@ const FRAGMENT_SHADER_SOURCE: &str = r#"
                     // buys aliasing, so resolve to the flat band colors that
                     // the untextured terrain already renders correctly.
                     float fade = 1.0 - smoothstep(
-                        detailFadeStart, detailFadeEnd, distance(worldPos, detailCameraPos));
+                        detailFadeStart, detailFadeEnd, distance(worldPos, functorEye(detailCameraPos)));
                     // Past the band every detail() is exactly vec3(1.0), so
                     // the 8 fetches it takes to compute that are pure waste —
                     // and on a terrain vista most of the screen is past it.
@@ -448,7 +448,7 @@ const COLORMAP_FRAGMENT_SHADER_SOURCE: &str = r#"
             #endif
             #ifdef TERRAIN_MATERIALS
             float fade = 1.0 - smoothstep(
-                detailFadeStart, detailFadeEnd, distance(worldPos, detailCameraPos));
+                detailFadeStart, detailFadeEnd, distance(worldPos, functorEye(detailCameraPos)));
             // Same derivative argument as the lit shader's fade branch: every
             // edge below (fade, total weight, a layer's weight) is one where
             // that contribution is ~0.
@@ -483,7 +483,7 @@ const COLORMAP_FRAGMENT_SHADER_SOURCE: &str = r#"
             #else
             if (useDetail == 1) {
                 float fade = 1.0 - smoothstep(
-                    detailFadeStart, detailFadeEnd, distance(worldPos, detailCameraPos));
+                    detailFadeStart, detailFadeEnd, distance(worldPos, functorEye(detailCameraPos)));
                 // The lit shader's neutral ratio: the sample over the map's
                 // mean, so at fade 0 the factor is exactly 1.0 (no seam).
                 // Same derivative argument as its fade branch.
@@ -939,11 +939,11 @@ impl HeightTexture {
 
 #[derive(Default)]
 pub(crate) struct TerrainRenderer {
-    program: Option<TerrainProgram>,
+    program: crate::PerView<TerrainProgram>,
     /// The colormap programs, indexed by `colormap_variant`.
-    colormap_programs: [Option<ColormapProgram>; 4],
+    colormap_programs: [crate::PerView<ColormapProgram>; 4],
     geometries: Vec<TerrainGeometry>,
-    grass_program: Option<GrassProgram>,
+    grass_program: crate::PerView<GrassProgram>,
     grass_geometries: Vec<GrassGeometry>,
     height_textures: HashMap<(String, [u32; 3]), HeightTexture>,
     current_frame: u64,
@@ -1077,7 +1077,7 @@ impl TerrainRenderer {
             if let Some(bound) = colormap_bound {
                 let variant = colormap_variant(flashlight.is_some(), bound.materials.is_some());
                 let program = self.colormap_programs[variant]
-                    .as_ref()
+                    .get(ctx)
                     .expect("colormap program initialized");
                 let p = &program.program;
                 let u = &program.uniforms;
@@ -1140,7 +1140,7 @@ impl TerrainRenderer {
                 u.output.set(p, gl, ctx.output_srgb_encode, ctx.output_alpha());
             } else {
                 Self::set_lit_uniforms(
-                    self.program.as_ref().expect("terrain program initialized"),
+                    self.program.get(ctx).expect("terrain program initialized"),
                     ctx,
                     description,
                     world,
@@ -1293,7 +1293,7 @@ impl TerrainRenderer {
     }
 
     fn ensure_program(&mut self, ctx: &RenderContext) {
-        if self.program.is_some() {
+        if self.program.get(ctx).is_some() {
             return;
         }
         let vertex = Shader::build(
@@ -1347,12 +1347,12 @@ impl TerrainRenderer {
             fog: FogUniforms::get(&program, ctx.gl),
             output: crate::color_space::OutputEncodeUniform::get(&program, ctx.gl),
         };
-        self.program = Some(TerrainProgram { program, uniforms });
+        self.program.set(ctx, TerrainProgram { program, uniforms });
     }
 
     fn ensure_colormap_program(&mut self, ctx: &RenderContext, flashlight: bool, materials: bool) {
         let slot = &mut self.colormap_programs[colormap_variant(flashlight, materials)];
-        if slot.is_some() {
+        if slot.get(ctx).is_some() {
             return;
         }
         let vertex = Shader::build(
@@ -1413,7 +1413,7 @@ impl TerrainRenderer {
             fog: FogUniforms::get(&program, ctx.gl),
             output: crate::color_space::OutputEncodeUniform::get(&program, ctx.gl),
         };
-        *slot = Some(ColormapProgram { program, uniforms });
+        slot.set(ctx, ColormapProgram { program, uniforms });
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1460,7 +1460,7 @@ impl TerrainRenderer {
 
         let program = self
             .grass_program
-            .as_ref()
+            .get(ctx)
             .expect("grass program initialized");
         let gl = ctx.gl;
         let snow_height = description
@@ -1514,7 +1514,7 @@ impl TerrainRenderer {
     }
 
     fn ensure_grass_program(&mut self, ctx: &RenderContext) {
-        if self.grass_program.is_some() {
+        if self.grass_program.get(ctx).is_some() {
             return;
         }
         let vertex = Shader::build(
@@ -1545,7 +1545,7 @@ impl TerrainRenderer {
             fog: FogUniforms::get(&program, ctx.gl),
             output: crate::color_space::OutputEncodeUniform::get(&program, ctx.gl),
         };
-        self.grass_program = Some(GrassProgram { program, uniforms });
+        self.grass_program.set(ctx, GrassProgram { program, uniforms });
     }
 
     fn ensure_geometry(

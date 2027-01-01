@@ -1702,7 +1702,7 @@ frame: correct, but each bind re-uploads (atlas {})",
     /// `Scene.cells` node at `world`. `None` (draw all) with culling off,
     /// for an orthographic view (no eye point), through an opening
     /// (`through_opening`), or with the eye in no cell and no exterior portal.
-    fn walk_cells(
+    pub(crate) fn walk_cells(
         &self,
         cells: &crate::cells::Cells,
         projection: &Matrix4<f32>,
@@ -1714,7 +1714,24 @@ frame: correct, but each bind re-uploads (atlas {})",
         }
         let view_world = view * world;
         let eye = view_world.invert()?.w.truncate();
-        let walk = cells.visible(eye, &(projection * view_world));
+        let clip = projection * view_world;
+        let mut walk = cells.visible(eye, &clip);
+        // The eyes may straddle a wall or see different doorways. Either
+        // walk's draw-all fallback also applies to the shared draw.
+        if let Some(other) = self.other_eye() {
+            let offset = (world.invert()? * other.offset.extend(0.0)).truncate();
+            let right = cells.visible(eye + offset, &(other.clip * clip));
+            if let (Some(left), Some(right)) = (&mut walk.cells, right.cells) {
+                for (seen, also_seen) in left.iter_mut().zip(right) {
+                    *seen |= also_seen;
+                }
+            } else {
+                walk.cells = None;
+            }
+            walk.portals += right.portals;
+            walk.cut += right.cut;
+            walk.outside |= right.outside;
+        }
         crate::gpu_counters::gpu_counters().cells_walked(&walk, cells.len());
         walk.cells
     }

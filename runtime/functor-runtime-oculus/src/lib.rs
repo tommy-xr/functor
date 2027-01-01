@@ -18,8 +18,8 @@
 //! - Swapchains are `SRGB8_ALPHA8`; `FRAMEBUFFER_SRGB` must NOT be enabled on
 //!   top (double-sRGB washout). GLES has no GL_FRAMEBUFFER_SRGB toggle — the
 //!   sRGB encode happens because the swapchain format says so.
-//! - Two swapchains, one per eye, two render passes. Multiview
-//!   (`GL_OVR_multiview2`) is an optimization for later.
+//! - Two swapchains by default. Eligible frames can use one shared array
+//!   swapchain with `debug.functor.multiview=1`.
 //!
 //! Modernized vs shock2quest: crates.io `openxr` 0.21 (its vendored openxrs
 //! fork predates the 0.18 release that shipped GLES/Android support),
@@ -1908,9 +1908,20 @@ pub fn android_main(app: AndroidApp) {
         };
     let xr_actions = XrActions::create(&instance, &session);
 
-    let view_config_views = instance
+    let mut view_config_views = instance
         .enumerate_view_configuration_views(system, xr::ViewConfigurationType::PRIMARY_STEREO)
         .expect("view config views");
+    // Scale both the shared and fallback swapchains for pixel-cost comparisons.
+    if let Some(percent) = system_property("debug.functor.eye_percent")
+        .and_then(|s| s.parse::<u32>().ok())
+        .filter(|p| (50..=100).contains(p))
+    {
+        for view in &mut view_config_views {
+            view.recommended_image_rect_width = view.recommended_image_rect_width * percent / 100;
+            view.recommended_image_rect_height = view.recommended_image_rect_height * percent / 100;
+        }
+        log::info!("eye dimensions at {percent}% of the OpenXR recommendation");
+    }
     // Fail with a clear message rather than XR_ERROR_SWAPCHAIN_FORMAT_UNSUPPORTED.
     let formats = session.enumerate_swapchain_formats().expect("formats");
     assert!(
@@ -2249,8 +2260,15 @@ pub fn android_main(app: AndroidApp) {
         for (rx, via_link) in receivers {
             let Some(rx) = rx else { continue };
             while let Ok(request) = rx.try_recv() {
-                // A mirror's snapshot is self-contained: no lockstep for it.
-                debug_active |= !matches!(request, DebugRequest::Mirror(_));
+                // Shell-only polls need no producer snapshot. Entering lockstep for
+                // the file host's 250 ms poll would repeat a frame on every exit.
+                debug_active |= !matches!(
+                    request,
+                    DebugRequest::Mirror(_)
+                        | DebugRequest::ProjectFileRequests(_)
+                        | DebugRequest::Frames(..)
+                        | DebugRequest::Spikes(_)
+                );
                 debug.telemetry.note(request.route());
                 service_debug_request(
                     request,
