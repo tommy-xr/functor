@@ -718,13 +718,45 @@ pub fn run_expects_with_views(
     module: &Module,
     host: &mut dyn Host,
 ) -> Result<Vec<(ExpectReport, Option<Value>)>, RunFailure> {
-    eval_expects(module, host, None, Some(&mut ExpectViews::default()), |report, view| (report, view))
+    eval_expects(module, host, None, Some(&mut ExpectViews::default()), |report, views| {
+        (report, views.accepted.take())
+    })
+}
+
+/// For a single numeric binder, show up to 16 passing inputs approaching
+/// the failure. Only use actual cases, never evaluate extra inputs for media.
+pub fn run_expects_with_sweeps(
+    module: &Module,
+    host: &mut dyn Host,
+    renderable: fn(&Value) -> bool,
+) -> Result<Vec<(ExpectReport, Vec<Value>)>, RunFailure> {
+    let mut views = ExpectViews { renderable: Some(renderable), ..Default::default() };
+    eval_expects(module, host, None, Some(&mut views), |report, views| {
+        let mut frames = Vec::new();
+        if let Some(last) = views.accepted.take() {
+            if let Some(end) = views.endpoint {
+                // Approach from one side so the animation never doubles back.
+                let below = views.passing.iter().any(|(x, _)| *x < end);
+                views.passing.retain(|(x, _)| if below { *x < end } else { *x > end });
+                views.passing.sort_by(|(a, _), (b, _)| {
+                    if below { a.total_cmp(b) } else { b.total_cmp(a) }
+                });
+                frames.extend(views.passing.drain(..).map(|(_, view)| view));
+            }
+            frames.push(last);
+        }
+        views.passing.clear();
+        (report, frames)
+    })
 }
 
 #[derive(Default)]
 struct ExpectViews {
     candidate: Option<Value>,
     accepted: Option<Value>,
+    renderable: Option<fn(&Value) -> bool>,
+    endpoint: Option<f64>,
+    passing: Vec<(f64, Value)>,
 }
 
 fn eval_expects<T>(
@@ -732,7 +764,7 @@ fn eval_expects<T>(
     host: &mut dyn Host,
     budget: Option<u64>,
     views: Option<&mut ExpectViews>,
-    report: impl Fn(ExpectReport, Option<Value>) -> T,
+    report: impl Fn(ExpectReport, &mut ExpectViews) -> T,
 ) -> Result<Vec<T>, RunFailure> {
     let mut interp = Interp {
         globals: Rc::default(),
@@ -766,8 +798,8 @@ fn eval_expects<T>(
         .map(|expect| {
             interp.fuel = budget.map(Fuel::new);
             let (outcome, counterexample) = interp.eval_expect(expect);
-            let view = interp.views.as_mut().and_then(|views| views.accepted.take());
-            report(ExpectReport { span: expect.span, outcome, counterexample }, view)
+            let result = ExpectReport { span: expect.span, outcome, counterexample };
+            report(result, interp.views.as_deref_mut().unwrap_or(&mut ExpectViews::default()))
         })
         .collect())
 }
@@ -1454,7 +1486,7 @@ impl Interp<'_> {
         if expect.binders.is_empty() {
             let outcome = self.eval_expect_body(&expect.expr, &Env::empty());
             if !matches!(outcome, ExpectOutcome::Pass) {
-                self.accept_view();
+                self.accept_view(&[]);
             }
             return (outcome, None);
         }
@@ -1582,7 +1614,7 @@ combinations — draw from a Gen.t for the larger domains instead"
                     return Ok((outcome, None));
                 }
                 let mut red = (outcome, self.render_case(expect, &values)?);
-                self.accept_view();
+                self.accept_view(&values);
                 match self.shrink(expect, &shrinkers, values, &mut red) {
                     // The failure found still stands; a bug in `shrink` is said too.
                     Err(e) if !self.out_of_budget(&e) => {
@@ -1637,7 +1669,7 @@ combinations — draw from a Gen.t for the larger domains instead"
                         }
                         if fails_alike(&outcome, &red.0) {
                             *red = (outcome, self.render_case(expect, &values)?);
-                            self.accept_view();
+                            self.accept_view(&values);
                             shrunk = true;
                             continue 'simpler;
                         }
@@ -1654,9 +1686,13 @@ combinations — draw from a Gen.t for the larger domains instead"
     }
 
     // Commit a view only when the counterexample itself is accepted.
-    fn accept_view(&mut self) {
+    fn accept_view(&mut self, values: &[Value]) {
         if let Some(views) = &mut self.views {
             views.accepted = views.candidate.take();
+            views.endpoint = match values {
+                [Value::Number(n)] => Some(*n),
+                _ => None,
+            };
         }
     }
 
@@ -1669,7 +1705,19 @@ combinations — draw from a Gen.t for the larger domains instead"
         let env = Env::empty().child(
             expect.binders.iter().zip(values).map(|(b, v)| (b.binding, v.clone())).collect(),
         );
-        Ok(self.eval_expect_body(&expect.expr, &env))
+        let outcome = self.eval_expect_body(&expect.expr, &env);
+        if let (Some(views), [Value::Number(n)], ExpectOutcome::Pass) = (&mut self.views, values, &outcome) {
+            // Only drawable samples should influence the sweep direction or limit.
+            if let (Some(renderable), Some(view)) = (views.renderable, views.candidate.take()) {
+                if n.is_finite() && renderable(&view) && !views.passing.iter().any(|(x, _)| x == n) {
+                    if views.passing.len() == 16 {
+                        views.passing.remove(0);
+                    }
+                    views.passing.push((*n, view));
+                }
+            }
+        }
+        Ok(outcome)
     }
 
     /// `x = 1, s = Modern`, in binder order.

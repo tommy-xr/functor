@@ -169,6 +169,10 @@ enum Command {
         /// random input: does it still fail?
         #[arg(long, value_name = "FILE", requires = "play", conflicts_with = "games")]
         replay: Option<PathBuf>,
+        /// Save PNG and GIF views of failing inline expects that call Debug.view.
+        /// Requires a graphics display. Paths are relative to the calling directory.
+        #[arg(long, value_name = "DIR", conflicts_with = "play")]
+        media: Option<PathBuf>,
         /// Only draw the replay's failure, to this path plus `.gif` and
         /// `.png`: how a failure's GIF is made, in a process of its own.
         #[arg(long, hide = true, requires = "replay")]
@@ -792,7 +796,7 @@ async fn run(args: &Args) -> io::Result<()> {
             Command::Check => project.check_only(&working_directory_str),
             // The typecheck gate runs first so an `expect` failure is
             // unambiguously a RUNTIME failure, never a type error in disguise.
-            Command::Test { play, games, replay, gif } => {
+            Command::Test { play, games, replay, gif, media } => {
                 // Playing, like fuzzing, never writes the project or goes online.
                 let loaded = match play {
                     true => project.build_without_refresh(&working_directory_str, false)?,
@@ -800,7 +804,7 @@ async fn run(args: &Args) -> io::Result<()> {
                 };
                 // A replay's exit code is about the replay alone.
                 if replay.is_none() {
-                    project.test(&loaded)?;
+                    project.test(&loaded, &working_directory_str, media.as_deref())?;
                 }
                 match play {
                     true => commands::play_test::execute(

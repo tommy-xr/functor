@@ -45,6 +45,24 @@ fn test(dir: &Path, args: &[&str]) -> (bool, String) {
 }
 
 #[test]
+fn repeated_media_runs_keep_previous_images_separate() {
+    let (dir, _) = project("expect true");
+    let run = || {
+        let (passed, text) = test(dir.path(), &["--media", "media"]);
+        assert!(passed, "{text}");
+        let line = text.lines().find_map(|line| line.split_once("Test media in ")).unwrap();
+        PathBuf::from(line.1)
+    };
+    let first = run();
+    // Stand in for the renderer on CI machines without a display.
+    std::fs::write(first.join("expect-1.png"), b"previous").unwrap();
+    let second = run();
+    assert_ne!(first, second);
+    assert_eq!(second.read_dir().unwrap().count(), 0);
+    assert!(first.join("expect-1.png").exists());
+}
+
+#[test]
 fn a_failure_replays_until_it_is_fixed() {
     let (dir, project) = project(GAME);
 

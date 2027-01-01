@@ -749,6 +749,19 @@ expect forall 20 (mm in Gen.float(0.0, 40.0)) => clamp(mm) >= 0.0  // 20 cases
   (`expect forall 10 (…)`, a literal). Every edge still runs, however low the
   count. A count needs a `Gen.t`; Lists always run in full.
 
+### Pictures of failing tests
+
+Use `functor test --media <dir>` with a graphics display. Each run reports
+a new `run-*` subdirectory so previous failures stay separate. The last
+`Debug.view(scene)` or `Debug.view(frame)` in a failing body writes
+`expect-N.png` and `expect-N.gif` (1-based test order). A scene gets a fixed
+camera looking at the origin. Pass a frame to choose the camera and lights.
+Color any intersection geometry in the view itself.
+
+For one numeric binder the GIF approaches the shrunk failure from one side
+using up to 16 passing inputs actually tried. Other failures with a view get
+a still. Passing tests and failures without a renderable view write nothing.
+
 ### Function contracts (`requires` / `ensures`)
 
 A top-level `let` function (or an inline `module`'s) may state its contract
