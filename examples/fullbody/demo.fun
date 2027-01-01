@@ -91,6 +91,7 @@ let xr = (tts: float): Input.xr =>
   let fist = ease(t, 1.9, 2.4) * (1.0 - ease(t, 3.6, 4.0)) in
   let pull = if t < 1.9 then Math.clamp01(Math.sin(Math.pi * t / 1.9) * 1.5) else 0.0 in
   {
+    body: Option.None,
     head: Option.Some(tracked(head(t))),
     left: controller(leftTracked(t), h.left, fist, fist),
     right: controller(true, h.right, Math.max(pull, fist), fist)

@@ -419,6 +419,17 @@ let grab = (s) =>
   trigger/squeeze/thumbstick state, and named button booleans. Missing XR,
   inactive controllers, and temporarily invalid poses are explicit
   `Option.None`/`active: false`, never stale values.
+  Include `body: Option.None` in synthetic XR records. With launch config
+  `Xr.bodyTracking(true)`, `xr.body` may contain confidence, delivered fidelity
+  and named joints such as `body.joints.leftKnee`. Check optional position
+  and orientation independently. A valid component can be inferred even
+  when its tracking flag is false. Quest legs are estimates.
+  Enable only for trusted games with `adb shell setprop debug.functor.body_input 1`
+  and restart the runner (use `high` to request high fidelity, `0` to disable).
+  Use a trusted development headset. Local apps can read samples and replay
+  through the unauthenticated debug server. The paired
+  desktop link stays off unless you also set `debug.functor.body_link` to `1`.
+  See `examples/body-mirror`.
   `Camera3D.mapTrackedPose(camera, pose)` maps one into the world as
   `{position, forward, up}` (tracked -Z becomes authored forward).
   `Camera3D.fromPose(mapped, fov)` is a camera along that forward, rolled by
@@ -2248,7 +2259,7 @@ alone before anything runs, so `config` can't read files. `run vr` sends the
 headset what it reads. Names match case-sensitively; `|> Source.ignoreCase`
 matches them ignoring case (game data authored on Windows). `Source.device(path)` (standalone headset) is declared
 only: `--target device` isn't implemented yet. Each `Xr` knob belongs to
-one bucket — `refreshRate`, `passthrough`, `scene`, `floorLocked` and `msaa` (1/2/4 eye-buffer
+one bucket — `refreshRate`, `passthrough`, `scene`, `bodyTracking`, `floorLocked` and `msaa` (1/2/4 eye-buffer
 samples) in `config`, `foveation` and
 `passthroughEnabled` in `settings` — and the other is a teaching error naming
 the right one, raised at load (`settings` is evaluated on `init` there). Unlike every other entry point, each of these two may come

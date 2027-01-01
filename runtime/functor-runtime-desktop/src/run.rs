@@ -5996,6 +5996,7 @@ mod tests {
     /// previously untestable without a headset.
     fn injected_sample() -> XrInputSnapshot {
         XrInputSnapshot {
+            body: None,
             head: Some(TrackingPose::new([0.0, 0.05, 0.0], [0.0, 0.0, 0.0, 1.0])),
             left: XrControllerSnapshot {
                 active: true,
