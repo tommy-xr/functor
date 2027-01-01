@@ -345,6 +345,8 @@ pub struct Player {
     outbox: VecDeque<Command>,
     ended: Consumer<Ended>,
     next_id: u64,
+    /// Older voices already have a stop queued, even while the callback sleeps.
+    retired_before: u64,
     /// Every voice the mixer has or will get, with its `playThen` token.
     live: HashMap<u64, Option<u64>>,
     /// The soundscape, by key.
@@ -443,6 +445,7 @@ pub fn player(asset_cache: Arc<AssetCache>) -> (Player, Mixer) {
         outbox: VecDeque::new(),
         ended,
         next_id: 0,
+        retired_before: 0,
         live: HashMap::new(),
         voices: HashMap::new(),
         listener: Listener::from_eye_target_up([0.0; 3], [0.0, 0.0, 1.0], [0.0, 1.0, 0.0]),
@@ -571,9 +574,12 @@ impl Player {
         }
         self.voices.clear();
         for (&id, token) in &mut self.live {
-            *token = None;
-            self.outbox.push_back(Command::Stop { id });
+            if id >= self.retired_before {
+                *token = None;
+                self.outbox.push_back(Command::Stop { id });
+            }
         }
+        self.retired_before = self.next_id;
         self.flush();
     }
 
@@ -1124,6 +1130,23 @@ mod tests {
         let queued: Vec<_> = rx.try_iter().collect();
         assert_eq!(queued.len(), MAX_VOICES);
         assert!(queued.iter().all(|(_, _, session)| session.strong_count() == 0));
+    }
+
+    #[test]
+    fn replacing_projects_while_paused_stops_each_voice_once() {
+        let _guard = ONE_SHOTS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let (mut player, mut mixer, _) = playing(&[("a.wav", wav(&[0.1; 800], 1, RATE))]);
+        one_shots(&mut player, vec![AudioCommand::play_one_shot_token(1, "a.wav".into())]);
+        settle(&mut player, None);
+        render(&mut mixer, 1);
+        for _ in 0..=QUEUE {
+            player.evict_all();
+        }
+        assert_eq!(mixer.commands.slots(), 1);
+        assert!(player.outbox.is_empty());
+        render(&mut mixer, 900);
+        assert!(player.finished().is_empty());
+        assert!(player.live.is_empty());
     }
 
     #[test]

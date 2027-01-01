@@ -1017,10 +1017,11 @@ impl DebugLoopState {
             Ok(_) => {
                 link::set_project(name);
                 self.running_session = files.session();
-                if std::mem::take(&mut self.audio_session_changed) {
-                    audio.player.resumed(sim.take_one_shots());
-                    audio.player.evict_all();
-                }
+                // A full load replaces the model and its completion tokens,
+                // even when the same host retries. Hot reload keeps both.
+                self.audio_session_changed = false;
+                audio.player.resumed(sim.take_one_shots());
+                audio.player.evict_all();
                 self.game = self.loading_game;
                 // Its spot was in the game before.
                 self.visitor = Default::default();
