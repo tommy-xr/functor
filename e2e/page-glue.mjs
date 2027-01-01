@@ -144,8 +144,15 @@ for (const [name, url] of await pages("captured")) {
   await sleep(300);
   await page.keyboard.type("Ada", { delay: 80 });
   await expectModel(page, (m) => m.name === "Ada" && m.keys === keys, `${name}: a Ui.textInput is typed in`);
-  await page.locator("#webview input").click();
+  const field = page.locator("#webview input");
+  await field.click();
+  const original = await field.elementHandle();
   await page.keyboard.type("Bob", { delay: 150 });
+  await expectModel(page, (m) => m.title === "Bob", `${name}: the field echoes edits`);
+  await page.waitForFunction(() =>
+    document.querySelector("#webview").shadowRoot.querySelector("input").getAttribute("value") === "Bob");
+  check(await original.evaluate(el => el.isConnected && el.getRootNode().activeElement === el),
+    `${name}: the same webview input keeps focus through echoes`);
   await page.locator("#webview button", { hasText: "web" }).click();
   await expectModel(
     page,
