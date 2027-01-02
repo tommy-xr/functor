@@ -604,6 +604,9 @@ mod tests {
         active.apply_edit(cache.finish(cache.transfer(1), true, paths()).unwrap()).unwrap();
         let next = Candidate::new(cache.finish(cache.transfer(2), false, vec!["loop.wav".into(), "shared.wav".into()]).unwrap(), &active).unwrap();
         let loading = next.start(session(2, "")).unwrap();
+        let original = active.read("loop.wav").ok().unwrap();
+        assert!(Arc::ptr_eq(&original, &loading.read("shared.wav").ok().unwrap()));
+        assert!(!Arc::ptr_eq(&original, &loading.read("loop.wav").ok().unwrap()));
         assert_eq!(read(&loading, "loop.wav").unwrap(), b"b");
         assert!(read(&loading, "needed").is_err());
         assert_eq!(read(&active, "loop.wav").unwrap(), b"a");
@@ -621,7 +624,8 @@ mod tests {
         // Returning to A transfers zero bytes. A late edit from B is rejected.
         assert!(cache.stage(cache.manifest_ticket(), 3, false, a()).unwrap().missing.is_empty());
         let again = Candidate::new(cache.finish(cache.transfer(3), false, paths()).unwrap(), &active).unwrap();
-        again.start(session(3, "")).unwrap();
+        let returning = again.start(session(3, "")).unwrap();
+        assert!(Arc::ptr_eq(&original, &returning.read("copy.wav").ok().unwrap()));
         again.commit(&active);
         cache.set_running(Some(3));
         assert!(cache.stage(cache.manifest_ticket(), 2, true, Manifest::default()).is_err());

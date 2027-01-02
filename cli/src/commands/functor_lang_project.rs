@@ -3524,7 +3524,7 @@ mod tests {
             let batch = batches.try_recv().unwrap();
             assert_eq!(batch.session, id);
             assert_eq!(batch.changed.len(), 2);
-            assert_eq!(&*batch.changed["loop.wav"], if id == 12 { &b"second"[..] } else { b"first" });
+            assert_eq!(&**batch.changed["loop.wav"], if id == 12 { &b"second"[..] } else { b"first" });
             cache.settle();
         }
         let legacy = encode_project_asset("old.wav", b"older").unwrap();
@@ -3572,7 +3572,7 @@ mod tests {
                 assert_eq!(super::post_asset_manifest(&addr, &["loop.wav"], &suffix).unwrap().0, 200);
                 let batch = batches.try_recv().unwrap();
                 assert_eq!(batch.session, id);
-                assert_eq!(&*batch.changed["loop.wav"], data);
+                assert_eq!(&**batch.changed["loop.wav"], data);
             }
         };
         cache.set_running(Some(14));

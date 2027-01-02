@@ -15,6 +15,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, RwLock, Weak};
 use std::time::SystemTime;
 
+use crate::asset::SharedBytes;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -60,7 +61,7 @@ struct Stage {
     live: bool,
     session: u64,
     files: HashMap<String, (String, u64)>,
-    blobs: HashMap<String, Arc<[u8]>>,
+    blobs: HashMap<String, SharedBytes>,
     // A superseded manifest takes its partial envelope with it.
     #[cfg(not(target_arch = "wasm32"))]
     partial: Option<crate::debug_http::Upload>,
@@ -80,7 +81,7 @@ pub struct StagedAssets {
     pub session: u64,
     pub live: bool,
     pub paths: HashSet<String>,
-    pub changed: HashMap<String, Arc<[u8]>>,
+    pub changed: HashMap<String, SharedBytes>,
 }
 
 impl PushCache {
@@ -194,9 +195,26 @@ impl PushCache {
         });
     }
 
+    fn resident(&self, hash: &str) -> Option<SharedBytes> {
+        self.resident.lock().unwrap().get(hash).and_then(Weak::upgrade)
+    }
+
+    // Two listeners can finish the same content concurrently. Recheck
+    // under the lock after reading disk or verifying an upload.
+    fn share(&self, hash: &str, bytes: Vec<u8>) -> SharedBytes {
+        let mut pool = self.resident.lock().unwrap();
+        if let Some(existing) = pool.get(hash).and_then(Weak::upgrade) {
+            return existing;
+        }
+        let shared = Arc::new(Arc::from(bytes));
+        pool.insert(hash.to_owned(), Arc::downgrade(&shared));
+        shared
+    }
+
     pub fn stage(&self, (lifetime, sequence): (Weak<()>, u64), session: u64, live: bool, manifest: Manifest) -> Result<ManifestAnswer, String> {
         // A rapid project switch can reuse uploads still queued for disk.
         self.settle();
+        self.resident.lock().unwrap().retain(|_, bytes| bytes.strong_count() != 0);
         let mut stage = Stage {
             progress: crate::load_status::Transfer {
                 sequence, files: 0, bytes: 0,
@@ -218,9 +236,17 @@ impl PushCache {
                 }
                 continue;
             }
-            if let Some(bytes) = self.get(&file.hash, file.size) {
+            let bytes = self.resident(&file.hash).or_else(|| {
+                let bytes = self.get(&file.hash, file.size)?;
+                // Do not let a damaged disk entry shadow a valid upload.
+                (sha256_hex(&bytes) == file.hash).then(|| self.share(&file.hash, bytes))
+            });
+            if let Some(bytes) = bytes {
+                if bytes.len() as u64 != file.size {
+                    return Err("inconsistent size for resident asset".into());
+                }
                 stage.progress.total.held_bytes = stage.progress.total.held_bytes.saturating_add(file.size);
-                stage.blobs.insert(file.hash, bytes.into());
+                stage.blobs.insert(file.hash, bytes);
             } else {
                 stage.progress.total.files += 1;
                 stage.progress.total.bytes = stage.progress.total.bytes.checked_add(file.size).ok_or("manifest too large")?;
@@ -261,7 +287,7 @@ impl PushCache {
         if !matches!(stage.files.get(path), Some((expected, size)) if expected == &hash && *size == bytes.len() as u64) {
             return Err(format!("unexpected asset or content changed during push: {path}"));
         }
-        let bytes: Arc<[u8]> = bytes.into();
+        let bytes = self.share(&hash, bytes);
         if stage.blobs.insert(hash.clone(), bytes.clone()).is_none() {
             stage.progress.files += 1;
             stage.progress.bytes += bytes.len() as u64;
@@ -325,6 +351,7 @@ struct Replacements {
 }
 
 pub struct PushCache {
+    resident: Mutex<HashMap<String, Weak<Arc<[u8]>>>>,
     manifests: Mutex<ManifestOrder>,
     progress: Mutex<Option<crate::load_status::Transfer>>,
     dir: PathBuf,
@@ -344,6 +371,7 @@ impl PushCache {
     pub fn new(dir: PathBuf, cap: u64) -> PushCache {
         PushCache {
             dir, cap,
+            resident: Mutex::default(),
             manifests: Mutex::default(),
             progress: Mutex::default(),
             running: Mutex::new(None),
@@ -566,6 +594,32 @@ mod tests {
     fn push(cache: &PushCache, manifest: &Manifest) -> (Vec<String>, Vec<String>) {
         let (held, answer) = cache.begin(manifest);
         (held.into_iter().map(|file| file.path).collect(), answer.missing)
+    }
+
+    #[test]
+    fn overlapping_uploads_share_one_allocation_until_both_retire() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = cache(dir.path(), 1024);
+        cache.set_running(Some(1));
+        let hash = sha256_hex(b"fish");
+        std::fs::write(dir.path().join(&hash), b"bad!").unwrap();
+        for id in [1, 2] {
+            let manifest = Manifest { files: vec![file("a", b"fish")] };
+            let answer = cache.stage(cache.manifest_ticket(), id, id == 1, manifest).unwrap();
+            assert_eq!(answer.missing, [hash.clone()]);
+        }
+        let upload = |id| {
+            cache.upload(cache.transfer(id), "a", b"fish".to_vec()).unwrap();
+            cache.finish(cache.transfer(id), id == 1, vec!["a".into()]).unwrap()
+        };
+        let a = upload(1);
+        let b = upload(2);
+        assert!(Arc::ptr_eq(&a.changed["a"], &b.changed["a"]));
+        cache.settle();
+        drop(a);
+        assert!(cache.resident(&hash).is_some());
+        drop(b);
+        assert!(cache.resident(&hash).is_none());
     }
 
     #[test]
