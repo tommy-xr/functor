@@ -167,7 +167,9 @@ impl LoadStatus {
         // A push with nothing to send still begins: it says so.
         let announced = facts.announced.is_some() && facts.announced != seen.announced;
         if ((facts.files, facts.bytes) != (seen.files, seen.bytes) || announced) && !dozed {
-            self.legacy_visible = true;
+            // When both senders advanced between samples, the last
+            // published staged transfer wins. Keep the legacy baseline.
+            self.legacy_visible = facts.transfer.is_none() || facts.transfer == seen.transfer;
             let burst = self.burst.get_or_insert(Burst {
                 files: seen.files,
                 bytes: seen.bytes,
@@ -499,6 +501,11 @@ mod tests {
         let legacy = |bytes| Facts { bytes, announced: Some(total), ..Facts::default() };
         let staged = Transfer { sequence: 1, files: 0, bytes: 32, total };
         let mixed = |bytes| Facts { transfer: Some(staged), ..legacy(bytes) };
+        // Legacy activity followed by a new staged transfer between frames.
+        // Finishing the latter must not redisplay the inactive legacy sender.
+        let stale = [(0, Facts::default()), (20, mixed(2 << 20)), (40, legacy(2 << 20))];
+        let shown = run(&mut LoadStatus::default(), Instant::now(), &stale);
+        assert_eq!(shown[2], Some(Step::Waiting));
         let resumed = [(0, legacy(1 << 20)), (20, mixed(1 << 20)), (40, legacy(2 << 20))];
         // A frame saw staged progress before the first legacy part, then
         // read the legacy counters after it. No further parts arrive.

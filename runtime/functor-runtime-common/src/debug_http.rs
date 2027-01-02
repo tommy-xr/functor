@@ -976,6 +976,23 @@ fn handle_launch(mut stream: TcpStream, tx: &mpsc::Sender<DebugRequest>, launch:
                     return Some(());
                 }
             };
+            let staged = crate::push_cache::installed().filter(|_| stage.is_some());
+            let asset = match upload.map(debug_protocol::decode_project_asset).transpose() {
+                Ok(asset) => asset,
+                Err(error) => {
+                    if let Some(cache) = &staged {
+                        cache.rejected_upload(&admission);
+                    }
+                    respond_text(
+                        &mut stream,
+                        cors_origin,
+                        400,
+                        "Bad Request",
+                        &format!("bad asset body: {error}"),
+                    );
+                    return Some(());
+                }
+            };
             // Staged uploads have their own counters. Even a rejected
             // late part would otherwise wake the legacy progress card.
             if stage.is_none() {
@@ -993,26 +1010,9 @@ fn handle_launch(mut stream: TcpStream, tx: &mpsc::Sender<DebugRequest>, launch:
                     *push = Some(Push { files, bytes, held_bytes: 0, from_manifest: false });
                 }
             }
-            let Some(body) = upload else {
+            let Some(asset) = asset else {
                 respond_text(&mut stream, cors_origin, 200, "OK", "part received");
                 return Some(());
-            };
-            let staged = crate::push_cache::installed().filter(|_| stage.is_some());
-            let asset = match debug_protocol::decode_project_asset(body) {
-                Ok(asset) => asset,
-                Err(error) => {
-                    if let Some(cache) = &staged {
-                        cache.rejected_upload(&admission);
-                    }
-                    respond_text(
-                        &mut stream,
-                        cors_origin,
-                        400,
-                        "Bad Request",
-                        &format!("bad asset body: {error}"),
-                    );
-                    return Some(());
-                }
             };
             if stage.is_some() {
                 let result = staged.as_ref().ok_or_else(|| "no push cache".to_string())

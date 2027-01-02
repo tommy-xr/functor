@@ -3149,10 +3149,12 @@ images cannot be posed"
                 linked: link_view.as_ref().is_some_and(|view| view.linked),
                 desktop: link_view.and_then(|view| view.paired),
                 game: debug.game,
-                transfer: functor_runtime_common::push_cache::installed().and_then(|cache| cache.progress()),
                 files: functor_runtime_common::debug_http::asset_files_received(),
                 bytes: functor_runtime_common::debug_http::asset_bytes_received(),
                 announced: functor_runtime_common::debug_http::push_announced(),
+                // Legacy activity clears staged progress before counting
+                // bytes. Sample the selected transfer last.
+                transfer: functor_runtime_common::push_cache::installed().and_then(|cache| cache.progress()),
                 loading: debug.pending_load.is_some() && debug.loading_game,
                 reloading: debug.reload.in_progress(),
                 assets: assets_settled,
