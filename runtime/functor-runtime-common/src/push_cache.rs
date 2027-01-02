@@ -148,12 +148,17 @@ impl PushCache {
     pub(crate) fn with_partial<T, E>(
         &self,
         transfer: &Weak<()>,
-        append: impl FnOnce(&mut Option<crate::debug_http::Upload>) -> Result<T, E>,
+        append: impl FnOnce(&mut Option<crate::debug_http::Upload>, &HashMap<String, (String, u64)>) -> Result<T, E>,
     ) -> Option<Result<T, E>> {
         let mut pushes = self.staged.lock().unwrap();
         let index = pushes.iter().position(|s| s.owns(transfer))?;
-        let result = append(&mut pushes[index].partial);
-        if result.is_ok() && pushes[index].partial.is_some() {
+        let stage = &mut pushes[index];
+        let result = append(&mut stage.partial, &stage.files);
+        let missing = stage.partial.as_ref()
+            .and_then(|p| p.path().ok().flatten())
+            .and_then(|path| stage.files.get(path))
+            .is_some_and(|(hash, _)| !stage.blobs.contains_key(hash));
+        if result.is_ok() && missing {
             pushes[index..].rotate_left(1);
             self.publish_progress(&pushes);
         }
@@ -300,11 +305,13 @@ impl PushCache {
         if !matches!(stage.files.get(path), Some((expected, size)) if expected == &hash && *size == bytes.len() as u64) {
             return Err(format!("unexpected asset or content changed during push: {path}"));
         }
-        let bytes = self.share(&hash, bytes);
-        if stage.blobs.insert(hash.clone(), bytes.clone()).is_none() {
-            stage.progress.files += 1;
-            stage.progress.bytes += bytes.len() as u64;
+        if stage.blobs.contains_key(&hash) {
+            return Ok(());
         }
+        let bytes = self.share(&hash, bytes);
+        stage.blobs.insert(hash.clone(), bytes.clone());
+        stage.progress.files += 1;
+        stage.progress.bytes += bytes.len() as u64;
         guard[index..].rotate_left(1);
         self.publish_progress(&guard);
         drop(guard);

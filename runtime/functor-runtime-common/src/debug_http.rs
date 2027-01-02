@@ -1495,32 +1495,46 @@ fn upload_part(
         return Err((413, "Payload Too Large", message));
     }
     let session = query_number::<u64>(query, "stage").map_err(bad)?;
-    let append = |slot: &mut Option<Upload>| {
-        if offset == 0 {
-            *slot = Some(Upload { id, total, bytes: Vec::new() });
-        }
-        let Some(upload) = slot.as_mut().filter(|u| u.id == id && u.total == total && u.bytes.len() == offset) else {
-            let message = "part out of order: send the upload again from offset 0".to_string();
-            return Err((409, "Conflict", message));
+    let append = |slot: &mut Option<Upload>, files: Option<&std::collections::HashMap<String, (String, u64)>>| {
+        // Keep the previous upload until a replacement passes validation.
+        let mut first = Upload { id, total, bytes: Vec::new() };
+        let upload = if offset == 0 {
+            &mut first
+        } else if let Some(upload) = slot.as_mut().filter(|u| u.id == id && u.total == total && u.bytes.len() == offset) {
+            upload
+        } else {
+            return Err((409, "Conflict", "part out of order: send the upload again from offset 0".into()));
         };
         upload.bytes.extend_from_slice(&part);
-        let valid = match upload.path() {
-            Ok(path) => path.is_some(),
+        let path = match upload.path() {
+            Ok(None) if upload.bytes.len() == total => {
+                upload.bytes.truncate(offset);
+                return Err(bad("incomplete asset header".into()));
+            }
+            Ok(path) => path,
             Err(error) => {
-                *slot = None;
+                upload.bytes.truncate(offset);
                 return Err(bad(error));
             }
         };
-        if upload.bytes.len() < total {
-            return Ok((None, if valid { upload.payload_bytes().min(part.len() as u64) } else { 0 }));
+        if let (Some(files), Some(path)) = (files, path) {
+            let size = (total - 4 - path.len()) as u64;
+            if !matches!(files.get(path), Some((_, expected)) if *expected == size) {
+                upload.bytes.truncate(offset);
+                return Err((409, "Conflict", "asset does not match manifest".into()));
+            }
         }
         let received = upload.payload_bytes().min(part.len() as u64);
-        Ok((slot.take().map(|upload| upload.bytes), received))
+        if offset == 0 {
+            *slot = Some(first);
+        }
+        let complete = offset + part.len() == total;
+        Ok((if complete { slot.take().map(|u| u.bytes) } else { None }, received))
     };
     match session {
-        None => append(&mut UPLOAD.lock().unwrap()),
+        None => append(&mut UPLOAD.lock().unwrap(), None),
         Some(_) => crate::push_cache::installed()
-            .and_then(|cache| cache.with_partial(admission, append))
+            .and_then(|cache| cache.with_partial(admission, |slot, files| append(slot, Some(files))))
             .ok_or_else(|| (409, "Conflict", "stale upload".to_string()))?,
     }
 }
