@@ -20,6 +20,7 @@ use crate::debug_protocol::{
     ProjectFileReply, ProjectFileRequest, ProjectFileRequests, ProjectFileStatus, ProjectSession,
 };
 use crate::storage::{ProjectReadError, ProjectReader};
+use crate::push_cache::StagedAssets;
 
 /// Requests queued at once; more wait for a later load.
 const MAX_PENDING: usize = 256;
@@ -84,7 +85,84 @@ struct Stored {
     used: u64,
 }
 
+/// Files visible only to a candidate load, including its top-level reads.
+/// The renderer and running game keep their current files until commit.
+pub struct Candidate {
+    assets: StagedAssets,
+    pub reader: Arc<DeviceFiles>,
+}
+
+impl Candidate {
+    pub fn new(assets: StagedAssets, active: &DeviceFiles) -> Result<Self, String> {
+        if assets.lifetime.upgrade().is_none() {
+            return Err("project unloaded or superseded before asset delivery".into());
+        }
+        // One file proxy serves one session. A replacement must not intercept
+        // the running project's requests, even if the replacement fails.
+        if active.session().is_some_and(|s| s.id == assets.session) {
+            return Err("a replacement needs a fresh session".into());
+        }
+        let pushed = Arc::new(AssetCache::new());
+        for (path, bytes) in &assets.changed {
+            pushed.replace_shared_upload(path, bytes.clone());
+        }
+        Ok(Self { assets, reader: Arc::new(DeviceFiles::new(pushed, None, 0)) })
+    }
+
+    pub fn session(&self) -> u64 {
+        self.assets.session
+    }
+
+    pub fn start(&self, session: ProjectSession) -> Result<Arc<DeviceFiles>, String> {
+        if self.session() != session.id {
+            return Err("assets belong to another session".into());
+        }
+        // Claim at start, too. A newer sync can retire this candidate
+        // between delivery to the shell and the load request.
+        let _claim = self.assets.lifetime.upgrade().ok_or("superseded before load")?;
+        self.reader.begin(Some(session));
+        Ok(self.reader.clone())
+    }
+
+    pub fn commit(self, active: &DeviceFiles) -> Vec<String> {
+        let mut current = active.lock();
+        let mut next = self.reader.lock();
+        // Keep the persistent store. Only requests and replies from the
+        // successfully loaded game survive the switch.
+        next.index = std::mem::take(&mut current.index);
+        next.dirty = current.dirty;
+        *current = std::mem::take(&mut *next);
+        self.assets.install(&active.pushed)
+    }
+}
+
+impl StagedAssets {
+    fn install(self, cache: &AssetCache) -> Vec<String> {
+        let mut evicted = cache.retain_uploaded(&self.paths);
+        for (path, bytes) in self.changed {
+            if cache.replace_shared_upload(&path, bytes) {
+                evicted.push(path);
+            }
+        }
+        evicted
+    }
+}
+
 impl DeviceFiles {
+    pub fn apply_edit(&self, assets: StagedAssets) -> Result<Vec<String>, String> {
+        let state = self.lock();
+        if assets.lifetime.upgrade().is_none() || !assets.live || state.session.as_ref().map(|s| s.id) != Some(assets.session) {
+            return Err("asset edit belongs to another session".into());
+        }
+        Ok(assets.install(&self.pushed))
+    }
+
+    /// The load worker inherits this reader through the job system.
+    pub fn during_load<T>(self: Arc<Self>, load: impl FnOnce() -> T) -> T {
+        let _scope = crate::storage::scope_reader(Some(self));
+        load()
+    }
+
     /// `store` is created if missing; an unreadable index starts empty, and
     /// blobs it doesn't list (an interrupted write) are deleted.
     pub fn new(pushed: Arc<AssetCache>, store: Option<PathBuf>, cap: u64) -> DeviceFiles {
@@ -385,7 +463,6 @@ impl ProjectReader for DeviceFiles {
         let entry_dir = state.session.as_ref().map_or("", |s| &s.entry_dir);
         let pushed = format!("{entry_dir}{path}");
         if self.pushed.exists(&pushed) {
-            drop(state);
             return self.pushed.read(&pushed);
         }
         if let Some(bytes) = state.ready.get(path) {
@@ -488,6 +565,72 @@ mod tests {
             .into_iter()
             .map(|r| (r.path, r.have))
             .collect()
+    }
+
+    #[test]
+    fn staged_projects_share_bytes_without_sharing_paths_or_pending_reads() {
+        use crate::push_cache::{sha256_hex, Manifest, ManifestFile, PushCache};
+        let dir = tempfile::tempdir().unwrap();
+        let cache = Arc::new(PushCache::new(dir.path().to_owned(), 1024));
+        let file = |name: &str, data: &[u8]| ManifestFile {
+            path: name.into(), size: data.len() as u64, hash: sha256_hex(data),
+        };
+        let a = || Manifest { files: vec![file("loop.wav", b"a"), file("copy.wav", b"a")] };
+        let paths = || vec!["loop.wav".into(), "copy.wav".into()];
+        let active = DeviceFiles::new(Arc::new(AssetCache::new()), None, 0);
+
+        // One transfer covers two paths. A live edit cannot impersonate a new load.
+        assert_eq!(cache.stage(cache.manifest_ticket(), 1, false, a()).unwrap().missing, [sha256_hex(b"a")]);
+        assert!(cache.finish(cache.transfer(1), false, paths()).is_err());
+        assert!(cache.upload(cache.transfer(1), "loop.wav", b"changed".to_vec()).is_err());
+        cache.upload(cache.transfer(1), "loop.wav", b"a".to_vec()).unwrap();
+        let first = Candidate::new(cache.finish(cache.transfer(1), false, paths()).unwrap(), &active).unwrap();
+        first.start(session(1, "")).unwrap();
+        assert!(Arc::ptr_eq(&first.assets.changed["loop.wav"], &first.assets.changed["copy.wav"]));
+        first.commit(&active);
+        cache.set_running(Some(1));
+
+        assert!(read(&active, "pending").is_err());
+        assert!(cache.stage(cache.manifest_ticket(), 1, false, a()).is_err());
+        assert_eq!(active.requests().requests[0].path, "pending");
+
+        // B has a different loop but reuses A's content under a third name.
+        let b = Manifest { files: vec![file("loop.wav", b"b"), file("shared.wav", b"a")] };
+        assert_eq!(cache.stage(cache.manifest_ticket(), 2, false, b).unwrap().missing, [sha256_hex(b"b")]);
+        assert!(cache.upload(cache.transfer(1), "loop.wav", b"a".to_vec()).is_err());
+        // A watcher starts a deletion while B is still uploading.
+        cache.stage(cache.manifest_ticket(), 1, true, Manifest::default()).unwrap();
+        cache.upload(cache.transfer(2), "loop.wav", b"b".to_vec()).unwrap();
+        active.apply_edit(cache.finish(cache.transfer(1), true, paths()).unwrap()).unwrap();
+        let next = Candidate::new(cache.finish(cache.transfer(2), false, vec!["loop.wav".into(), "shared.wav".into()]).unwrap(), &active).unwrap();
+        let loading = next.start(session(2, "")).unwrap();
+        let original = active.read("loop.wav").ok().unwrap();
+        assert!(Arc::ptr_eq(&original, &loading.read("shared.wav").ok().unwrap()));
+        assert!(!Arc::ptr_eq(&original, &loading.read("loop.wav").ok().unwrap()));
+        assert_eq!(read(&loading, "loop.wav").unwrap(), b"b");
+        assert!(read(&loading, "needed").is_err());
+        assert_eq!(read(&active, "loop.wav").unwrap(), b"a");
+        assert_eq!(active.requests().requests[0].path, "pending");
+        active.accept(reply(1, "pending", bytes("v1", b"answer"))).unwrap();
+        assert_eq!(read(&active, "pending").unwrap(), b"answer");
+        assert_eq!(loading.requests().requests.len(), 1);
+        assert!(next.start(session(3, "")).is_err());
+        next.commit(&active);
+        cache.set_running(Some(2));
+        assert_eq!(read(&active, "loop.wav").unwrap(), b"b");
+        assert!(!active.exists("copy.wav"));
+        assert_eq!(active.requests().session, 2);
+
+        // Returning to A transfers zero bytes. A late edit from B is rejected.
+        assert!(cache.stage(cache.manifest_ticket(), 3, false, a()).unwrap().missing.is_empty());
+        let again = Candidate::new(cache.finish(cache.transfer(3), false, paths()).unwrap(), &active).unwrap();
+        let returning = again.start(session(3, "")).unwrap();
+        assert!(Arc::ptr_eq(&original, &returning.read("copy.wav").ok().unwrap()));
+        again.commit(&active);
+        cache.set_running(Some(3));
+        assert!(cache.stage(cache.manifest_ticket(), 2, true, Manifest::default()).is_err());
+        assert_eq!(read(&active, "loop.wav").unwrap(), b"a");
+        assert_eq!(read(&active, "copy.wav").unwrap(), b"a");
     }
 
     #[test]

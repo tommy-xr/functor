@@ -235,6 +235,39 @@ fn handle_launch(mut stream: TcpStream, tx: &mpsc::Sender<DebugRequest>, launch:
         path
     };
 
+    let stage = match query_number::<u64>(query, "stage") {
+        Ok(id) => id,
+        Err(error) => {
+            respond_text(&mut stream, cors_origin, 400, "Bad Request", &error);
+            return Some(());
+        }
+    };
+    let asset_request = method == "POST" && matches!(path, "/push-manifest" | "/reload-asset" | "/sync-assets");
+    let (admission, sequence) = if asset_request {
+        crate::push_cache::installed().map(|cache| match stage {
+            Some(id) if path != "/push-manifest" => (cache.transfer(id), 0),
+            Some(_) => cache.manifest_ticket(),
+            None => (cache.lifetime(), 0),
+        }).unwrap_or_default()
+    } else {
+        Default::default()
+    };
+    let live = query.split('&').any(|p| p == "live=1");
+    if asset_request {
+        let owner = crate::push_cache::installed().and_then(|cache| cache.running());
+        let error = if stage.is_none() && owner.is_some() {
+            Some("unload the staged project before using an older sender")
+        } else if stage.is_some() && path != "/push-manifest" && live != (stage == owner) {
+            Some("stale asset edit")
+        } else {
+            None
+        };
+        if let Some(message) = error {
+            let _ = read_body(&mut reader, content_length, MAX_UPLOAD_BODY_BYTES);
+            respond_text(&mut stream, cors_origin, 409, "Conflict", message);
+            return Some(());
+        }
+    }
     match (method, path) {
         ("OPTIONS", path) if is_protocol_path(path) => respond_bytes(
             &mut stream,
@@ -929,30 +962,26 @@ fn handle_launch(mut stream: TcpStream, tx: &mpsc::Sender<DebugRequest>, launch:
                     return Some(());
                 }
             };
-            ASSET_BYTES.fetch_add(body.len() as u64, std::sync::atomic::Ordering::Relaxed);
-            if let (Ok(Some(files)), Ok(Some(bytes))) =
-                (query_number::<u64>(query, "push_files"), query_number::<u64>(query, "push_bytes"))
-            {
-                let mut push = PUSH.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-                // A manifest's own count (it knows what is held) stands.
-                if push.is_none_or(|push| !push.from_manifest) {
-                    *push = Some(Push { files, bytes, held_bytes: 0, from_manifest: false });
-                }
+            let legacy = crate::push_cache::installed().filter(|_| stage.is_none());
+            let legacy_admission = legacy.as_ref().map(|cache| cache.legacy_guard(&admission));
+            if matches!(legacy_admission, Some(None)) {
+                respond_text(&mut stream, cors_origin, 409, "Conflict", "stale legacy upload");
+                return Some(());
             }
-            let body = match upload_part(query, body, max) {
-                Ok(Some(whole)) => whole,
-                Ok(None) => {
-                    respond_text(&mut stream, cors_origin, 200, "OK", "part received");
-                    return Some(());
-                }
+            let (upload, part_bytes) = match upload_part(query, body, max, &admission) {
+                Ok(upload) => upload,
                 Err((status, reason, message)) => {
                     respond_text(&mut stream, cors_origin, status, reason, &message);
                     return Some(());
                 }
             };
-            let asset = match debug_protocol::decode_project_asset(body) {
+            let staged = crate::push_cache::installed().filter(|_| stage.is_some());
+            let asset = match upload.map(debug_protocol::decode_project_asset).transpose() {
                 Ok(asset) => asset,
                 Err(error) => {
+                    if let Some(cache) = &staged {
+                        cache.rejected_upload(&admission);
+                    }
                     respond_text(
                         &mut stream,
                         cors_origin,
@@ -963,21 +992,70 @@ fn handle_launch(mut stream: TcpStream, tx: &mpsc::Sender<DebugRequest>, launch:
                     return Some(());
                 }
             };
+            // Staged uploads have their own counters. Even a rejected
+            // late part would otherwise wake the legacy progress card.
+            if stage.is_none() && (asset.is_some() || part_bytes > 0) {
+                let part_bytes = if query_number::<u64>(query, "upload") == Ok(None) {
+                    asset.as_ref().map_or(0, |a| a.bytes.len() as u64)
+                } else { part_bytes };
+                let mut push = PUSH.lock().unwrap_or_else(|e| e.into_inner());
+                if let Some(cache) = &legacy {
+                    cache.legacy_activity();
+                }
+                ASSET_BYTES.fetch_add(part_bytes, std::sync::atomic::Ordering::Relaxed);
+                if asset.is_some() {
+                    ASSET_FILES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                }
+                if let (Ok(Some(files)), Ok(Some(bytes))) =
+                    (query_number::<u64>(query, "push_files"), query_number::<u64>(query, "push_bytes"))
+                {
+                    if push.is_none_or(|push| !push.from_manifest) {
+                        *push = Some(Push { files, bytes, held_bytes: 0, from_manifest: false });
+                    }
+                }
+            }
+            let Some(asset) = asset else {
+                respond_text(&mut stream, cors_origin, 200, "OK", "part received");
+                return Some(());
+            };
+            if stage.is_some() {
+                let result = staged.as_ref().ok_or_else(|| "no push cache".to_string())
+                    .and_then(|cache| cache.upload(admission.clone(), &asset.path, asset.bytes));
+                match result {
+                    Ok(()) => {
+                        respond_text(&mut stream, cors_origin, 200, "OK", "staged");
+                    }
+                    Err(error) => {
+                        if let Some(cache) = &staged {
+                            cache.rejected_upload(&admission);
+                        }
+                        respond_text(&mut stream, cors_origin, 409, "Conflict", &error)
+                    }
+                }
+                return Some(());
+            }
             // Kept by content when the push named it and its bytes are the
             // ones named.
             if let Some(cache) = crate::push_cache::installed() {
                 cache.accept_later(&asset.path, &asset.bytes);
             }
-            ASSET_FILES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             let (resp_tx, resp_rx) = mpsc::channel();
-            if tx.send(DebugRequest::ReloadAsset(asset, resp_tx)).is_err() {
+            drop(legacy_admission);
+            if tx.send(DebugRequest::ReloadAsset(asset, admission, resp_tx)).is_err() {
                 return runtime_gone(&mut stream, cors_origin);
             }
             respond_result(&mut stream, cors_origin, recv(resp_rx), "asset reload")
         }
         ("GET", "/project-files") => {
             let (resp_tx, resp_rx) = mpsc::channel();
-            if tx.send(DebugRequest::ProjectFileRequests(resp_tx)).is_err() {
+            let session = match query_number::<u64>(query, "session") {
+                Ok(id) => id,
+                Err(error) => {
+                    respond_text(&mut stream, cors_origin, 400, "Bad Request", &error);
+                    return Some(());
+                }
+            };
+            if tx.send(DebugRequest::ProjectFileRequests(session, resp_tx)).is_err() {
                 return runtime_gone(&mut stream, cors_origin);
             }
             match recv(resp_rx) {
@@ -1077,8 +1155,24 @@ fn handle_launch(mut stream: TcpStream, tx: &mpsc::Sender<DebugRequest>, launch:
             }
             // Without a cache (desktop), everything is asked for.
             let cache = crate::push_cache::installed();
+            if let Some(id) = stage {
+                let result = cache.ok_or_else(|| "no push cache".to_string())
+                    .and_then(|cache| cache.stage((admission, sequence), id, live, manifest));
+                match result {
+                    Ok(answer) => respond_bytes(&mut stream, cors_origin, 200, "OK", "application/json",
+                        &serde_json::to_vec(&answer).unwrap()),
+                    Err(error) => respond_text(&mut stream, cors_origin, 409, "Conflict", &error),
+                }
+                return Some(());
+            }
             let (held, mut answer) = match &cache {
-                Some(cache) => cache.begin(&manifest),
+                Some(cache) => {
+                    let Some(_guard) = cache.legacy_guard(&admission) else {
+                        respond_text(&mut stream, cors_origin, 409, "Conflict", "stale legacy manifest");
+                        return Some(());
+                    };
+                    cache.begin(&manifest)
+                }
                 None => (Vec::new(), Default::default()),
             };
             // What it holds installs as an upload would, without counting as
@@ -1100,7 +1194,7 @@ fn handle_launch(mut stream: TcpStream, tx: &mpsc::Sender<DebugRequest>, launch:
                 pending += bytes.len();
                 let (resp_tx, resp_rx) = mpsc::channel();
                 let asset = debug_protocol::ProjectAsset { path: file.path.clone(), bytes };
-                if tx.send(DebugRequest::ReloadAsset(asset, resp_tx)).is_err() {
+                if tx.send(DebugRequest::ReloadAsset(asset, admission.clone(), resp_tx)).is_err() {
                     return runtime_gone(&mut stream, cors_origin);
                 }
                 installing.push(resp_rx);
@@ -1110,6 +1204,11 @@ fn handle_launch(mut stream: TcpStream, tx: &mpsc::Sender<DebugRequest>, launch:
                 }
             }
             installed &= installing.into_iter().all(|answer| matches!(recv(answer), Ok(Ok(_))));
+            let publication = cache.as_ref().map(|cache| cache.legacy_guard(&admission));
+            if matches!(publication, Some(None)) {
+                respond_text(&mut stream, cors_origin, 409, "Conflict", "stale legacy manifest");
+                return Some(());
+            }
             if !installed {
                 // The sender falls back to sending everything.
                 *PUSH.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
@@ -1119,12 +1218,19 @@ fn handle_launch(mut stream: TcpStream, tx: &mpsc::Sender<DebugRequest>, launch:
             }
             let lacks = |file: &&crate::push_cache::ManifestFile| answer.missing.contains(&file.hash);
             let (sending, have): (Vec<_>, Vec<_>) = manifest.files.iter().partition(lacks);
-            *PUSH.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(Push {
+            let announced = Push {
                 files: sending.len() as u64,
                 bytes: sending.iter().map(|file| file.size).sum(),
                 held_bytes: have.iter().map(|file| file.size).sum(),
                 from_manifest: true,
-            });
+            };
+            {
+                let mut push = PUSH.lock().unwrap_or_else(|e| e.into_inner());
+                if let Some(cache) = &cache {
+                    cache.legacy_activity();
+                }
+                *push = Some(announced);
+            }
             let body = serde_json::to_vec(&answer).unwrap_or_default();
             respond_bytes(&mut stream, cors_origin, 200, "OK", "application/json", &body)
         }
@@ -1134,11 +1240,6 @@ fn handle_launch(mut stream: TcpStream, tx: &mpsc::Sender<DebugRequest>, launch:
             respond_text(&mut stream, cors_origin, 200, "OK", &message)
         }
         ("POST", "/sync-assets") => {
-            *UPLOAD.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
-            *PUSH.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
-            if let Some(cache) = crate::push_cache::installed() {
-                cache.end();
-            }
             let paths = match parse_json_capped::<ProjectAssetPaths>(
                 &mut reader,
                 content_length,
@@ -1170,7 +1271,30 @@ fn handle_launch(mut stream: TcpStream, tx: &mpsc::Sender<DebugRequest>, launch:
                 return Some(());
             }
             let (resp_tx, resp_rx) = mpsc::channel();
-            if tx.send(DebugRequest::SyncAssets(paths, resp_tx)).is_err() {
+            let request = if stage.is_some() {
+                let result = crate::push_cache::installed().ok_or_else(|| "no push cache".to_string())
+                    .and_then(|cache| cache.finish(admission, live, paths));
+                match result {
+                    Ok(assets) => DebugRequest::StageAssets(assets, resp_tx),
+                    Err(error) => {
+                        respond_text(&mut stream, cors_origin, 409, "Conflict", &error);
+                        return Some(());
+                    }
+                }
+            } else {
+                if let Some(cache) = crate::push_cache::installed() {
+                    let Some(_guard) = cache.legacy_guard(&admission) else {
+                        respond_text(&mut stream, cors_origin, 409, "Conflict", "stale legacy sync");
+                        return Some(());
+                    };
+                    clear_legacy_push();
+                    cache.end();
+                } else {
+                    clear_legacy_push();
+                }
+                DebugRequest::SyncAssets(paths, admission, resp_tx)
+            };
+            if tx.send(request).is_err() {
                 return runtime_gone(&mut stream, cors_origin);
             }
             respond_result(&mut stream, cors_origin, recv(resp_rx), "asset sync")
@@ -1284,7 +1408,7 @@ const MANIFEST_BATCH_BYTES: usize = 64 * 1024 * 1024;
 
 static ASSET_FILES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
-/// Files `POST /reload-asset` has received in this process (not those a
+/// Legacy files `POST /reload-asset` has received in this process (not those a
 /// push's manifest installed from the cache).
 pub fn asset_files_received() -> u64 {
     ASSET_FILES.load(std::sync::atomic::Ordering::Relaxed)
@@ -1295,29 +1419,60 @@ pub use crate::load_status::Push;
 /// The push in flight, until its `/sync-assets`.
 static PUSH: std::sync::Mutex<Option<Push>> = std::sync::Mutex::new(None);
 
+/// Sample legacy counters and sender selection together. A legacy
+/// writer cannot clear staged progress halfway through this read.
+pub fn upload_progress() -> (u64, u64, Option<Push>, Option<crate::load_status::Transfer>) {
+    let push = PUSH.lock().unwrap_or_else(|e| e.into_inner());
+    let transfer = crate::push_cache::installed().and_then(|cache| cache.progress());
+    (asset_files_received(), asset_bytes_received(), *push, transfer)
+}
+
 /// What the push in flight will send; `None` between pushes and from a
 /// sender that says nothing.
 pub fn push_announced() -> Option<Push> {
     *PUSH.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-/// Bytes `POST /reload-asset` has received in this process, parts of an
+/// Legacy bytes `POST /reload-asset` has received in this process, parts of an
 /// unfinished upload included: a shell's "receiving" progress.
 pub fn asset_bytes_received() -> u64 {
     ASSET_BYTES.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 /// An asset envelope arriving in parts (`POST /reload-asset?upload=…`).
-struct Upload {
+pub(crate) struct Upload {
     id: u64,
     total: usize,
     bytes: Vec<u8>,
 }
 
-/// One at a time per process, shared by its listeners (a headset has two):
-/// a part at offset 0 replaces an unfinished upload, and a finished sync
-/// (`POST /sync-assets`) drops one.
+impl Upload {
+    pub(crate) fn path(&self) -> Result<Option<&str>, String> {
+        let Some(prefix) = self.bytes.first_chunk::<4>() else { return Ok(None) };
+        let len = u32::from_be_bytes(*prefix) as usize;
+        if len > debug_protocol::MAX_ASSET_PATH_BYTES || 4 + len > self.total || self.total - 4 - len > debug_protocol::MAX_ASSET_BYTES {
+            return Err("invalid asset envelope length".into());
+        }
+        let Some(path) = self.bytes.get(4..4 + len) else { return Ok(None) };
+        let path = std::str::from_utf8(path).map_err(|_| "asset path must be UTF-8")?;
+        debug_protocol::validate_project_asset_path(path)?;
+        Ok(Some(path))
+    }
+
+    // The manifest counts file contents, excluding the length-prefixed path.
+    pub(crate) fn payload_bytes(&self) -> u64 {
+        let Some(header) = self.bytes.first_chunk::<4>() else { return 0 };
+        (self.bytes.len() as u64).saturating_sub(4 + u32::from_be_bytes(*header) as u64)
+    }
+}
+
+/// Only legacy senders lack a manifest that owns their partial envelope.
 static UPLOAD: std::sync::Mutex<Option<Upload>> = std::sync::Mutex::new(None);
+
+pub(crate) fn clear_legacy_push() {
+    *UPLOAD.lock().unwrap() = None;
+    *PUSH.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
+}
 
 /// The whole envelope `part` belongs to: `part` itself when `query` names no
 /// upload, the finished upload once this part completes it, `None` before
@@ -1326,10 +1481,11 @@ fn upload_part(
     query: &str,
     part: Vec<u8>,
     max: usize,
-) -> Result<Option<Vec<u8>>, (u16, &'static str, String)> {
+    admission: &std::sync::Weak<()>,
+) -> Result<(Option<Vec<u8>>, u64), (u16, &'static str, String)> {
     let bad = |message: String| (400, "Bad Request", message);
     let Some(id) = query_number::<u64>(query, "upload").map_err(bad)? else {
-        return Ok(Some(part));
+        return Ok((Some(part), 0));
     };
     let number = |key| query_number::<usize>(query, key)?.ok_or(format!("a part needs {key}"));
     let offset = number("offset").map_err(bad)?;
@@ -1338,26 +1494,53 @@ fn upload_part(
         let message = format!("the parts exceed their total or the limit ({max} bytes)");
         return Err((413, "Payload Too Large", message));
     }
-    let mut slot = UPLOAD.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    if offset == 0 {
-        *slot = Some(Upload {
-            id,
-            total,
-            bytes: Vec::new(),
-        });
-    }
-    let Some(upload) = slot
-        .as_mut()
-        .filter(|u| u.id == id && u.total == total && u.bytes.len() == offset)
-    else {
-        let message = "part out of order: send the upload again from offset 0".to_string();
-        return Err((409, "Conflict", message));
+    let session = query_number::<u64>(query, "stage").map_err(bad)?;
+    let append = |slot: &mut Option<Upload>, accepts: &dyn Fn(&str, u64, bool) -> bool| {
+        let replacing = offset == 0 && slot.is_some();
+        // Keep the previous upload until a replacement passes validation.
+        let mut first = Upload { id, total, bytes: Vec::new() };
+        let upload = if offset == 0 {
+            &mut first
+        } else if let Some(upload) = slot.as_mut().filter(|u| u.id == id && u.total == total && u.bytes.len() == offset) {
+            upload
+        } else {
+            return Err((409, "Conflict", "part out of order: send the upload again from offset 0".into()));
+        };
+        upload.bytes.extend_from_slice(&part);
+        let path = match upload.path() {
+            Ok(None) if upload.bytes.len() == total => {
+                upload.bytes.truncate(offset);
+                return Err(bad("incomplete asset header".into()));
+            }
+            Ok(None) if replacing => {
+                return Err((409, "Conflict", "a replacement needs the complete asset header".into()));
+            }
+            Ok(path) => path,
+            Err(error) => {
+                upload.bytes.truncate(offset);
+                return Err(bad(error));
+            }
+        };
+        if let Some(path) = path {
+            let size = (total - 4 - path.len()) as u64;
+            if !accepts(path, size, replacing) {
+                upload.bytes.truncate(offset);
+                return Err((409, "Conflict", "unexpected asset or duplicate during another upload".into()));
+            }
+        }
+        let received = upload.payload_bytes().min(part.len() as u64);
+        if offset == 0 {
+            *slot = Some(first);
+        }
+        let complete = offset + part.len() == total;
+        Ok((if complete { slot.take().map(|u| u.bytes) } else { None }, received))
     };
-    upload.bytes.extend_from_slice(&part);
-    if upload.bytes.len() < total {
-        return Ok(None);
+    match session {
+        None => append(&mut UPLOAD.lock().unwrap(), &|_, _, _| true),
+        Some(_) => crate::push_cache::installed()
+            .and_then(|cache| cache.with_partial(admission, append))
+            .ok_or_else(|| (409, "Conflict", "stale upload".to_string()))?,
     }
-    Ok(slot.take().map(|upload| upload.bytes))
 }
 
 /// Answer `POST /capture`, waiting for the picture of game `frame` or later
@@ -2080,7 +2263,7 @@ Content-Length: {}\r\n\r\n{body}",
         let (client, server, rx) =
             serve("GET /project-files HTTP/1.1\r\nHost: localhost\r\n\r\n".into());
         match rx.recv().unwrap() {
-            DebugRequest::ProjectFileRequests(response) => response
+            DebugRequest::ProjectFileRequests(_, response) => response
                 .send(Ok(ProjectFileRequests {
                     session: 5,
                     requests: vec![ProjectFileRequest {
@@ -2712,7 +2895,7 @@ Content-Length: {}\r\n\r\n{body}",
         let server = std::thread::spawn(move || handle(listener.accept().unwrap().0, &tx));
 
         match rx.recv().unwrap() {
-            DebugRequest::SyncAssets(actual, response) => {
+            DebugRequest::SyncAssets(actual, _, response) => {
                 assert_eq!(actual, paths);
                 response.send(Ok("synced assets".into())).unwrap();
             }
@@ -2747,7 +2930,7 @@ Content-Length: {}\r\n\r\n{body}",
         let server = std::thread::spawn(move || handle(listener.accept().unwrap().0, &tx));
 
         match rx.recv().unwrap() {
-            DebugRequest::ReloadAsset(asset, response) => {
+            DebugRequest::ReloadAsset(asset, _, response) => {
                 assert_eq!(asset.path, "textures/grid.png");
                 assert_eq!(asset.bytes, vec![0, 1, 255]);
                 response.send(Ok("reloaded asset".into())).unwrap();
@@ -2759,6 +2942,16 @@ Content-Length: {}\r\n\r\n{body}",
         let response = client.join().unwrap();
         assert!(response.starts_with("HTTP/1.1 200 OK\r\n"));
         assert!(response.ends_with("reloaded asset"));
+    }
+
+    #[test]
+    fn staged_progress_excludes_a_split_path_and_the_last_missing_byte() {
+        let path = "a".repeat(128);
+        let bytes = debug_protocol::encode_project_asset(&path, &[7; 5]).unwrap();
+        for (end, expected) in [(2, 0), (80, 0), (bytes.len() - 1, 4), (bytes.len(), 5)] {
+            let part = Upload { id: 1, total: bytes.len(), bytes: bytes[..end].to_vec() };
+            assert_eq!(part.payload_bytes(), expected);
+        }
     }
 
     /// An envelope sent in parts reaches the runtime once, whole, when its
@@ -2812,7 +3005,7 @@ Content-Length: {}\r\n\r\n{body}",
             &body[16..16 + rest],
         );
         match rx.recv().unwrap() {
-            DebugRequest::ReloadAsset(asset, response) => {
+            DebugRequest::ReloadAsset(asset, _, response) => {
                 assert_eq!(asset.path, "models/big.glb");
                 assert_eq!(asset.bytes, vec![7; 10]);
                 response.send(Ok("reloaded asset".into())).unwrap();

@@ -48,6 +48,15 @@ impl Push {
     }
 }
 
+/// One manifest's counts, independent of simultaneous uploads.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Transfer {
+    pub sequence: u64,
+    pub files: u64,
+    pub bytes: u64,
+    pub total: Push,
+}
+
 /// What the shell knows this frame.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Facts {
@@ -56,7 +65,9 @@ pub struct Facts {
     pub linked: bool,
     /// A pushed game is running (not the boot scene).
     pub game: bool,
-    /// Project files and bytes received since the process started.
+    /// The most recently active staged upload, if any.
+    pub transfer: Option<Transfer>,
+    /// Legacy files and bytes received since the process started.
     pub files: u64,
     pub bytes: u64,
     /// What the push in flight will send, when it said.
@@ -103,6 +114,9 @@ pub struct LoadStatus {
     /// The asset counts when the running game launched: the card counts from there.
     base: (usize, usize),
     burst: Option<Burst>,
+    legacy_visible: bool,
+    /// First and last activity of the displayed staged transfer.
+    staged: Option<(Instant, Instant)>,
     reloading_since: Option<Instant>,
     assets_since: Option<Instant>,
     /// A load landed and its game's assets have yet to settle.
@@ -117,6 +131,7 @@ impl LoadStatus {
         self.failed = Some((message, now));
         self.launched = None;
         self.burst = None;
+        self.staged = None;
     }
 
     /// A `/load-project` landed: its game's first frames ask for its assets.
@@ -131,6 +146,7 @@ impl LoadStatus {
     pub fn succeeded(&mut self) {
         self.failed = None;
         self.burst = None;
+        self.staged = None;
     }
 
     /// The card for this frame and its opacity; `None` when hidden.
@@ -139,9 +155,21 @@ impl LoadStatus {
         let since = |from: Instant| now.saturating_duration_since(from);
 
         let dozed = self.stepped.replace(now).is_some_and(|last| since(last) > DOZE);
+        // Keep the legacy baseline when a staged upload takes the card.
+        // A single snapshot identifies which sender last published progress.
+        if facts.transfer.map(|t| t.sequence) != seen.transfer.map(|t| t.sequence) {
+            self.staged = None;
+        }
+        if facts.transfer.is_some() && facts.transfer != seen.transfer && !dozed {
+            self.staged.get_or_insert((now, now)).1 = now;
+            self.legacy_visible = false;
+        }
         // A push with nothing to send still begins: it says so.
         let announced = facts.announced.is_some() && facts.announced != seen.announced;
         if ((facts.files, facts.bytes) != (seen.files, seen.bytes) || announced) && !dozed {
+            // When both senders advanced between samples, the last
+            // published staged transfer wins. Keep the legacy baseline.
+            self.legacy_visible = facts.transfer.is_none();
             let burst = self.burst.get_or_insert(Burst {
                 files: seen.files,
                 bytes: seen.bytes,
@@ -161,6 +189,7 @@ impl LoadStatus {
         if started {
             // The push's files are in; an older failure is stale.
             self.burst = None;
+            self.staged = None;
             self.failed = None;
             self.ran = None;
         }
@@ -180,7 +209,11 @@ impl LoadStatus {
         if self.reloading_since.is_some_and(|from| since(from) >= QUIET) {
             return Some((Step::Reloading, 1.0));
         }
-        if let Some(burst) = self.burst.as_ref().filter(|burst| !facts.game || since(burst.began) >= SYNC) {
+        if let Some(Transfer { files, bytes, total, .. }) = facts.transfer {
+            if self.staged.is_some_and(|(began, last)| since(last) <= BURST && (!facts.game || since(began) >= SYNC)) {
+                return Some((Step::Receiving { files, bytes, of: Some(total) }, 1.0));
+            }
+        } else if let Some(burst) = self.burst.as_ref().filter(|b| self.legacy_visible && (!facts.game || since(b.began) >= SYNC)) {
             let (files, bytes) = (facts.files - burst.files, facts.bytes - burst.bytes);
             // A push's count outlasts its last file (until the load begins).
             let of = facts.announced.or(burst.announced);
@@ -441,6 +474,44 @@ mod tests {
         let woke = Facts { files: 4, bytes: 9 << 20, ..settled.clone() };
         let frames = [(5000, settled.clone()), (9000, settled), (60_000, woke.clone()), (60_600, woke.clone()), (61_000, woke)];
         assert_eq!(run(&mut status, start, &frames), vec![Some(Step::Running), None, None, None, None]);
+    }
+
+    #[test]
+    fn staged_counts_follow_the_current_transfer() {
+        let total = Push { files: 1, bytes: 4 << 20, held_bytes: 0, from_manifest: true };
+        let frame = |sequence, bytes| Facts {
+            transfer: Some(Transfer { sequence, files: 0, bytes, total }),
+            ..Facts::default()
+        };
+        let frames = [(0, frame(1, 2 << 20)), (20, frame(2, 0)), (30, Facts::default())];
+        let shown = run(&mut LoadStatus::default(), Instant::now(), &frames);
+        assert_eq!(lines(shown[0].as_ref().unwrap())[1].text, "2.0 of 4.0 MB (50%), 0 of 1 file");
+        assert_eq!(shown[1], Some(Step::Receiving { files: 0, bytes: 0, of: Some(total) }));
+        assert_eq!(shown[2], Some(Step::Waiting));
+
+        let legacy = Facts { bytes: 128, ..Facts::default() };
+        let frames = [(0, frame(1, 42)), (50, legacy)];
+        let shown = run(&mut LoadStatus::default(), Instant::now(), &frames);
+        assert_eq!(shown[1], Some(Step::Receiving { files: 0, bytes: 128, of: None }));
+    }
+
+    #[test]
+    fn legacy_progress_survives_a_staged_card_and_a_split_frame_sample() {
+        let total = Push { files: 1, bytes: 4 << 20, held_bytes: 0, from_manifest: false };
+        let legacy = |bytes| Facts { bytes, announced: Some(total), ..Facts::default() };
+        let staged = Transfer { sequence: 1, files: 0, bytes: 32, total };
+        let mixed = |bytes| Facts { transfer: Some(staged), ..legacy(bytes) };
+        // Legacy activity followed by a new staged transfer between frames.
+        // Finishing the latter must not redisplay the inactive legacy sender.
+        let stale = [(0, Facts::default()), (20, mixed(2 << 20)), (40, legacy(2 << 20))];
+        let shown = run(&mut LoadStatus::default(), Instant::now(), &stale);
+        assert_eq!(shown[2], Some(Step::Waiting));
+        let delayed = [(0, mixed(0)), (20, mixed(2 << 20)), (40, legacy(2 << 20))];
+        let shown = run(&mut LoadStatus::default(), Instant::now(), &delayed);
+        assert_eq!(shown[2], Some(Step::Waiting));
+        let resumed = [(0, legacy(1 << 20)), (20, mixed(1 << 20)), (40, legacy(2 << 20))];
+        let shown = run(&mut LoadStatus::default(), Instant::now(), &resumed);
+        assert_eq!(shown[2], Some(Step::Receiving { files: 0, bytes: 2 << 20, of: Some(total) }));
     }
 
     #[test]

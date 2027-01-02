@@ -1417,19 +1417,22 @@ link the headset's loopback ports stay its own"
             });
         }
 
-        // Wait for the cold app to bind its endpoint, clearing any previous
-        // project's upload manifest in the same round trip. Assets land
-        // BEFORE the new game starts, so its first Sub.assets snapshot cannot
-        // observe transient "missing on Android" failures. 30 s: a first
-        // launch right after an APK install can take over 10 s to bind.
+        // Probe without clearing the running game's assets. An initial sync
+        // can still fail or be superseded before the new game loads.
         // Through the link, a headset that is away (502/503/504) is waited
         // for as long as it takes.
         let mut ready = false;
+        let mut version = None;
         let mut tries = 0;
         let mut told = false;
         while tries < 60 {
-            match post_asset_manifest(&addr, &[]) {
-                Ok((200, _)) => {
+            match http_request(&addr, "GET", "/", "text/plain", &[], std::time::Duration::from_secs(5)) {
+                Ok((200, body)) => {
+                    version = serde_json::from_str::<serde_json::Value>(&body).ok()
+                        .and_then(|v| v["protocol_version"].as_u64());
+                    if version.is_none() {
+                        return Err(Error::other("missing debug protocol version"));
+                    }
                     ready = true;
                     break;
                 }
@@ -1464,7 +1467,6 @@ link the headset's loopback ports stay its own"
                 "cannot reach the headset's debug endpoint (http://{addr} {via}) — {hint}"
             )));
         }
-        let version = probe_protocol_version(&addr);
         // Through the link, an asset must fit a frame: parts need v40. A
         // v40 headset also learns the project's name.
         let parts = version.is_some_and(|v| v >= ASSET_PARTS_PROTOCOL_VERSION);
@@ -1549,8 +1551,18 @@ project root, not from {}/",
             load_query.push_str(&project_name_query(project_root));
         }
 
+        let stage = proxy.as_ref().filter(|_| version.is_some_and(|v| v >= 79)).map(|p| p.session);
+        if stage.is_some() {
+            load_query.push_str("&staged=1");
+        } else {
+            // Older runtimes install uploads immediately.
+            let (status, body) = post_asset_manifest(&addr, &[], "")?;
+            if status != 200 {
+                return Err(Error::other(format!("asset sync rejected ({status}): {body}")));
+            }
+        }
         let mut attempted_assets = scan.files;
-        let report = sync_project_assets(&addr, &attempted_assets, None, parts, manifests)?;
+        let report = sync_project_assets(&addr, &attempted_assets, None, parts, manifests, stage)?;
         let mut observed_assets = attempted_assets.clone();
         emit(Event::Info {
             message: report.synced("project"),
@@ -1646,7 +1658,7 @@ project root, not from {}/",
             // The files as they are now, and the source that last loaded.
             if restarted {
                 let pushed = project_asset_files(project_root, &external).and_then(|scan| {
-                    sync_project_assets(&addr, &scan.files, None, parts, manifests)?;
+                    sync_project_assets(&addr, &scan.files, None, parts, manifests, stage)?;
                     attempted_assets = scan.files;
                     post_project(&addr, "/load-project", &loaded, &role, &load_query)
                 });
@@ -1721,7 +1733,7 @@ project root, not from {}/",
                 continue;
             }
             if current_assets != attempted_assets {
-                match sync_project_assets(&addr, &current_assets, Some(&attempted_assets), parts, manifests) {
+                match sync_project_assets(&addr, &current_assets, Some(&attempted_assets), parts, manifests, stage) {
                     Ok(report) => {
                         emit(Event::Info {
                             message: report.synced("changed"),
@@ -2190,7 +2202,7 @@ impl AssetSyncReport {
         );
         match self.held {
             0 => sent,
-            held => format!("{sent}; it already had {held}"),
+            held => format!("{sent}; reused {held}"),
         }
     }
 }
@@ -2204,6 +2216,7 @@ fn post_push_manifest(
     addr: &str,
     files: &[&ProjectAssetFile],
     hashes: &[String],
+    suffix: &str,
 ) -> Result<Option<Vec<String>>, Error> {
     use functor_runtime_common::push_cache::{Manifest, ManifestAnswer, ManifestFile};
     let manifest = Manifest {
@@ -2216,11 +2229,13 @@ fn post_push_manifest(
     let body = serde_json::to_vec(&manifest).map_err(Error::other)?;
     // The headset reads what it holds from its storage before answering.
     let timeout = std::time::Duration::from_secs(60);
-    match http_post_bytes(addr, "/push-manifest", "application/json", &body, timeout)? {
+    match http_post_bytes(addr, &format!("/push-manifest{suffix}"), "application/json", &body, timeout)? {
         (200, answer) => {
             let answer: ManifestAnswer = serde_json::from_str(&answer).map_err(Error::other)?;
             Ok(Some(answer.missing))
         }
+        // Never fall back to live writes on a failed staged push.
+        (status, error) if !suffix.is_empty() => Err(Error::other(format!("staging assets ({status}): {error}"))),
         // No such route, or it could not install what it holds: send everything.
         _ => Ok(None),
     }
@@ -2472,6 +2487,7 @@ fn sync_project_assets(
     previous: Option<&[ProjectAssetFile]>,
     parts: bool,
     manifests: bool,
+    stage: Option<u64>,
 ) -> Result<AssetSyncReport, Error> {
     let mut report = AssetSyncReport::default();
     let unchanged = |asset: &ProjectAssetFile| {
@@ -2486,21 +2502,32 @@ fn sync_project_assets(
     // What this push will send, for the headset's progress.
     let mut sending: Vec<&ProjectAssetFile> = current.iter().filter(|asset| !unchanged(asset)).collect();
     // A headset that keeps pushed files by content is asked what it lacks.
-    if manifests && !sending.is_empty() {
+    // A deletion-only edit also needs a new (empty) staging area.
+    let mut suffix = stage.map_or_else(String::new, |id| format!("?stage={id}"));
+    if stage.is_some() && previous.is_some() {
+        suffix.push_str("&live=1");
+    }
+    if manifests && (!sending.is_empty() || stage.is_some()) {
         let mut hashes = PushHashes::load(push_hashes_path());
         let hashed: Vec<String> = sending.iter().map(|asset| hashes.of(asset)).collect::<Result<_, _>>()?;
         hashes.save();
-        if let Some(missing) = post_push_manifest(addr, &sending, &hashed)? {
+        if let Some(missing) = post_push_manifest(addr, &sending, &hashed, &suffix)? {
             let all = sending.len();
             let mut hashed = hashed.iter();
-            sending.retain(|_| hashed.next().is_some_and(|hash| missing.contains(hash)));
+            let mut missing: BTreeSet<_> = missing.into_iter().collect();
+            sending.retain(|_| {
+                let hash = hashed.next().unwrap();
+                // Staged devices install every alias from one copy of the content.
+                if stage.is_some() { missing.remove(hash) } else { missing.contains(hash) }
+            });
             report.held = all - sending.len();
         }
     }
     let announce = format!(
-        "push_files={}&push_bytes={}",
+        "push_files={}&push_bytes={}{}",
         sending.len(),
-        sending.iter().map(|asset| asset.len).sum::<u64>()
+        sending.iter().map(|asset| asset.len).sum::<u64>(),
+        suffix.replace('?', "&")
     );
     for asset in sending {
         let bytes = std::fs::read(&asset.disk_path)?;
@@ -2519,7 +2546,7 @@ fn sync_project_assets(
     }
 
     let paths: Vec<&str> = current.iter().map(|asset| asset.locator.as_str()).collect();
-    let (status, response) = post_asset_manifest(addr, &paths)?;
+    let (status, response) = post_asset_manifest(addr, &paths, &suffix)?;
     if status != 200 {
         return Err(Error::other(format!(
             "asset manifest rejected ({status}): {response}"
@@ -2551,7 +2578,7 @@ fn post_asset(
     if !parts || envelope.len() <= ASSET_PART_BYTES {
         return post(&format!("/reload-asset?{announce}"), envelope);
     }
-    // Unique enough: one upload at a time per runtime, and a stale one is
+    // Unique enough: one upload at a time per session, and a stale one is
     // replaced by the next part at offset 0.
     let id = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -2615,11 +2642,11 @@ http://127.0.0.1:<port> (got `{url}`)"
     Ok((addr, rest))
 }
 
-fn post_asset_manifest(addr: &str, paths: &[&str]) -> Result<(u16, String), Error> {
+fn post_asset_manifest(addr: &str, paths: &[&str], suffix: &str) -> Result<(u16, String), Error> {
     let manifest = serde_json::to_vec(paths).map_err(Error::other)?;
     http_post_bytes(
         addr,
-        "/sync-assets",
+        &format!("/sync-assets{suffix}"),
         "application/json",
         &manifest,
         std::time::Duration::from_secs(5),
@@ -2733,7 +2760,7 @@ impl FileProxy {
         };
         let timeout = std::time::Duration::from_secs(5);
         let (status, body) =
-            http_request(addr, "GET", "/project-files", "text/plain", &[], timeout)?;
+            http_request(addr, "GET", &format!("/project-files?session={}", self.session), "text/plain", &[], timeout)?;
         if status != 200 {
             return Err(Error::other(format!("project files ({status}): {body}")));
         }
@@ -3056,31 +3083,6 @@ fn post_reload_source(addr: &str, source: &str) -> Result<(u16, String), Error> 
     http_post_bytes(addr, "/reload-source", "text/plain", source.as_bytes(), LOAD_TIMEOUT)
 }
 
-/// The debug protocol version a runtime reports at `GET /`, or `None` when the
-/// endpoint is unreachable or answers something unexpected.
-fn probe_protocol_version(addr: &str) -> Option<u64> {
-    use std::io::{Read, Write};
-    use std::net::ToSocketAddrs;
-    let timeout = std::time::Duration::from_secs(5);
-    let sockaddr = addr.to_socket_addrs().ok()?.next()?;
-    let mut stream = std::net::TcpStream::connect_timeout(&sockaddr, timeout).ok()?;
-    stream.set_read_timeout(Some(timeout)).ok()?;
-    stream.set_write_timeout(Some(timeout)).ok()?;
-    write!(
-        stream,
-        "GET / HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n\r\n"
-    )
-    .ok()?;
-    let mut response = Vec::new();
-    stream.read_to_end(&mut response).ok()?;
-    let response = String::from_utf8_lossy(&response);
-    let (_, body) = response.split_once("\r\n\r\n")?;
-    serde_json::from_str::<serde_json::Value>(body.trim())
-        .ok()?
-        .get("protocol_version")?
-        .as_u64()
-}
-
 fn http_post(
     addr: &str,
     path: &str,
@@ -3370,10 +3372,14 @@ mod tests {
         std::fs::remove_dir_all(&root).unwrap();
     }
 
+    // Both loopback tests use the process-wide cache and legacy upload slot.
+    static ASSET_TEST: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     /// An asset over a device link's frame goes in parts the runtime puts
     /// back together; a small one, or one to a pre-v40 runtime, goes whole.
     #[test]
     fn a_large_asset_is_pushed_in_parts() {
+        let _guard = ASSET_TEST.lock().unwrap();
         use functor_runtime_common::debug_protocol::{
             encode_project_asset, DebugRequest, MAX_ASSET_BYTES,
         };
@@ -3382,7 +3388,7 @@ mod tests {
         std::thread::spawn(move || {
             for request in rx {
                 match request {
-                    DebugRequest::ReloadAsset(asset, response) => {
+                    DebugRequest::ReloadAsset(asset, _, response) => {
                         let _ = got.send(asset);
                         let _ = response.send(Ok("reloaded".into()));
                     }
@@ -3418,20 +3424,26 @@ mod tests {
     /// upload that is not the bytes its manifest named is not kept.
     #[test]
     fn a_push_sends_only_what_the_headset_lacks() {
+        let _guard = ASSET_TEST.lock().unwrap();
         use functor_runtime_common::debug_protocol::{encode_project_asset, DebugRequest};
         use functor_runtime_common::push_cache;
         let store = tempfile::tempdir().unwrap();
         push_cache::install(&store.path().join("push"), 1 << 20);
         let (bound, rx) = functor_runtime_common::debug_http::spawn(("127.0.0.1", 0)).unwrap();
+        let (staged, batches) = std::sync::mpsc::channel();
         let (got, installed) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
             for request in rx {
                 match request {
-                    DebugRequest::ReloadAsset(asset, response) => {
+                    DebugRequest::ReloadAsset(asset, _, response) => {
                         let _ = got.send(asset.path);
                         let _ = response.send(Ok("reloaded".into()));
                     }
-                    DebugRequest::SyncAssets(_, response) => {
+                    DebugRequest::StageAssets(assets, response) => {
+                        staged.send(assets).unwrap();
+                        let _ = response.send(Ok("staged".into()));
+                    }
+                    DebugRequest::SyncAssets(_, _, response) => {
                         let _ = response.send(Ok("synced".into()));
                     }
                     _ => panic!("unexpected request"),
@@ -3466,7 +3478,7 @@ mod tests {
         assert_eq!(announced(), Some((1, 3, 0, false)));
         assert_eq!(installs(), ["big.bin", "small.bin"]);
 
-        let first = super::sync_project_assets(&addr, &files, None, true, true).unwrap();
+        let first = super::sync_project_assets(&addr, &files, None, true, true, None).unwrap();
         assert_eq!((first.files, first.held), (2, 0));
         assert_eq!(first.synced("project"), "synced 2 project file(s) (0.0 MB) to the headset");
         assert_eq!(installs(), ["fish.glb", "game.fun"]);
@@ -3474,25 +3486,25 @@ mod tests {
         push_cache::installed().unwrap().settle();
         // The same project again: nothing crosses, and the headset still
         // installs both from what it holds.
-        let again = super::sync_project_assets(&addr, &files, None, true, true).unwrap();
+        let again = super::sync_project_assets(&addr, &files, None, true, true, None).unwrap();
         assert_eq!(announced(), None, "a finished push announces nothing");
         assert_eq!((again.files, again.bytes, again.held), (0, 0, 2));
-        assert_eq!(again.synced("project"), "synced 0 project file(s) (0.0 MB) to the headset; it already had 2");
+        assert_eq!(again.synced("project"), "synced 0 project file(s) (0.0 MB) to the headset; reused 2");
         assert_eq!(installs(), ["fish.glb", "game.fun"]);
 
         // One file edited: one file sent.
         let edited = vec![files[0].clone(), file("game.fun", b"let init = 1")];
-        let edit = super::sync_project_assets(&addr, &edited, None, true, true).unwrap();
+        let edit = super::sync_project_assets(&addr, &edited, None, true, true, None).unwrap();
         assert_eq!((edit.files, edit.held), (1, 1));
 
         // A runtime without manifests is sent everything.
-        let old = super::sync_project_assets(&addr, &edited, None, true, false).unwrap();
+        let old = super::sync_project_assets(&addr, &edited, None, true, false, None).unwrap();
         assert_eq!((old.files, old.held), (2, 0));
 
         // Bytes that are not the ones the manifest named are refused.
         let named = [&edited[0]];
         let wrong = [push_cache::sha256_hex(b"something else")];
-        assert_eq!(super::post_push_manifest(&addr, &named, &wrong).unwrap(), Some(wrong.to_vec()));
+        assert_eq!(super::post_push_manifest(&addr, &named, &wrong, "").unwrap(), Some(wrong.to_vec()));
         // The device counted what that push will send; the sender's own count does not replace it.
         assert_eq!(announced(), Some((1, 4096, 0, true)));
         let envelope = encode_project_asset("fish.glb", &[7u8; 4096]).unwrap();
@@ -3500,6 +3512,269 @@ mod tests {
         let cache = push_cache::installed().unwrap();
         cache.settle();
         assert!(cache.get(&wrong[0], 4096).is_none(), "not kept under a hash it does not have");
+
+        // A cold push sends shared content once. B uses it under another
+        // path, with its own version of loop.wav. Returning to A sends no bytes.
+        let a = [file("loop.wav", b"first"), file("copy.wav", b"first")];
+        let mut b = [file("other.wav", b"first"), file("second.wav", b"second")];
+        b[1].locator = "loop.wav".into();
+        for (id, project, bytes) in [(11, &a, 5), (12, &b, 6), (13, &a, 0)] {
+            let result = super::sync_project_assets(&addr, project, None, true, true, Some(id)).unwrap();
+            assert_eq!(result.bytes, bytes);
+            let batch = batches.try_recv().unwrap();
+            assert_eq!(batch.session, id);
+            assert_eq!(batch.changed.len(), 2);
+            assert_eq!(&**batch.changed["loop.wav"], if id == 12 { &b"second"[..] } else { b"first" });
+            cache.settle();
+        }
+        let legacy = encode_project_asset("old.wav", b"older").unwrap();
+        let legacy_part = |offset| {
+            let query = format!("upload=8&total={}&offset={offset}", legacy.len());
+            let slice = if offset == 0 { &legacy[..14] } else { &legacy[offset..] };
+            super::post_asset(&addr, slice, true, &query).unwrap().0
+        };
+        // A wrong final part consumes the envelope. A new partial may
+        // subsequently stall while a legacy sender takes over from boot.
+        let partial = |offset, bytes: &[u8]| {
+            let query = format!("stage=10&upload=3&total=17&offset={offset}");
+            super::post_asset(&addr, bytes, true, &query).unwrap().0
+        };
+        super::post_push_manifest(&addr, &[&a[0], &a[1]], &[push_cache::sha256_hex(b"other"), push_cache::sha256_hex(b"first")], "?stage=10").unwrap();
+        let envelope = encode_project_asset("loop.wav", b"otbad").unwrap();
+        assert_eq!(partial(0, &envelope[..14]), 200);
+        assert_eq!(cache.progress().unwrap().bytes, 2);
+        assert_eq!(partial(14, &envelope[14..]), 409);
+        assert!(cache.progress().is_none());
+        assert_eq!(partial(0, &envelope[..14]), 200);
+        let before = functor_runtime_common::debug_http::asset_bytes_received();
+        let active = cache.progress().unwrap();
+        assert_eq!(super::post_asset(&addr, b"bad", true, "push_files=1&push_bytes=3").unwrap().0, 400);
+        assert_eq!(super::post_asset(&addr, &[255; 4], true, "upload=4&offset=0&total=32").unwrap().0, 400);
+        assert_eq!(cache.progress(), Some(active));
+        assert_eq!(functor_runtime_common::debug_http::upload_progress().3, Some(active));
+        assert_eq!(functor_runtime_common::debug_http::asset_bytes_received(), before);
+        let oversized = super::post_asset(&addr, &envelope[..14], true, "stage=10&upload=4&offset=0&total=32").unwrap().0;
+        assert_eq!(partial(0, &[255; 4]), 400);
+        // Neither a split header nor a retry of a cached sibling may evict loop.wav.
+        let split = partial(0, &[255; 2]);
+        let duplicate = encode_project_asset("copy.wav", b"first").unwrap();
+        let retry = partial(0, &duplicate[..14]);
+        let continued = partial(14, b"her");
+        assert_eq!((split, retry, continued), (409, 409, 200));
+        assert_eq!((oversized, continued), (409, 200));
+        assert_eq!(partial(0, &envelope[..14]), 200);
+        let retried = cache.progress().unwrap();
+        assert_eq!((retried.files, retried.bytes), (1, 5));
+        assert_eq!(legacy_part(0), 200);
+        assert!(cache.progress().is_none(), "legacy upload hidden by stale progress");
+        assert_eq!(partial(14, b"her"), 200);
+        assert!(cache.progress().is_none(), "duplicate displaced current transfer");
+        assert_eq!(super::post_asset(&addr, &[255; 4], true, "upload=4&offset=0&total=32").unwrap().0, 400);
+        assert_eq!(super::post_asset(&addr, &[255; 2], true, "upload=4&offset=0&total=32").unwrap().0, 409);
+        assert_eq!(legacy_part(14), 200);
+        assert_eq!(legacy_part(0), 200);
+        cache.set_running(Some(13));
+        let removed = super::sync_project_assets(&addr, &a[..1], Some(&a), true, true, Some(13)).unwrap();
+        assert_eq!(removed.bytes, 0);
+        let batch = batches.try_recv().unwrap();
+        assert!(batch.live && batch.changed.is_empty());
+        assert_eq!(batch.paths.len(), 1);
+
+        // Both hosts use the same upload ID, path and size. Finishing one
+        // must leave the other host's partial envelope intact.
+        let part = |id, data: &[u8], offset| {
+            let live = if id == 14 { "&live=1" } else { "" };
+            let suffix = format!("?stage={id}{live}");
+            if offset == 0 {
+                let hash = push_cache::sha256_hex(data);
+                super::post_push_manifest(&addr, &[&a[0]], &[hash], &suffix).unwrap();
+            }
+            let body = encode_project_asset("loop.wav", data).unwrap();
+            let query = format!("stage={id}{live}&upload=7&total={}&offset={offset}", body.len());
+            let slice = if offset == 0 { &body[..14] } else { &body[offset..] };
+            assert_eq!(super::post_asset(&addr, slice, true, &query).unwrap().0, 200);
+            if offset != 0 {
+                assert_eq!(super::post_asset_manifest(&addr, &["loop.wav"], &suffix).unwrap().0, 200);
+                let batch = batches.try_recv().unwrap();
+                assert_eq!(batch.session, id);
+                assert_eq!(&**batch.changed["loop.wav"], data);
+            }
+        };
+        cache.set_running(Some(14));
+        part(14, b"alpha", 0);
+        let conflict = super::post_push_manifest(&addr, &[], &[], "?stage=14");
+        assert!(conflict.is_err(), "replacement cannot reuse the watcher ID");
+        let watcher = cache.progress().unwrap();
+        assert_eq!((watcher.total.files, watcher.total.bytes, watcher.bytes), (1, 5, 2));
+        part(16, b"abort", 0); // replacement disconnects mid-file
+        let abandoned = cache.progress().unwrap();
+        part(15, b"bravo", 0);
+        let replacement = cache.progress().unwrap();
+        assert_ne!(replacement.sequence, abandoned.sequence);
+        assert_eq!(replacement.bytes, 2);
+        // A delayed first part cannot evict the winning replacement.
+        let stale = encode_project_asset("loop.wav", b"abort").unwrap();
+        let query = format!("stage=16&upload=7&total={}&offset=0", stale.len());
+        assert_eq!(super::post_asset(&addr, &stale[..14], true, &query).unwrap().0, 409);
+        part(14, b"alpha", 14);
+        assert!(cache.progress().is_none(), "do not revive a stalled replacement");
+        let late = format!("stage=15&upload=7&total={}&offset=13", stale.len());
+        assert_eq!(super::post_asset(&addr, &stale[13..], true, &late).unwrap().0, 409);
+        assert!(cache.progress().is_none(), "a rejected continuation is not progress");
+        part(15, b"bravo", 14);
+        assert!(cache.progress().is_none());
+        drop(batch);
+        // Pause A's live manifest on a separate listener. B commits, then C
+        // starts uploading before the rest of A's body arrives.
+        use std::io::{Read as _, Write as _};
+        let (other, _rx) = functor_runtime_common::debug_http::spawn(("127.0.0.1", 0)).unwrap();
+        // The listener holds a weak reference from admission until the body
+        // is complete. Observe it before crossing the ownership boundary.
+        let wait_for_body = |ticket: &std::sync::Weak<()>| {
+            let start = std::time::Instant::now();
+            while ticket.weak_count() < 2 {
+                assert!(start.elapsed().as_secs() < 5);
+                std::thread::yield_now();
+            }
+        };
+        let body = br#"{"files":[]}"#;
+        // Two listeners for the same watcher. Neither a delayed manifest
+        // nor a second queued edit can overtake the current edit.
+        let suffix = "?stage=14&live=1";
+        let mut older = std::net::TcpStream::connect(other).unwrap();
+        write!(older, "POST /push-manifest{suffix} HTTP/1.1\r\nHost: localhost\r\nContent-Length: {}\r\n\r\n", body.len()).unwrap();
+        older.write_all(&body[..1]).unwrap();
+        wait_for_body(&cache.lifetime());
+        part(14, b"newer", 0);
+        older.write_all(&body[1..]).unwrap();
+        let mut response = String::new();
+        older.read_to_string(&mut response).unwrap();
+        assert!(response.starts_with("HTTP/1.1 409"), "{response}");
+        part(14, b"newer", 14);
+        super::post_push_manifest(&addr, &[], &[], suffix).unwrap();
+        assert_eq!(super::post_asset_manifest(&addr, &[], suffix).unwrap().0, 200);
+        let queued = batches.try_recv().unwrap();
+        assert!(super::post_push_manifest(&other.to_string(), &[], &[], suffix).is_err());
+        drop(queued);
+        super::post_push_manifest(&other.to_string(), &[], &[], suffix).unwrap();
+
+        let mut delayed = std::net::TcpStream::connect(other).unwrap();
+        write!(delayed, "POST /push-manifest?stage=14&live=1 HTTP/1.1\r\nHost: localhost\r\nContent-Length: {}\r\n\r\n", body.len()).unwrap();
+        delayed.write_all(&body[..1]).unwrap();
+        wait_for_body(&cache.lifetime());
+        part(14, b"ended", 0);
+        cache.set_running(Some(15));
+        assert!(cache.finish(cache.transfer(14), true, vec!["loop.wav".into()]).unwrap_err().contains("stale"));
+        part(18, b"fresh", 0);
+        delayed.write_all(&body[1..]).unwrap();
+        let mut response = String::new();
+        delayed.read_to_string(&mut response).unwrap();
+        assert!(response.starts_with("HTTP/1.1 409"), "{response}");
+        part(18, b"fresh", 14);
+        // Delay the first part until its session switches from replacement
+        // to watcher. It must not displace the watcher's first part.
+        let hash = push_cache::sha256_hex(b"abort");
+        super::post_push_manifest(&addr, &[&a[0]], &[hash], "?stage=14").unwrap();
+        let mut late = std::net::TcpStream::connect(other).unwrap();
+        write!(late, "POST /reload-asset?stage=14&upload=7&total={}&offset=0 HTTP/1.1\r\nHost: localhost\r\nContent-Length: 14\r\n\r\n", stale.len()).unwrap();
+        late.write_all(&stale[..1]).unwrap();
+        wait_for_body(&cache.transfer(14));
+        cache.set_running(Some(14));
+        // A second replacement transfer cannot turn into a watcher edit.
+        assert_eq!(super::post_asset_manifest(&addr, &[], "?stage=14&live=1").unwrap().0, 409);
+        part(14, b"alpha", 0);
+        late.write_all(&stale[1..14]).unwrap();
+        let mut response = String::new();
+        late.read_to_string(&mut response).unwrap();
+        assert!(response.starts_with("HTTP/1.1 409"), "{response}");
+        part(14, b"alpha", 14);
+        part(17, b"abort", 0);
+        assert_eq!(super::post_asset(&addr, &stale, true, "").unwrap().0, 409);
+        assert_eq!(super::post_asset_manifest(&addr, &[], "").unwrap().0, 409);
+        let mut pending = std::net::TcpStream::connect(other).unwrap();
+        write!(pending, "POST /push-manifest?stage=20 HTTP/1.1\r\nHost: localhost\r\nContent-Length: {}\r\n\r\n", body.len()).unwrap();
+        pending.write_all(&body[..1]).unwrap();
+        wait_for_body(&cache.lifetime());
+        cache.set_running(None);
+        assert!(cache.progress().is_none());
+        pending.write_all(&body[1..]).unwrap();
+        let mut response = String::new();
+        pending.read_to_string(&mut response).unwrap();
+        assert!(response.starts_with("HTTP/1.1 409"), "{response}");
+        assert_eq!(legacy_part(14), 409);
+        // A completed HTTP batch can still be waiting in the shell queue.
+        use functor_runtime_common::{asset::AssetCache, device_files::{Candidate, DeviceFiles}};
+        let active = DeviceFiles::new(std::sync::Arc::new(AssetCache::new()), None, 0);
+        let sync = |id| {
+            let suffix = format!("?stage={id}");
+            super::post_push_manifest(&addr, &[], &[], &suffix).unwrap();
+            assert_eq!(super::post_asset_manifest(&addr, &[], &suffix).unwrap().0, 200);
+            batches.try_recv().unwrap()
+        };
+        let before = functor_runtime_common::debug_http::asset_bytes_received();
+        assert_eq!(super::post_asset(&addr, &stale[..14], true, &query).unwrap().0, 409);
+        assert!(cache.progress().is_none());
+        assert_eq!(functor_runtime_common::debug_http::asset_bytes_received(), before);
+        let waiting = sync(19);
+        cache.set_running(None);
+        assert!(Candidate::new(waiting, &active).is_err());
+        // Deliver an older completed batch after the newer sync was acknowledged.
+        let ready = Candidate::new(sync(24), &active).unwrap();
+        let retry = || ready.start(functor_runtime_common::debug_protocol::ProjectSession {
+            id: 24, entry_dir: String::new(),
+        });
+        let hold = cache.hold_replacements();
+        retry().unwrap();
+        let contender = "?stage=25";
+        super::post_push_manifest(&other.to_string(), &[], &[], contender).unwrap();
+        let status = super::post_asset_manifest(&addr, &[], contender).unwrap().0;
+        assert_eq!(status, 409);
+        drop(hold);
+        retry().unwrap();
+        let delayed = sync(20);
+        assert!(ready.start(functor_runtime_common::debug_protocol::ProjectSession {
+            id: 24, entry_dir: String::new(),
+        }).is_err());
+        // Pause another replacement before 21 takes ownership and 22 starts.
+        let mut early = std::net::TcpStream::connect(other).unwrap();
+        write!(early, "POST /push-manifest?stage=23 HTTP/1.1\r\nHost: localhost\r\nContent-Length: {}\r\n\r\n", body.len()).unwrap();
+        early.write_all(&body[..1]).unwrap();
+        wait_for_body(&cache.lifetime());
+        let winner = Candidate::new(sync(21), &active).unwrap();
+        assert!(Candidate::new(delayed, &active).is_err());
+        winner.start(functor_runtime_common::debug_protocol::ProjectSession {
+            id: 21, entry_dir: String::new(),
+        }).unwrap();
+        winner.commit(&active);
+        assert_eq!(active.session().unwrap().id, 21);
+        part(22, b"later", 0);
+        early.write_all(&body[1..]).unwrap();
+        let mut response = String::new();
+        early.read_to_string(&mut response).unwrap();
+        assert!(response.starts_with("HTTP/1.1 409"), "{response}");
+        part(22, b"later", 14);
+
+        // Legacy requests sent just before the new game took ownership.
+        for (route, body) in [
+            ("sync-assets", b"[]".as_slice()),
+            ("push-manifest", br#"{"files":[]}"#.as_slice()),
+            ("reload-asset?upload=17&total=100&offset=0", b"abcd".as_slice()),
+        ] {
+            let mut pending = std::net::TcpStream::connect(other).unwrap();
+            write!(pending, "POST /{route} HTTP/1.1\r\nHost: localhost\r\nContent-Length: {}\r\n\r\n", body.len()).unwrap();
+            pending.write_all(&body[..1]).unwrap();
+            wait_for_body(&cache.lifetime());
+            cache.set_running(Some(19));
+            cache.set_running(None);
+            pending.write_all(&body[1..]).unwrap();
+            let mut response = String::new();
+            pending.read_to_string(&mut response).unwrap();
+            assert!(response.starts_with("HTTP/1.1 409"), "{response}");
+            cache.set_running(None);
+        }
+        let query = format!("stage=17&upload=7&total={}&offset=14", stale.len());
+        assert_eq!(super::post_asset(&addr, &stale[14..], true, &query).unwrap().0, 409);
+        assert_eq!(super::post_asset(&addr, &stale, true, "").unwrap().0, 200);
 
         // Hashes are remembered by path, size and modified time.
         let mut known = super::PushHashes::load(super::push_hashes_path());
@@ -4437,7 +4712,7 @@ Vec3.make(0.0, 0.0, 0.0)), Scene.cube())\n\
             for request in rx {
                 let files = runtime.lock().unwrap().clone();
                 match request {
-                    DebugRequest::ProjectFileRequests(response) => {
+                    DebugRequest::ProjectFileRequests(_, response) => {
                         let _ = response.send(Ok(files.requests()));
                     }
                     DebugRequest::ProjectFileReply(reply, response) => {
@@ -4541,7 +4816,7 @@ Vec3.make(0.0, 0.0, 0.0)), Scene.cube())\n\
         std::thread::spawn(move || {
             for request in rx {
                 match request {
-                    DebugRequest::ProjectFileRequests(response) => {
+                    DebugRequest::ProjectFileRequests(_, response) => {
                         let _ = response.send(Ok(runtime.requests()));
                     }
                     DebugRequest::ProjectFileReply(reply, response) => {

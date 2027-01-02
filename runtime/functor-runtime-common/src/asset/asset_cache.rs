@@ -73,8 +73,12 @@ fn version_key(locator: &str) -> Option<String> {
     (rest.len() < query.split('&').count()).then(|| format!("{base}?{}", rest.join("&")))
 }
 
+// The push cache weakly indexes the small handle. Weak<[u8]> would
+// retain the entire allocation after the last project dropped it.
+pub type SharedBytes = Arc<Arc<[u8]>>;
+
 pub struct AssetCache {
-    bytes_cache: Arc<Mutex<HashMap<String, Arc<[u8]>>>>,
+    bytes_cache: Arc<Mutex<HashMap<String, SharedBytes>>>,
     progress: Arc<Mutex<ProgressState>>,
     /// Paths whose bytes came from the debug protocol rather than disk/CDN.
     /// The final manifest of each sync removes uploads deleted on the host.
@@ -141,7 +145,7 @@ impl AssetCache {
     /// without starting a filesystem/network load. Native audio uses this for
     /// remotely uploaded sounds; render pipelines use the async handle path below.
     pub fn cached_bytes(&self, path: &str) -> Option<Arc<[u8]>> {
-        self.bytes_cache.lock().unwrap().get(path).cloned()
+        self.bytes_cache.lock().unwrap().get(path).map(|bytes| Arc::clone(bytes.as_ref()))
     }
 
     /// Forget the cached bytes for `path` so the next load re-reads the file
@@ -165,14 +169,19 @@ impl AssetCache {
     /// decodes from this warm byte cache instead of touching Android's
     /// filesystem.
     pub fn replace_uploaded(&self, path: &str, bytes: Vec<u8>) -> bool {
+        if self.cached_bytes(path).is_some_and(|old| old.as_ref() == bytes) {
+            self.uploaded_paths.lock().unwrap().insert(path.to_string());
+            return false;
+        }
+        self.replace_shared_upload(path, Arc::new(bytes.into()))
+    }
+
+    pub(crate) fn replace_shared_upload(&self, path: &str, bytes: SharedBytes) -> bool {
         let changed = {
             let mut cache = self.bytes_cache.lock().unwrap();
-            if cache.get(path).is_some_and(|current| **current == *bytes) {
-                false
-            } else {
-                cache.insert(path.to_string(), bytes.into());
-                true
-            }
+            let changed = cache.get(path).is_none_or(|current| !Arc::ptr_eq(current, &bytes) && current != &bytes);
+            cache.insert(path.to_string(), bytes);
+            changed
         };
         self.uploaded_paths.lock().unwrap().insert(path.to_string());
         if changed {
@@ -376,7 +385,7 @@ impl AssetCache {
             bytes_cache
                 .lock()
                 .unwrap()
-                .insert(asset_path_owned.clone(), bytes.as_slice().into());
+                .insert(asset_path_owned.clone(), Arc::new(bytes.as_slice().into()));
             // A `.gltf` may reference sibling .bin/image files: load them and pack one GLB. The raw
             // .gltf bytes stay in `bytes_cache` (and so in the hot-reload watch set) either way.
             let bytes = super::gltf_externals::embed_externals(&asset_path_owned, bytes).await;
@@ -817,7 +826,7 @@ mod tests {
     fn fetched(urls: &[&str]) -> Arc<AssetCache> {
         let cache = Arc::new(AssetCache::new());
         for url in urls {
-            cache.bytes_cache.lock().unwrap().insert(url.to_string(), [1u8, 2].as_slice().into());
+            cache.bytes_cache.lock().unwrap().insert(url.to_string(), Arc::new([1u8, 2].as_slice().into()));
         }
         cache
     }
@@ -890,7 +899,9 @@ mod tests {
     fn uploaded_bytes_replace_disk_loading_and_report_real_changes() {
         let cache = AssetCache::new();
         assert!(cache.replace_uploaded("textures/a.png", vec![1, 2, 3]));
+        let first = cache.cached_bytes("textures/a.png").unwrap();
         assert!(!cache.replace_uploaded("textures/a.png", vec![1, 2, 3]));
+        assert!(Arc::ptr_eq(&first, &cache.cached_bytes("textures/a.png").unwrap()));
         assert!(cache.replace_uploaded("textures/a.png", vec![4, 5]));
         assert_eq!(
             cache
@@ -932,7 +943,7 @@ mod tests {
             .bytes_cache
             .lock()
             .unwrap()
-            .insert("loaded.png".to_string(), [9u8].as_slice().into());
+            .insert("loaded.png".to_string(), Arc::new([9u8].as_slice().into()));
         assert!(read("loaded.png").is_err());
         assert!(!cache.exists("loaded.png"));
     }
