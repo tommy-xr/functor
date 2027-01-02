@@ -1495,7 +1495,8 @@ fn upload_part(
         return Err((413, "Payload Too Large", message));
     }
     let session = query_number::<u64>(query, "stage").map_err(bad)?;
-    let append = |slot: &mut Option<Upload>, files: Option<&std::collections::HashMap<String, (String, u64)>>| {
+    let append = |slot: &mut Option<Upload>, accepts: &dyn Fn(&str, u64, bool) -> bool| {
+        let replacing = offset == 0 && slot.is_some();
         // Keep the previous upload until a replacement passes validation.
         let mut first = Upload { id, total, bytes: Vec::new() };
         let upload = if offset == 0 {
@@ -1511,17 +1512,20 @@ fn upload_part(
                 upload.bytes.truncate(offset);
                 return Err(bad("incomplete asset header".into()));
             }
+            Ok(None) if replacing => {
+                return Err((409, "Conflict", "a replacement needs the complete asset header".into()));
+            }
             Ok(path) => path,
             Err(error) => {
                 upload.bytes.truncate(offset);
                 return Err(bad(error));
             }
         };
-        if let (Some(files), Some(path)) = (files, path) {
+        if let Some(path) = path {
             let size = (total - 4 - path.len()) as u64;
-            if !matches!(files.get(path), Some((_, expected)) if *expected == size) {
+            if !accepts(path, size, replacing) {
                 upload.bytes.truncate(offset);
-                return Err((409, "Conflict", "asset does not match manifest".into()));
+                return Err((409, "Conflict", "unexpected asset or duplicate during another upload".into()));
             }
         }
         let received = upload.payload_bytes().min(part.len() as u64);
@@ -1532,9 +1536,9 @@ fn upload_part(
         Ok((if complete { slot.take().map(|u| u.bytes) } else { None }, received))
     };
     match session {
-        None => append(&mut UPLOAD.lock().unwrap(), None),
+        None => append(&mut UPLOAD.lock().unwrap(), &|_, _, _| true),
         Some(_) => crate::push_cache::installed()
-            .and_then(|cache| cache.with_partial(admission, |slot, files| append(slot, Some(files))))
+            .and_then(|cache| cache.with_partial(admission, append))
             .ok_or_else(|| (409, "Conflict", "stale upload".to_string()))?,
     }
 }

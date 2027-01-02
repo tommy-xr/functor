@@ -3539,7 +3539,7 @@ mod tests {
             let query = format!("stage=10&upload=3&total=17&offset={offset}");
             super::post_asset(&addr, bytes, true, &query).unwrap().0
         };
-        super::post_push_manifest(&addr, &[&a[0]], &[push_cache::sha256_hex(b"other")], "?stage=10").unwrap();
+        super::post_push_manifest(&addr, &[&a[0], &a[1]], &[push_cache::sha256_hex(b"other"), push_cache::sha256_hex(b"first")], "?stage=10").unwrap();
         let envelope = encode_project_asset("loop.wav", b"otbad").unwrap();
         assert_eq!(partial(0, &envelope[..14]), 200);
         assert_eq!(cache.progress().unwrap().bytes, 2);
@@ -3555,7 +3555,12 @@ mod tests {
         assert_eq!(functor_runtime_common::debug_http::asset_bytes_received(), before);
         let oversized = super::post_asset(&addr, &envelope[..14], true, "stage=10&upload=4&offset=0&total=32").unwrap().0;
         assert_eq!(partial(0, &[255; 4]), 400);
+        // Neither a split header nor a retry of a cached sibling may evict loop.wav.
+        let split = partial(0, &[255; 2]);
+        let duplicate = encode_project_asset("copy.wav", b"first").unwrap();
+        let retry = partial(0, &duplicate[..14]);
         let continued = partial(14, b"her");
+        assert_eq!((split, retry, continued), (409, 409, 200));
         assert_eq!((oversized, continued), (409, 200));
         assert_eq!(partial(0, &envelope[..14]), 200);
         let retried = cache.progress().unwrap();
@@ -3565,6 +3570,7 @@ mod tests {
         assert_eq!(partial(14, b"her"), 200);
         assert!(cache.progress().is_none(), "duplicate displaced current transfer");
         assert_eq!(super::post_asset(&addr, &[255; 4], true, "upload=4&offset=0&total=32").unwrap().0, 400);
+        assert_eq!(super::post_asset(&addr, &[255; 2], true, "upload=4&offset=0&total=32").unwrap().0, 409);
         assert_eq!(legacy_part(14), 200);
         assert_eq!(legacy_part(0), 200);
         cache.set_running(Some(13));

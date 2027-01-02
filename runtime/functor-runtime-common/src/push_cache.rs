@@ -148,12 +148,18 @@ impl PushCache {
     pub(crate) fn with_partial<T, E>(
         &self,
         transfer: &Weak<()>,
-        append: impl FnOnce(&mut Option<crate::debug_http::Upload>, &HashMap<String, (String, u64)>) -> Result<T, E>,
+        append: impl FnOnce(&mut Option<crate::debug_http::Upload>, &dyn Fn(&str, u64, bool) -> bool) -> Result<T, E>,
     ) -> Option<Result<T, E>> {
         let mut pushes = self.staged.lock().unwrap();
         let index = pushes.iter().position(|s| s.owns(transfer))?;
         let stage = &mut pushes[index];
-        let result = append(&mut stage.partial, &stage.files);
+
+        let accepts = |path: &str, size: u64, replacing: bool| {
+            stage.files.get(path).is_some_and(|(hash, expected)| {
+                *expected == size && (!replacing || !stage.blobs.contains_key(hash))
+            })
+        };
+        let result = append(&mut stage.partial, &accepts);
         let missing = stage.partial.as_ref()
             .and_then(|p| p.path().ok().flatten())
             .and_then(|path| stage.files.get(path))
