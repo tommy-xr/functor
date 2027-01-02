@@ -3540,7 +3540,7 @@ mod tests {
             super::post_asset(&addr, bytes, true, &query).unwrap().0
         };
         super::post_push_manifest(&addr, &[&a[0]], &[push_cache::sha256_hex(b"other")], "?stage=10").unwrap();
-        let envelope = encode_project_asset("loop.wav", b"wrong").unwrap();
+        let envelope = encode_project_asset("loop.wav", b"otbad").unwrap();
         assert_eq!(partial(0, &envelope[..14]), 200);
         assert_eq!(cache.progress().unwrap().bytes, 2);
         assert_eq!(partial(14, &envelope[14..]), 409);
@@ -3549,8 +3549,14 @@ mod tests {
         let before = functor_runtime_common::debug_http::asset_bytes_received();
         let active = cache.progress().unwrap();
         assert_eq!(super::post_asset(&addr, b"bad", true, "push_files=1&push_bytes=3").unwrap().0, 400);
+        assert_eq!(super::post_asset(&addr, &[255; 4], true, "upload=4&offset=0&total=32").unwrap().0, 400);
         assert_eq!(cache.progress(), Some(active));
+        assert_eq!(functor_runtime_common::debug_http::upload_progress().3, Some(active));
         assert_eq!(functor_runtime_common::debug_http::asset_bytes_received(), before);
+        assert_eq!(partial(14, b"her"), 200);
+        assert_eq!(partial(0, &envelope[..14]), 200);
+        let retried = cache.progress().unwrap();
+        assert_eq!((retried.files, retried.bytes), (1, 5));
         assert_eq!(legacy_part(0), 200);
         assert!(cache.progress().is_none(), "legacy upload hidden by stale progress");
         cache.set_running(Some(13));

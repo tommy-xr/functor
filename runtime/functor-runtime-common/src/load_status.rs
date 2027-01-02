@@ -156,7 +156,7 @@ impl LoadStatus {
 
         let dozed = self.stepped.replace(now).is_some_and(|last| since(last) > DOZE);
         // Keep the legacy baseline when a staged upload takes the card.
-        // A frame can sample the new legacy counters before it sees the switch.
+        // A single snapshot identifies which sender last published progress.
         if facts.transfer.map(|t| t.sequence) != seen.transfer.map(|t| t.sequence) {
             self.staged = None;
         }
@@ -169,7 +169,7 @@ impl LoadStatus {
         if ((facts.files, facts.bytes) != (seen.files, seen.bytes) || announced) && !dozed {
             // When both senders advanced between samples, the last
             // published staged transfer wins. Keep the legacy baseline.
-            self.legacy_visible = facts.transfer.is_none() || facts.transfer == seen.transfer;
+            self.legacy_visible = facts.transfer.is_none();
             let burst = self.burst.get_or_insert(Burst {
                 files: seen.files,
                 bytes: seen.bytes,
@@ -506,14 +506,12 @@ mod tests {
         let stale = [(0, Facts::default()), (20, mixed(2 << 20)), (40, legacy(2 << 20))];
         let shown = run(&mut LoadStatus::default(), Instant::now(), &stale);
         assert_eq!(shown[2], Some(Step::Waiting));
+        let delayed = [(0, mixed(0)), (20, mixed(2 << 20)), (40, legacy(2 << 20))];
+        let shown = run(&mut LoadStatus::default(), Instant::now(), &delayed);
+        assert_eq!(shown[2], Some(Step::Waiting));
         let resumed = [(0, legacy(1 << 20)), (20, mixed(1 << 20)), (40, legacy(2 << 20))];
-        // A frame saw staged progress before the first legacy part, then
-        // read the legacy counters after it. No further parts arrive.
-        let split = [(0, Facts { transfer: Some(staged), ..Facts::default() }), (20, mixed(2 << 20)), (40, legacy(2 << 20))];
-        for frames in [resumed, split] {
-            let shown = run(&mut LoadStatus::default(), Instant::now(), &frames);
-            assert_eq!(shown[2], Some(Step::Receiving { files: 0, bytes: 2 << 20, of: Some(total) }));
-        }
+        let shown = run(&mut LoadStatus::default(), Instant::now(), &resumed);
+        assert_eq!(shown[2], Some(Step::Receiving { files: 0, bytes: 2 << 20, of: Some(total) }));
     }
 
     #[test]

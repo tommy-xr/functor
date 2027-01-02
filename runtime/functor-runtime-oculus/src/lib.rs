@@ -3144,17 +3144,13 @@ images cannot be posed"
         };
         // The load status, where the toast sits, when nothing above shows.
         let link_view = debug.link.as_ref().filter(|_| !debug.game).map(|client| client.view());
+        let (files, bytes, announced, transfer) = functor_runtime_common::debug_http::upload_progress();
         let status = debug.load_status.step(
             &functor_runtime_common::load_status::Facts {
                 linked: link_view.as_ref().is_some_and(|view| view.linked),
                 desktop: link_view.and_then(|view| view.paired),
                 game: debug.game,
-                files: functor_runtime_common::debug_http::asset_files_received(),
-                bytes: functor_runtime_common::debug_http::asset_bytes_received(),
-                announced: functor_runtime_common::debug_http::push_announced(),
-                // Legacy activity clears staged progress before counting
-                // bytes. Sample the selected transfer last.
-                transfer: functor_runtime_common::push_cache::installed().and_then(|cache| cache.progress()),
+                files, bytes, announced, transfer,
                 loading: debug.pending_load.is_some() && debug.loading_game,
                 reloading: debug.reload.in_progress(),
                 assets: assets_settled,

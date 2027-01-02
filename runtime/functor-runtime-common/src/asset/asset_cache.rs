@@ -169,6 +169,10 @@ impl AssetCache {
     /// decodes from this warm byte cache instead of touching Android's
     /// filesystem.
     pub fn replace_uploaded(&self, path: &str, bytes: Vec<u8>) -> bool {
+        if self.cached_bytes(path).is_some_and(|old| old.as_ref() == bytes) {
+            self.uploaded_paths.lock().unwrap().insert(path.to_string());
+            return false;
+        }
         self.replace_shared_upload(path, Arc::new(bytes.into()))
     }
 
@@ -895,7 +899,9 @@ mod tests {
     fn uploaded_bytes_replace_disk_loading_and_report_real_changes() {
         let cache = AssetCache::new();
         assert!(cache.replace_uploaded("textures/a.png", vec![1, 2, 3]));
+        let first = cache.cached_bytes("textures/a.png").unwrap();
         assert!(!cache.replace_uploaded("textures/a.png", vec![1, 2, 3]));
+        assert!(Arc::ptr_eq(&first, &cache.cached_bytes("textures/a.png").unwrap()));
         assert!(cache.replace_uploaded("textures/a.png", vec![4, 5]));
         assert_eq!(
             cache

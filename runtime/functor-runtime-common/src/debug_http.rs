@@ -968,8 +968,7 @@ fn handle_launch(mut stream: TcpStream, tx: &mpsc::Sender<DebugRequest>, launch:
                 respond_text(&mut stream, cors_origin, 409, "Conflict", "stale legacy upload");
                 return Some(());
             }
-            let part_bytes = body.len() as u64;
-            let upload = match upload_part(query, body, max, &admission) {
+            let (upload, part_bytes) = match upload_part(query, body, max, &admission) {
                 Ok(upload) => upload,
                 Err((status, reason, message)) => {
                     respond_text(&mut stream, cors_origin, status, reason, &message);
@@ -995,19 +994,24 @@ fn handle_launch(mut stream: TcpStream, tx: &mpsc::Sender<DebugRequest>, launch:
             };
             // Staged uploads have their own counters. Even a rejected
             // late part would otherwise wake the legacy progress card.
-            if stage.is_none() {
+            if stage.is_none() && (asset.is_some() || part_bytes > 0) {
+                let part_bytes = if query_number::<u64>(query, "upload") == Ok(None) {
+                    asset.as_ref().map_or(0, |a| a.bytes.len() as u64)
+                } else { part_bytes };
+                let mut push = PUSH.lock().unwrap_or_else(|e| e.into_inner());
                 if let Some(cache) = &legacy {
                     cache.legacy_activity();
                 }
                 ASSET_BYTES.fetch_add(part_bytes, std::sync::atomic::Ordering::Relaxed);
-            }
-            if let (None, Ok(Some(files)), Ok(Some(bytes))) =
-                (stage, query_number::<u64>(query, "push_files"), query_number::<u64>(query, "push_bytes"))
-            {
-                let mut push = PUSH.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-                // A manifest's own count (it knows what is held) stands.
-                if push.is_none_or(|push| !push.from_manifest) {
-                    *push = Some(Push { files, bytes, held_bytes: 0, from_manifest: false });
+                if asset.is_some() {
+                    ASSET_FILES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                }
+                if let (Ok(Some(files)), Ok(Some(bytes))) =
+                    (query_number::<u64>(query, "push_files"), query_number::<u64>(query, "push_bytes"))
+                {
+                    if push.is_none_or(|push| !push.from_manifest) {
+                        *push = Some(Push { files, bytes, held_bytes: 0, from_manifest: false });
+                    }
                 }
             }
             let Some(asset) = asset else {
@@ -1035,7 +1039,6 @@ fn handle_launch(mut stream: TcpStream, tx: &mpsc::Sender<DebugRequest>, launch:
             if let Some(cache) = crate::push_cache::installed() {
                 cache.accept_later(&asset.path, &asset.bytes);
             }
-            ASSET_FILES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             let (resp_tx, resp_rx) = mpsc::channel();
             drop(legacy_admission);
             if tx.send(DebugRequest::ReloadAsset(asset, admission, resp_tx)).is_err() {
@@ -1213,17 +1216,21 @@ fn handle_launch(mut stream: TcpStream, tx: &mpsc::Sender<DebugRequest>, launch:
                 respond_text(&mut stream, cors_origin, 503, "Service Unavailable", message);
                 return Some(());
             }
-            if let Some(cache) = &cache {
-                cache.legacy_activity();
-            }
             let lacks = |file: &&crate::push_cache::ManifestFile| answer.missing.contains(&file.hash);
             let (sending, have): (Vec<_>, Vec<_>) = manifest.files.iter().partition(lacks);
-            *PUSH.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(Push {
+            let announced = Push {
                 files: sending.len() as u64,
                 bytes: sending.iter().map(|file| file.size).sum(),
                 held_bytes: have.iter().map(|file| file.size).sum(),
                 from_manifest: true,
-            });
+            };
+            {
+                let mut push = PUSH.lock().unwrap_or_else(|e| e.into_inner());
+                if let Some(cache) = &cache {
+                    cache.legacy_activity();
+                }
+                *push = Some(announced);
+            }
             let body = serde_json::to_vec(&answer).unwrap_or_default();
             respond_bytes(&mut stream, cors_origin, 200, "OK", "application/json", &body)
         }
@@ -1412,6 +1419,14 @@ pub use crate::load_status::Push;
 /// The push in flight, until its `/sync-assets`.
 static PUSH: std::sync::Mutex<Option<Push>> = std::sync::Mutex::new(None);
 
+/// Sample legacy counters and sender selection together. A legacy
+/// writer cannot clear staged progress halfway through this read.
+pub fn upload_progress() -> (u64, u64, Option<Push>, Option<crate::load_status::Transfer>) {
+    let push = PUSH.lock().unwrap_or_else(|e| e.into_inner());
+    let transfer = crate::push_cache::installed().and_then(|cache| cache.progress());
+    (asset_files_received(), asset_bytes_received(), *push, transfer)
+}
+
 /// What the push in flight will send; `None` between pushes and from a
 /// sender that says nothing.
 pub fn push_announced() -> Option<Push> {
@@ -1432,6 +1447,18 @@ pub(crate) struct Upload {
 }
 
 impl Upload {
+    pub(crate) fn path(&self) -> Result<Option<&str>, String> {
+        let Some(prefix) = self.bytes.first_chunk::<4>() else { return Ok(None) };
+        let len = u32::from_be_bytes(*prefix) as usize;
+        if len > debug_protocol::MAX_ASSET_PATH_BYTES || 4 + len > self.total || self.total - 4 - len > debug_protocol::MAX_ASSET_BYTES {
+            return Err("invalid asset envelope length".into());
+        }
+        let Some(path) = self.bytes.get(4..4 + len) else { return Ok(None) };
+        let path = std::str::from_utf8(path).map_err(|_| "asset path must be UTF-8")?;
+        debug_protocol::validate_project_asset_path(path)?;
+        Ok(Some(path))
+    }
+
     // The manifest counts file contents, excluding the length-prefixed path.
     pub(crate) fn payload_bytes(&self) -> u64 {
         let Some(header) = self.bytes.first_chunk::<4>() else { return 0 };
@@ -1455,10 +1482,10 @@ fn upload_part(
     part: Vec<u8>,
     max: usize,
     admission: &std::sync::Weak<()>,
-) -> Result<Option<Vec<u8>>, (u16, &'static str, String)> {
+) -> Result<(Option<Vec<u8>>, u64), (u16, &'static str, String)> {
     let bad = |message: String| (400, "Bad Request", message);
     let Some(id) = query_number::<u64>(query, "upload").map_err(bad)? else {
-        return Ok(Some(part));
+        return Ok((Some(part), 0));
     };
     let number = |key| query_number::<usize>(query, key)?.ok_or(format!("a part needs {key}"));
     let offset = number("offset").map_err(bad)?;
@@ -1477,10 +1504,18 @@ fn upload_part(
             return Err((409, "Conflict", message));
         };
         upload.bytes.extend_from_slice(&part);
+        let valid = match upload.path() {
+            Ok(path) => path.is_some(),
+            Err(error) => {
+                *slot = None;
+                return Err(bad(error));
+            }
+        };
         if upload.bytes.len() < total {
-            return Ok(None);
+            return Ok((None, if valid { upload.payload_bytes().min(part.len() as u64) } else { 0 }));
         }
-        Ok(slot.take().map(|upload| upload.bytes))
+        let received = upload.payload_bytes().min(part.len() as u64);
+        Ok((slot.take().map(|upload| upload.bytes), received))
     };
     match session {
         None => append(&mut UPLOAD.lock().unwrap()),

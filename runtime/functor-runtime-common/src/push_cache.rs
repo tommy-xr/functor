@@ -194,7 +194,11 @@ impl PushCache {
             let mut progress = stage.progress;
             #[cfg(not(target_arch = "wasm32"))]
             if let Some(part) = &stage.partial {
-                progress.bytes += part.payload_bytes();
+                if let Some((hash, _)) = part.path().ok().flatten().and_then(|path| stage.files.get(path)) {
+                    if !stage.blobs.contains_key(hash) {
+                        progress.bytes += part.payload_bytes();
+                    }
+                }
             }
             progress
         });
