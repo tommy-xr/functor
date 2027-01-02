@@ -1428,7 +1428,15 @@ pub fn asset_bytes_received() -> u64 {
 pub(crate) struct Upload {
     id: u64,
     total: usize,
-    pub(crate) bytes: Vec<u8>,
+    bytes: Vec<u8>,
+}
+
+impl Upload {
+    // The manifest counts file contents, excluding the length-prefixed path.
+    pub(crate) fn payload_bytes(&self) -> u64 {
+        let Some(header) = self.bytes.first_chunk::<4>() else { return 0 };
+        (self.bytes.len() as u64).saturating_sub(4 + u32::from_be_bytes(*header) as u64)
+    }
 }
 
 /// Only legacy senders lack a manifest that owns their partial envelope.
@@ -2881,6 +2889,16 @@ Content-Length: {}\r\n\r\n{body}",
         let response = client.join().unwrap();
         assert!(response.starts_with("HTTP/1.1 200 OK\r\n"));
         assert!(response.ends_with("reloaded asset"));
+    }
+
+    #[test]
+    fn staged_progress_excludes_a_split_path_and_the_last_missing_byte() {
+        let path = "a".repeat(128);
+        let bytes = debug_protocol::encode_project_asset(&path, &[7; 5]).unwrap();
+        for (end, expected) in [(2, 0), (80, 0), (bytes.len() - 1, 4), (bytes.len(), 5)] {
+            let part = Upload { id: 1, total: bytes.len(), bytes: bytes[..end].to_vec() };
+            assert_eq!(part.payload_bytes(), expected);
+        }
     }
 
     /// An envelope sent in parts reaches the runtime once, whole, when its

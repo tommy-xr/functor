@@ -3542,7 +3542,7 @@ mod tests {
         super::post_push_manifest(&addr, &[&a[0]], &[push_cache::sha256_hex(b"other")], "?stage=10").unwrap();
         let envelope = encode_project_asset("loop.wav", b"wrong").unwrap();
         assert_eq!(partial(0, &envelope[..14]), 200);
-        assert_eq!(cache.progress().unwrap().bytes, 14);
+        assert_eq!(cache.progress().unwrap().bytes, 2);
         assert_eq!(partial(14, &envelope[14..]), 409);
         assert!(cache.progress().is_none());
         assert_eq!(partial(0, &envelope[..14]), 200);
@@ -3585,13 +3585,13 @@ mod tests {
         let conflict = super::post_push_manifest(&addr, &[], &[], "?stage=14");
         assert!(conflict.is_err(), "replacement cannot reuse the watcher ID");
         let watcher = cache.progress().unwrap();
-        assert_eq!((watcher.total.files, watcher.total.bytes, watcher.bytes), (1, 5, 14));
+        assert_eq!((watcher.total.files, watcher.total.bytes, watcher.bytes), (1, 5, 2));
         part(16, b"abort", 0); // replacement disconnects mid-file
         let abandoned = cache.progress().unwrap();
         part(15, b"bravo", 0);
         let replacement = cache.progress().unwrap();
         assert_ne!(replacement.sequence, abandoned.sequence);
-        assert_eq!(replacement.bytes, 14);
+        assert_eq!(replacement.bytes, 2);
         // A delayed first part cannot evict the winning replacement.
         let stale = encode_project_asset("loop.wav", b"abort").unwrap();
         let query = format!("stage=16&upload=7&total={}&offset=0", stale.len());
@@ -3617,8 +3617,28 @@ mod tests {
                 std::thread::yield_now();
             }
         };
-        let mut delayed = std::net::TcpStream::connect(other).unwrap();
         let body = br#"{"files":[]}"#;
+        // Two listeners for the same watcher. Neither a delayed manifest
+        // nor a second queued edit can overtake the current edit.
+        let suffix = "?stage=14&live=1";
+        let mut older = std::net::TcpStream::connect(other).unwrap();
+        write!(older, "POST /push-manifest{suffix} HTTP/1.1\r\nHost: localhost\r\nContent-Length: {}\r\n\r\n", body.len()).unwrap();
+        older.write_all(&body[..1]).unwrap();
+        wait_for_body(&cache.lifetime());
+        part(14, b"newer", 0);
+        older.write_all(&body[1..]).unwrap();
+        let mut response = String::new();
+        older.read_to_string(&mut response).unwrap();
+        assert!(response.starts_with("HTTP/1.1 409"), "{response}");
+        part(14, b"newer", 14);
+        super::post_push_manifest(&addr, &[], &[], suffix).unwrap();
+        assert_eq!(super::post_asset_manifest(&addr, &[], suffix).unwrap().0, 200);
+        let queued = batches.try_recv().unwrap();
+        assert!(super::post_push_manifest(&other.to_string(), &[], &[], suffix).is_err());
+        drop(queued);
+        super::post_push_manifest(&other.to_string(), &[], &[], suffix).unwrap();
+
+        let mut delayed = std::net::TcpStream::connect(other).unwrap();
         write!(delayed, "POST /push-manifest?stage=14&live=1 HTTP/1.1\r\nHost: localhost\r\nContent-Length: {}\r\n\r\n", body.len()).unwrap();
         delayed.write_all(&body[..1]).unwrap();
         wait_for_body(&cache.lifetime());

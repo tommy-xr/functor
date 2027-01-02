@@ -78,6 +78,8 @@ impl Stage {
 pub struct StagedAssets {
     // A completed batch may still be queued on the way to the Quest loop.
     pub(crate) lifetime: Weak<()>,
+    // Hold the watcher slot through application or a dropped request.
+    _live: Option<Arc<()>>,
     pub session: u64,
     pub live: bool,
     pub paths: HashSet<String>,
@@ -99,6 +101,9 @@ impl PushCache {
         // replacement. An explicit unload ends every transfer.
         pushes.retain(|s| session.is_some() && Some(s.session) != *running && Some(s.session) != session);
         self.retire_progress(&pushes);
+        if *running != session {
+            self.manifests.lock().unwrap().applying = Weak::new();
+        }
         *running = session;
         if session.is_none() {
             *self.lifetime.lock().unwrap() = Arc::new(());
@@ -189,7 +194,7 @@ impl PushCache {
             let mut progress = stage.progress;
             #[cfg(not(target_arch = "wasm32"))]
             if let Some(part) = &stage.partial {
-                progress.bytes += part.bytes.len() as u64;
+                progress.bytes += part.payload_bytes();
             }
             progress
         });
@@ -264,12 +269,16 @@ impl PushCache {
         if live != (Some(session) == running) {
             return Err("stale edit or replacement needs a fresh session".into());
         }
-        if !live {
+        {
             let mut order = self.manifests.lock().unwrap();
-            if sequence <= order.accepted {
-                return Err("superseded replacement manifest".into());
+            if live && order.applying.strong_count() != 0 {
+                return Err("previous live edit is still being applied".into());
             }
-            order.accepted = sequence;
+            let last = if live { &mut order.live } else { &mut order.replacement };
+            if sequence <= *last {
+                return Err("superseded asset manifest".into());
+            }
+            *last = sequence;
         }
         pushes.retain(|s| s.session != session && (Some(session) == running || Some(s.session) == running));
         pushes.push(stage);
@@ -322,7 +331,9 @@ impl PushCache {
         }
         // A later complete replacement supersedes even a batch waiting
         // for delivery on the other listener. Live edits are incremental.
+        let _live = live.then(|| stage.identity.clone());
         let lifetime = if live {
+            self.manifests.lock().unwrap().applying = transfer;
             self.lifetime()
         } else {
             let mut replacements = self.replacements.lock().unwrap();
@@ -334,14 +345,16 @@ impl PushCache {
         };
         guard.retain(|s| s.session != session);
         self.retire_progress(&guard);
-        Ok(StagedAssets { lifetime, session, live, paths, changed })
+        Ok(StagedAssets { lifetime, _live, session, live, paths, changed })
     }
 }
 
 #[derive(Default)]
 struct ManifestOrder {
     issued: u64,
-    accepted: u64,
+    replacement: u64,
+    live: u64,
+    applying: Weak<()>,
 }
 
 #[derive(Default)]
